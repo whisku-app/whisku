@@ -16,6 +16,8 @@ on:
 permissions:
   contents: read
 
+# Test steps run only after a successful build: without Whisku.exe, `start /wait` opens a
+# "Windows cannot find" dialog that would hang the job.
 jobs:
   selftest:
     runs-on: windows-latest
@@ -28,12 +30,14 @@ jobs:
           arch: x64
 
       - name: Build Whisku.exe
+        id: build
         shell: cmd
         run: |
           cd windows
           call build.bat
 
       - name: Run Cat Link self-test
+        timeout-minutes: 5
         shell: cmd
         env:
           PEER_CODE: ${{ github.event.inputs.code }}
@@ -45,7 +49,8 @@ jobs:
           exit /b %RC%
 
       - name: Run Claude Code hook self-test
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
         shell: cmd
         run: |
           cd windows
@@ -55,7 +60,8 @@ jobs:
           exit /b %RC%
 
       - name: Run break reminder self-test
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
         shell: cmd
         run: |
           cd windows
@@ -65,7 +71,8 @@ jobs:
           exit /b %RC%
 
       - name: Run update self-test
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
         shell: cmd
         run: |
           cd windows
@@ -75,7 +82,8 @@ jobs:
           exit /b %RC%
 
       - name: Render preview sheet
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
         shell: cmd
         run: |
           cd windows
