@@ -779,7 +779,9 @@ inline void open(AppState& app, int tab = -1) {
     MONITORINFO mi = { sizeof(mi) };
     GetMonitorInfoW(mon, &mi);
     st.hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, WindowClass, tr(L"Whisku 设置", L"Whisku Settings"),
-                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
+                              // No WS_CLIPCHILDREN: group boxes don't paint their inside, so the window must (and
+                              // must repaint where a hidden page's controls were).
+                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                               mi.rcWork.left, mi.rcWork.top, 100, 100, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     rebuild(app);
     showTab(tab);
