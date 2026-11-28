@@ -258,6 +258,21 @@ final class OverlayWindow: NSPanel {
         contentView = catView
     }
 
+    /// Canvas points above the cat's ears: empty room for bubbles (alerts, key bubbles, the break reminder).
+    static let headroom: CGFloat = 66
+
+    /// macOS keeps a window's top edge below the menu bar. The top of the cat's window is empty (room for
+    /// bubbles), so that stopped the cat itself well below the menu bar. Let the empty part slide under the
+    /// menu bar so the ears can reach it, and no further, so the cat never hides behind it.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        guard let screen = screen ?? NSScreen.screens.first(where: { $0.frame.intersects(frameRect) }) else { return frameRect }
+        let scale = frameRect.height / CatPhysics.canvasSize.height
+        let highestTop = screen.visibleFrame.maxY + Self.headroom * scale
+        var rect = frameRect
+        if rect.maxY > highestTop { rect.origin.y = highestTop - rect.height }
+        return rect
+    }
+
     func applyWindowLevelAndBehavior() {
         if CatSettings.shared.fullScreenOverlay {
             level = .statusBar

@@ -4,7 +4,7 @@ English | [中文](CHANGELOG.md)
 
 What changed in each version of Whisku, newest first. Whisku was called Whiskerkey until v1.0.2. It started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17 and was called KuroCat until v1.3.3-mmccqq.8: those versions are listed below Whiskerkey 1.0, with version numbers like `v1.3.3-mmccqq.5` (the upstream version, then this project's release number).
 
-## v1.4.1 — unreleased
+## v1.4.1 — 2026-11-28
 
 macOS and Windows.
 
@@ -12,6 +12,7 @@ macOS and Windows.
 - **Set up for you**: if Codex is on your computer, Whisku adds its hooks to `~/.codex/hooks.json` the first time it starts (the old file is kept as `hooks.json.before-whisku-hooks`). **Codex runs a new hook only after you trust it once**: **Settings → Hooks** in the ChatGPT app, or `/hooks` in the Codex CLI.
 - **Settings → Alerts**: "Claude Code alerts" is now "AI agent alerts", with **Set up hooks** and **Copy hook settings** for each agent.
 - **Full screen**: the cats now step aside while a full-screen app is in front (a YouTube video, IINA, VLC, a game, a presentation) and come back afterwards. To keep them on top, for example in games, turn on **Settings → General → Show over full-screen games and apps** (new on Windows; off by default on both). On Mac, turning that switch off didn't keep the cat out of full-screen apps before.
+- **Mac**: you can drag the cat all the way up until its ears touch the menu bar. It used to stop well below it, because the empty room above its head (for bubbles) couldn't go under the menu bar.
 
 ## v1.4.0 — 2026-11-28
 

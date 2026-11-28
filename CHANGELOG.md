@@ -4,7 +4,7 @@
 
 Whisku 每个版本的改动，最新的在最上面。Whisku 在 v1.0.2 之前叫 Whiskerkey，基于 chanke17 的 [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3，v1.3.3-mmccqq.8 之前叫 KuroCat：那些版本列在 Whiskerkey 1.0 下面，版本号形如 `v1.3.3-mmccqq.5`（前面是上游版本，最后的数字是本项目的第几个版本）。
 
-## v1.4.1 — 未发布
+## v1.4.1 — 2026-11-28
 
 macOS 和 Windows。
 
@@ -12,6 +12,7 @@ macOS 和 Windows。
 - **自动设置**：电脑上装了 Codex 的话，Whisku 第一次启动时会把钩子加进 `~/.codex/hooks.json`（原文件保留为 `hooks.json.before-whisku-hooks`）。**Codex 要你先信任一次新钩子才会运行**：ChatGPT 应用的「设置 → Hooks」，或 Codex 命令行的 `/hooks`。
 - 「设置 → 提醒」里的「Claude Code 提醒」改名为「AI 助手提醒」，每个助手都有「设置钩子」和「复制钩子设置」。
 - **全屏**：全屏应用在最前面时（YouTube 视频、IINA、VLC、游戏、演示文稿），小猫会自动让开，退出全屏后再回来。想让小猫留在上面（比如玩游戏时），打开「设置 → 通用 → 在全屏游戏和应用上方显示」（Windows 版新增；两边默认都关）。之前 Mac 上关掉这个开关，小猫仍会出现在全屏应用上。
+- **Mac**：现在可以把小猫一直拖到耳朵碰到菜单栏。以前它会停在离菜单栏很远的地方，因为它头上留给气泡的空白区域不能伸到菜单栏下面。
 
 ## v1.4.0 — 2026-11-28
 
