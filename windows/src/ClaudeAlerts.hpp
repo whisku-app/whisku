@@ -4,7 +4,10 @@
 // Claude Code hooks run `Whisku.exe --claude-hook`. That short-lived process reads the hook's JSON
 // from stdin and hands the running Whisku a tiny WM_COPYDATA message; the cat then shows a bubble:
 // "done" when a session finishes (Stop), "needs you" when Claude waits for an approval
-// (Notification / PermissionRequest). Everything stays on this computer: nothing is sent over Cat Link.
+// (Notification / PermissionRequest). Later events of that session tell it you answered, so it closes
+// the bubble: the approved tool call finished (PostToolUse / PostToolUseFailure), or you typed a new
+// prompt or ended the session (UserPromptSubmit / SessionEnd). Everything stays on this computer:
+// nothing is sent over Cat Link.
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -15,6 +18,9 @@
 #include <cwctype>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <iterator>
 #include "CatLink.hpp"
 #include "CatPhysics.hpp"
 
@@ -22,13 +28,45 @@ namespace claude {
 
 constexpr ULONG_PTR COPYDATA_ID = 0x4B43434C;   // 'KCCL'
 
-enum class Kind { Done, NeedsYou };
+/// Done and NeedsYou show bubbles. ToolDone (the tool call it waited for has run) and Resumed (a new
+/// prompt, or the session ended) only close them.
+enum class Kind { Done, NeedsYou, ToolDone, Resumed };
+
+/// Every event Whisku's hook runs for. The first three show bubbles; the rest only close them.
+/// (Before 1.3.0 only the first three were set up.)
+constexpr const char* HOOK_EVENTS[] = { "Stop", "Notification", "PermissionRequest",
+                                        "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionEnd" };
 
 struct HookEvent {
     Kind kind = Kind::Done;
     std::wstring project;
     std::wstring session;
+    std::wstring tool;   // toolKey, "" when the event names no tool
 };
+
+/// Which tool call an event is about: the tool's name and its text inputs, hashed (64-bit FNV-1a).
+/// PermissionRequest and the PostToolUse that follows an approval carry the same input, so their keys
+/// match, while other tools finishing in the meantime don't. "" when there's no tool.
+inline std::wstring toolKey(const catlink::JsonReader::Value& v) {
+    using V = catlink::JsonReader::Value;
+    const V* name = v.get("tool_name");
+    if (!name || name->type != V::String || name->str.empty()) return L"";
+    std::string text = name->str;
+    const V* input = v.get("tool_input");
+    if (input && input->type == V::Object) {
+        std::vector<size_t> order;
+        for (size_t i = 0; i < input->keys.size(); ++i) order.push_back(i);
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return input->keys[a] < input->keys[b]; });
+        for (size_t i : order) {
+            if (input->items[i].type == V::String) text += "\n" + input->keys[i] + "=" + input->items[i].str;
+        }
+    }
+    unsigned long long hash = 0xcbf29ce484222325ULL;
+    for (unsigned char b : text) { hash ^= b; hash *= 0x100000001b3ULL; }
+    wchar_t buf[20];
+    swprintf(buf, 20, L"%llx", hash);
+    return buf;
+}
 
 /// Hook JSON -> event, or nothing for events the cat ignores.
 inline std::optional<HookEvent> parseHook(const std::string& json) {
@@ -50,9 +88,14 @@ inline std::optional<HookEvent> parseHook(const std::string& json) {
         // "Waiting for your input" repeats a finished turn; auth notices aren't requests.
         if (type == "idle_prompt" || type == "auth_success" || msg.find("waiting for your input") != std::string::npos) return std::nullopt;
         e.kind = Kind::NeedsYou;
+    } else if (event == "PostToolUse" || event == "PostToolUseFailure") {
+        e.kind = Kind::ToolDone;
+    } else if (event == "UserPromptSubmit" || event == "SessionEnd") {
+        e.kind = Kind::Resumed;
     } else {
         return std::nullopt;
     }
+    e.tool = toolKey(*v);
     std::wstring cwd = catlink::widen(str("cwd"));
     while (!cwd.empty() && (cwd.back() == L'\\' || cwd.back() == L'/')) cwd.pop_back();
     size_t slash = cwd.find_last_of(L"\\/");
@@ -97,7 +140,7 @@ inline HWND findSessionWindow() {
 }
 
 /// `Whisku.exe --claude-hook`: read the hook input, tell the running Whisku, exit 0 (never block
-/// Claude Code). From a terminal, `--claude-hook done` / `--claude-hook needs` sends a test event.
+/// Claude Code). From a terminal, `--claude-hook done` / `needs` / `answered` sends a test event.
 inline int runHook(const wchar_t* ownerClass, const std::wstring& manualKind) {
     std::string json;
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
@@ -107,16 +150,21 @@ inline int runHook(const wchar_t* ownerClass, const std::wstring& manualKind) {
         while (json.size() < (1u << 20) && ReadFile(in, buf, sizeof(buf), &got, nullptr) && got > 0) json.append(buf, got);
     }
     if (json.empty() && !manualKind.empty()) {
-        json = manualKind == L"needs" ? R"({"hook_event_name":"PermissionRequest","cwd":"manual-test","session_id":"manual-test"})"
-                                      : R"({"hook_event_name":"Stop","cwd":"manual-test","session_id":"manual-test"})";
+        json = manualKind == L"needs"    ? R"({"hook_event_name":"PermissionRequest","cwd":"manual-test","session_id":"manual-test"})"
+             : manualKind == L"answered" ? R"({"hook_event_name":"UserPromptSubmit","cwd":"manual-test","session_id":"manual-test"})"
+                                         : R"({"hook_event_name":"Stop","cwd":"manual-test","session_id":"manual-test"})";
     }
     auto e = parseHook(json);
     if (!e) return 0;
     HWND owner = FindWindowW(ownerClass, nullptr);
     if (!owner) return 0;
-    HWND target = findSessionWindow();
-    std::wstring payload = std::wstring(e->kind == Kind::Done ? L"done" : L"needs") + L"\n" + e->project + L"\n" + e->session
-                         + L"\n" + std::to_wstring((unsigned long long)(uintptr_t)target);
+    // Only bubbles need the session's window; PostToolUse runs after every tool call, so stay quick.
+    bool bubble = e->kind == Kind::Done || e->kind == Kind::NeedsYou;
+    HWND target = bubble ? findSessionWindow() : nullptr;
+    const wchar_t* kind = e->kind == Kind::Done ? L"done" : e->kind == Kind::NeedsYou ? L"needs"
+                        : e->kind == Kind::ToolDone ? L"tooldone" : L"resumed";
+    std::wstring payload = std::wstring(kind) + L"\n" + e->project + L"\n" + e->session
+                         + L"\n" + std::to_wstring((unsigned long long)(uintptr_t)target) + L"\n" + e->tool;
     COPYDATASTRUCT cds = {};
     cds.dwData = COPYDATA_ID;
     cds.cbData = (DWORD)((payload.size() + 1) * sizeof(wchar_t));
@@ -130,6 +178,7 @@ struct Alert {
     int id = 0;
     Kind kind = Kind::Done;
     std::wstring project, session;
+    std::wstring tool;   // toolKey of the tool call waiting for approval ("" if unknown)
     HWND app = nullptr;
     double start = 0;
     float width = 0;   // measured once
@@ -153,12 +202,38 @@ public:
         return false;
     }
 
-    /// Returns the new alert, or nullptr if it was dropped (disabled or a duplicate).
-    const Alert* receive(Kind kind, const std::wstring& project, const std::wstring& session, HWND app, double now) {
+    /// A "needs you" bubble that doesn't know its tool call ignores finished tools this long, so a tool
+    /// that runs alongside can't close it before PermissionRequest tells it which call it waits for.
+    static constexpr double UnknownToolGrace = 3.0;
+
+    /// Returns the new alert, or nullptr if none was shown (disabled, a duplicate, or an event that
+    /// only closes bubbles).
+    const Alert* receive(Kind kind, const std::wstring& project, const std::wstring& session, HWND app, double now,
+                         const std::wstring& tool = L"") {
         if (!enabled) return nullptr;
-        // Notification and PermissionRequest often both fire for one approval.
+        if (kind == Kind::ToolDone) {
+            // You answered: the tool call it was waiting for has run (or failed).
+            if (session.empty()) return nullptr;
+            eraseIf([&](const Alert& a) {
+                return a.kind == Kind::NeedsYou && a.session == session
+                    && (a.tool.empty() ? now - a.start >= UnknownToolGrace : a.tool == tool);
+            });
+            return nullptr;
+        }
+        if (kind == Kind::Resumed) {
+            // You typed a new prompt in that session, or ended it: you've seen its bubbles.
+            if (!session.empty()) eraseIf([&](const Alert& a) { return a.session == session; });
+            return nullptr;
+        }
+        // Notification and PermissionRequest often both fire for one approval; keep the first bubble,
+        // and learn its tool call from whichever of them names one.
         if (kind == Kind::NeedsYou) {
-            for (auto& a : alerts) if (a.session == session && a.kind == Kind::NeedsYou && now - a.start < 3.0) return nullptr;
+            for (auto it = alerts.rbegin(); it != alerts.rend(); ++it) {
+                if (it->session != session || it->kind != Kind::NeedsYou) continue;
+                if (now - it->start >= 3.0) break;
+                if (it->tool.empty()) it->tool = tool;
+                return nullptr;
+            }
         }
         // A newer event for a session replaces its older bubble.
         if (!session.empty()) {
@@ -169,6 +244,7 @@ public:
         a.kind = kind;
         a.project = project.empty() ? L"Claude Code" : project;
         a.session = session;
+        if (kind == Kind::NeedsYou) a.tool = tool;
         a.app = app;
         a.start = now;
         a.y = NewestBubbleY;
@@ -178,19 +254,27 @@ public:
         return &alerts.back();
     }
 
-    /// The `done\nproject\nsession\nhwnd` message from the hook process.
+    /// The `kind\nproject\nsession\nhwnd\ntool` message from the hook process (kind: done, needs,
+    /// tooldone or resumed; before 1.3.0 there was no tool part).
     const Alert* receivePayload(const std::wstring& payload, double now) {
         std::vector<std::wstring> parts;
         size_t pos = 0;
-        while (parts.size() < 4) {
+        while (parts.size() < 5) {
             size_t nl = payload.find(L'\n', pos);
             parts.push_back(payload.substr(pos, nl == std::wstring::npos ? std::wstring::npos : nl - pos));
             if (nl == std::wstring::npos) break;
             pos = nl + 1;
         }
-        if (parts.size() < 3 || (parts[0] != L"done" && parts[0] != L"needs")) return nullptr;
+        if (parts.size() < 3) return nullptr;
+        Kind kind;
+        if (parts[0] == L"done") kind = Kind::Done;
+        else if (parts[0] == L"needs") kind = Kind::NeedsYou;
+        else if (parts[0] == L"tooldone") kind = Kind::ToolDone;
+        else if (parts[0] == L"resumed") kind = Kind::Resumed;
+        else return nullptr;
         HWND app = parts.size() > 3 ? (HWND)(uintptr_t)wcstoull(parts[3].c_str(), nullptr, 10) : nullptr;
-        return receive(parts[0] == L"done" ? Kind::Done : Kind::NeedsYou, parts[1].substr(0, 200), parts[2].substr(0, 200), app, now);
+        std::wstring tool = parts.size() > 4 ? parts[4].substr(0, 40) : L"";
+        return receive(kind, parts[1].substr(0, 200), parts[2].substr(0, 200), app, now, tool);
     }
 
     /// The newest bubble sits just above the ears; older ones stack upward (same as macOS).
@@ -308,6 +392,10 @@ private:
     int nextId_ = 1;
     double lastStep_ = 0.0;
 
+    template <class Pred> void eraseIf(Pred pred) {
+        alerts.erase(std::remove_if(alerts.begin(), alerts.end(), pred), alerts.end());
+    }
+
     static float popScale(double age) {
         float t = (float)std::min(1.0, age / 0.35);
         return 0.6f + 0.4f * CatPhysics::easeOutBack(t);
@@ -343,8 +431,153 @@ inline std::wstring settingsSnippet(const std::wstring& exePath) {
     }
     std::wstring entry = L"[{ \"hooks\": [{ \"type\": \"command\", \"command\": \"" + path +
                          L"\", \"args\": [\"--claude-hook\"], \"async\": true, \"timeout\": 5 }] }]";
-    return L"{\r\n  \"hooks\": {\r\n    \"Stop\": " + entry + L",\r\n    \"Notification\": " + entry +
-           L",\r\n    \"PermissionRequest\": " + entry + L"\r\n  }\r\n}\r\n";
+    std::wstring out = L"{\r\n  \"hooks\": {";
+    for (size_t i = 0; i < std::size(HOOK_EVENTS); ++i) {
+        out += std::wstring(i ? L"," : L"") + L"\r\n    \"" + catlink::widen(HOOK_EVENTS[i]) + L"\": " + entry;
+    }
+    return out + L"\r\n  }\r\n}\r\n";
+}
+
+// ---- Setting up the hooks in %USERPROFILE%\.claude\settings.json ----
+
+using JsonValue = catlink::JsonReader::Value;
+
+inline void writeJsonString(std::string& out, const std::string& s) {
+    out += '"';
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            default:
+                if (c < 0x20) { char buf[8]; snprintf(buf, sizeof(buf), "\\u%04x", c); out += buf; }
+                else out += (char)c;
+        }
+    }
+    out += '"';
+}
+
+/// JSON text for `v`, keys in their original order, indented by two spaces like Claude Code writes it.
+inline void writeJson(std::string& out, const JsonValue& v, int depth = 0) {
+    switch (v.type) {
+        case JsonValue::Null: out += "null"; break;
+        case JsonValue::Bool: out += v.boolean ? "true" : "false"; break;
+        case JsonValue::Number: {
+            char buf[40];
+            if (std::isfinite(v.number) && v.number == std::floor(v.number) && std::fabs(v.number) < 1e15) {
+                snprintf(buf, sizeof(buf), "%lld", (long long)v.number);
+            } else {   // shortest text that reads back as the same number
+                for (int precision = 15; precision <= 17; ++precision) {
+                    snprintf(buf, sizeof(buf), "%.*g", precision, v.number);
+                    if (strtod(buf, nullptr) == v.number) break;
+                }
+            }
+            out += buf;
+            break;
+        }
+        case JsonValue::String: writeJsonString(out, v.str); break;
+        case JsonValue::Array: case JsonValue::Object: {
+            bool object = v.type == JsonValue::Object;
+            out += object ? '{' : '[';
+            for (size_t i = 0; i < v.items.size(); ++i) {
+                out += i ? ",\n" : "\n";
+                out.append((size_t)(depth + 1) * 2, ' ');
+                if (object) { writeJsonString(out, v.keys[i]); out += ": "; }
+                writeJson(out, v.items[i], depth + 1);
+            }
+            if (!v.items.empty()) { out += '\n'; out.append((size_t)depth * 2, ' '); }
+            out += object ? '}' : ']';
+            break;
+        }
+    }
+}
+
+/// True for a hook entry that runs Whisku (or Whiskerkey/KuroCat before it).
+inline bool isWhiskuHook(const JsonValue& hook) {
+    if (hook.type != JsonValue::Object) return false;
+    const JsonValue* command = hook.get("command");
+    if (command && command->type == JsonValue::String && command->str.find("--claude-hook") != std::string::npos) return true;
+    const JsonValue* args = hook.get("args");
+    if (args && args->type == JsonValue::Array) {
+        for (auto& a : args->items) if (a.type == JsonValue::String && a.str == "--claude-hook") return true;
+    }
+    return false;
+}
+
+/// The events in `settings` that don't run Whisku's hook yet, or nothing if the hooks section isn't
+/// shaped the way Claude Code writes it.
+inline std::optional<std::vector<std::string>> missingHookEvents(const JsonValue& settings) {
+    if (settings.type != JsonValue::Object) return std::nullopt;
+    const JsonValue* hooks = settings.get("hooks");
+    if (hooks && hooks->type != JsonValue::Object) return std::nullopt;
+    std::vector<std::string> missing;
+    for (const char* event : HOOK_EVENTS) {
+        const JsonValue* groups = hooks ? hooks->get(event) : nullptr;
+        if (groups && groups->type != JsonValue::Array) return std::nullopt;
+        bool ours = false;
+        for (size_t i = 0; groups && i < groups->items.size() && !ours; ++i) {
+            const JsonValue* list = groups->items[i].type == JsonValue::Object ? groups->items[i].get("hooks") : nullptr;
+            for (size_t j = 0; list && list->type == JsonValue::Array && j < list->items.size() && !ours; ++j) ours = isWhiskuHook(list->items[j]);
+        }
+        if (!ours) missing.push_back(event);
+    }
+    return missing;
+}
+
+struct HookSetup {
+    enum Result { Added, AlreadySetUp, Unreadable } result = Unreadable;
+    std::vector<std::string> added;   // events that got Whisku's hook
+    std::string text;                 // the new settings.json (when Added)
+};
+
+/// `settings` (Claude Code's settings.json, UTF-8, "" if there's none yet) with Whisku's hook added to
+/// every event that lacks it; everything else is kept. `exePath` is this exe.
+inline HookSetup addHooks(std::string settings, const std::wstring& exePath) {
+    if (settings.compare(0, 3, "\xEF\xBB\xBF") == 0) settings.erase(0, 3);   // UTF-8 byte order mark
+    if (settings.find_first_not_of(" \t\r\n") == std::string::npos) settings = "{}";
+    HookSetup setup;
+    auto parsed = catlink::JsonReader::parse(settings);
+    if (!parsed) return setup;
+    JsonValue root = *parsed;
+    auto missing = missingHookEvents(root);
+    if (!missing) return setup;
+    if (missing->empty()) { setup.result = HookSetup::AlreadySetUp; return setup; }
+
+    auto str = [](const std::string& s) { JsonValue v; v.type = JsonValue::String; v.str = s; return v; };
+    auto member = [](JsonValue& object, const std::string& key, JsonValue::Type type) -> JsonValue& {
+        for (size_t i = 0; i < object.keys.size(); ++i) if (object.keys[i] == key) return object.items[i];
+        JsonValue v;
+        v.type = type;
+        object.keys.push_back(key);
+        object.items.push_back(v);
+        return object.items.back();
+    };
+    std::string path = catlink::narrow(exePath);
+    std::replace(path.begin(), path.end(), '\\', '/');
+    JsonValue entry;
+    entry.type = JsonValue::Object;
+    entry.keys = { "type", "command", "args", "async", "timeout" };
+    JsonValue args; args.type = JsonValue::Array; args.items = { str("--claude-hook") };
+    JsonValue yes; yes.type = JsonValue::Bool; yes.boolean = true;
+    JsonValue five; five.type = JsonValue::Number; five.number = 5;
+    entry.items = { str("command"), str(path), args, yes, five };
+    JsonValue group;
+    group.type = JsonValue::Object;
+    JsonValue list; list.type = JsonValue::Array; list.items = { entry };
+    group.keys = { "hooks" };
+    group.items = { list };
+
+    JsonValue& hooks = member(root, "hooks", JsonValue::Object);
+    for (auto& event : *missing) member(hooks, event, JsonValue::Array).items.push_back(group);
+    setup.result = HookSetup::Added;
+    setup.added = *missing;
+    writeJson(setup.text, root);
+    setup.text += "\n";
+    return setup;
 }
 
 /// `settings` (Claude Code's settings.json, UTF-8) with every hook that starts `oldExe` pointed at `newExe`

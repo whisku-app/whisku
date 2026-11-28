@@ -37,7 +37,7 @@
 namespace {
 
 // Whisku's version; release tags are "v" + it (keep in step with Resources/Info.plist CFBundleShortVersionString).
-constexpr const wchar_t* APP_VERSION = L"1.2.0";
+constexpr const wchar_t* APP_VERSION = L"1.3.0";
 constexpr const wchar_t* VERSION_PROP = L"WhiskuVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"WhiskuTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"WhiskuOverlayWindowClass";
@@ -56,6 +56,7 @@ constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 3;
 constexpr UINT WM_UPDATE_DOWNLOAD_DONE = WM_APP + 4;
 constexpr UINT WM_REQUEST_QUIT = WM_APP + 5; // posted by a newer / elevated instance that is taking over
 constexpr UINT_PTR TIMER_RENDER = 1;
+constexpr UINT_PTR TIMER_OFFER_HOOKS = 2;   // once, a few seconds after launch
 constexpr int HOTKEY_CLICKTHROUGH_ID = 101;
 UINT g_msgTaskbarCreated = 0;
 
@@ -118,6 +119,7 @@ enum MenuCmd : UINT {
     CMD_CLAUDE_TEST_DONE,
     CMD_CLAUDE_TEST_NEEDS,
     CMD_CLAUDE_COPY,
+    CMD_CLAUDE_SETUP,
     CMD_BREAK_OFF,
     CMD_BREAK_30,
     CMD_BREAK_60,
@@ -1466,6 +1468,11 @@ void handleLinkCommand(AppState& app, UINT cmd) {
     }
 }
 
+// Claude Code hook setup, defined with the migration code below.
+claude::HookSetup installClaudeHooks();
+void reportHookSetup(HWND owner, const claude::HookSetup& setup);
+void setUpHooksOnFirstRun(HWND owner);
+
 /// A Claude Code bubble appeared: cheer for "done", play the sound if our cat is on screen.
 void onClaudeAlert(AppState& app, const claude::Alert* alert) {
     if (!alert) return;
@@ -1525,7 +1532,8 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(claudeMenu, MF_STRING | (app.claude.enabled ? 0 : MF_GRAYED), CMD_CLAUDE_TEST_DONE, tr(L"试一下「完成了」", L"Try \u201Cdone\u201D"));
     AppendMenuW(claudeMenu, MF_STRING | (app.claude.enabled ? 0 : MF_GRAYED), CMD_CLAUDE_TEST_NEEDS, tr(L"试一下「等你确认」", L"Try \u201Cneeds you\u201D"));
     AppendMenuW(claudeMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(claudeMenu, MF_STRING, CMD_CLAUDE_COPY, tr(L"复制 Claude Code 钩子设置", L"Copy Claude Code hook settings"));
+    AppendMenuW(claudeMenu, MF_STRING, CMD_CLAUDE_SETUP, tr(L"设置 Claude Code 钩子", L"Set up Claude Code hooks"));
+    AppendMenuW(claudeMenu, MF_STRING, CMD_CLAUDE_COPY, tr(L"复制钩子设置（自己添加）", L"Copy hook settings (to add yourself)"));
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)claudeMenu, tr(L"Claude Code 提醒 \U0001F916", L"Claude Code alerts \U0001F916"));
     HMENU breakMenu = CreatePopupMenu();
     if (app.breaks.minutes > 0) {
@@ -1778,14 +1786,17 @@ void showContextMenu(AppState& app, POINT screenPt) {
             writeClipboardText(app.menuOwnerHwnd, claude::settingsSnippet(exe));
             MessageBoxW(app.menuOwnerHwnd,
                 tr(L"把它合并到 %USERPROFILE%\\.claude\\settings.json 的 \"hooks\" 里，然后重新打开 Claude Code。\n\n"
-                   L"之后每当一个会话完成，或者 Claude 等你确认时，小猫都会提醒你。只在本机，不会通过猫咪连线发给朋友。\n\n"
+                   L"之后每当一个会话完成，或者 Claude 等你确认时，小猫都会提醒你；你回应后，气泡就会消失。只在本机，不会通过猫咪连线发给朋友。\n\n"
                    L"如果以后移动了 Whisku.exe，需要重新复制一次。",
                    L"Merge it into the \"hooks\" section of %USERPROFILE%\\.claude\\settings.json, then reopen Claude Code.\n\n"
-                   L"From then on, the cat tells you whenever a session finishes or Claude needs your OK. It stays on this computer and never goes over Cat Link.\n\n"
+                   L"From then on, the cat tells you whenever a session finishes or Claude needs your OK, and closes the bubble once you answer. It stays on this computer and never goes over Cat Link.\n\n"
                    L"If you move Whisku.exe later, copy the settings again."),
                 tr(L"已复制 Claude Code 钩子设置", L"Claude Code hook settings copied"), MB_OK | MB_ICONINFORMATION);
             break;
         }
+        case CMD_CLAUDE_SETUP:
+            reportHookSetup(app.menuOwnerHwnd, installClaudeHooks());
+            break;
         case CMD_QUIT:
             quitApp(app);
             break;
@@ -2108,6 +2119,10 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER:
             if (wParam == TIMER_RENDER && app) renderIfDue(*app);
+            if (wParam == TIMER_OFFER_HOOKS && app) {
+                KillTimer(hwnd, TIMER_OFFER_HOOKS);
+                setUpHooksOnFirstRun(app->menuOwnerHwnd);
+            }
             return 0;
 
         case WM_WTSSESSION_CHANGE:
@@ -2907,6 +2922,79 @@ int runClaudeSelfTest() {
         c.enabled = false;
         check(c.receive(Kind::Done, L"p", L"z", nullptr, t) == nullptr, "nothing while disabled");
     }
+    {   // Closing "needs you" once you answer (1.3.0).
+        auto perm = claude::parseHook(R"({"hook_event_name":"PermissionRequest","cwd":"C:\\a\\proj","session_id":"s","tool_name":"Bash","tool_input":{"command":"del x","description":"d"}})");
+        auto post = claude::parseHook(R"({"hook_event_name":"PostToolUse","cwd":"C:\\a\\proj","session_id":"s","tool_name":"Bash","tool_input":{"description":"d","command":"del x"},"tool_response":{}})");
+        auto other = claude::parseHook(R"({"hook_event_name":"PostToolUse","session_id":"s","tool_name":"Read","tool_input":{"file_path":"C:\\a"}})");
+        auto fail = claude::parseHook(R"({"hook_event_name":"PostToolUseFailure","session_id":"s","tool_name":"Bash","tool_input":{"command":"dir"},"error":"x"})");
+        auto prompt = claude::parseHook(R"({"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"hi"})");
+        auto end = claude::parseHook(R"({"hook_event_name":"SessionEnd","session_id":"s","reason":"other"})");
+        check(perm && perm->kind == Kind::NeedsYou && !perm->tool.empty(), "PermissionRequest -> needs you with a tool key");
+        check(post && post->kind == Kind::ToolDone && post->tool == perm->tool, "PostToolUse of the same call -> same key (key order ignored)");
+        check(other && fail && fail->kind == Kind::ToolDone && other->tool != perm->tool && fail->tool != perm->tool, "other calls -> other keys; PostToolUseFailure -> tool done");
+        check(prompt && prompt->kind == Kind::Resumed && end && end->kind == Kind::Resumed, "UserPromptSubmit and SessionEnd -> resumed");
+
+        claude::Center c;
+        double t = 2000.0;
+        auto feed = [&](const std::optional<claude::HookEvent>& e, double at) { return c.receive(e->kind, e->project, e->session, nullptr, at, e->tool); };
+        check(feed(perm, t) != nullptr, "needs-you bubble shown");
+        check(feed(other, t + 1) == nullptr && feed(fail, t + 5) == nullptr && c.needsAttention(), "other tools finishing don't close it");
+        feed(post, t + 6);
+        check(c.alerts.empty(), "the approved call finishing closes it");
+        auto note = claude::parseHook(R"({"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash","session_id":"s"})");
+        feed(note, t + 10); feed(other, t + 10.5); feed(perm, t + 11);
+        check(c.alerts.size() == 1 && c.alerts[0].tool == perm->tool, "Notification + PermissionRequest -> one bubble that learns its tool");
+        feed(post, t + 20);
+        check(c.alerts.empty(), "closed by its call");
+        feed(note, t + 30); feed(other, t + 31);
+        check(c.alerts.size() == 1, "unknown-tool bubble survives a tool finishing within 3 s");
+        feed(other, t + 34);
+        check(c.alerts.empty(), "unknown-tool bubble closed by a tool finishing later");
+        feed(perm, t + 40);
+        c.receive(Kind::Done, L"p2", L"s2", nullptr, t + 41);
+        feed(prompt, t + 42);
+        check(c.alerts.size() == 1 && c.alerts[0].session == L"s2", "a new prompt closes that session's bubbles only");
+        feed(perm, t + 50);
+        check(c.receivePayload(L"tooldone\nx\nother\n0\n" + perm->tool, t + 51) == nullptr && c.alerts.size() == 2, "another session's tool doesn't close it");
+        c.receivePayload(L"tooldone\nx\ns\n0\n" + perm->tool, t + 52);
+        check(c.alerts.size() == 1, "tooldone payload closes the bubble");
+        c.receivePayload(L"resumed\nx\ns2\n0\n", t + 53);
+        check(c.alerts.empty(), "resumed payload closes the done bubble");
+        check(c.receivePayload(L"needs\nWhisku\nold\n0", t + 60) != nullptr, "payload without a tool part (before 1.3.0) still works");
+    }
+    {   // Adding the hooks to settings.json.
+        const std::wstring exe = L"C:\\Users\\a\\Whisku.exe";
+        auto fresh = claude::addHooks("", exe);
+        check(fresh.result == claude::HookSetup::Added && fresh.added.size() == std::size(claude::HOOK_EVENTS), "no settings -> all 7 hooks");
+        auto again = claude::addHooks(fresh.text, exe);
+        check(again.result == claude::HookSetup::AlreadySetUp, "second run -> already set up");
+        std::string old = "\xEF\xBB\xBF{\n  \"model\": \"opus\",\n  \"n\": 0.1,\n  \"big\": 1234567890123,\n  \"s\": \"tab\\there \\u5f20 \\\"q\\\"\",\n"
+                          "  \"hooks\": {\n"
+                          "    \"Stop\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"C:/Users/a/Whisku.exe\", \"args\": [\"--claude-hook\"], \"async\": true, \"timeout\": 5 }] }],\n"
+                          "    \"Notification\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"C:/Users/a/Whisku.exe\", \"args\": [\"--claude-hook\"], \"async\": true, \"timeout\": 5 }] }],\n"
+                          "    \"PermissionRequest\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"C:/Users/a/Whisku.exe\", \"args\": [\"--claude-hook\"], \"async\": true, \"timeout\": 5 }] }],\n"
+                          "    \"PostToolUse\": [{ \"matcher\": \"Write|Edit\", \"hooks\": [{ \"type\": \"command\", \"command\": \"prettier --write\" }] }]\n"
+                          "  },\n  \"flag\": false,\n  \"none\": null,\n  \"empty\": {}\n}\n";
+        auto up = claude::addHooks(old, exe);
+        check(up.result == claude::HookSetup::Added && up.added == std::vector<std::string>{ "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionEnd" },
+              "old setup -> the 4 new events added");
+        auto v = catlink::JsonReader::parse(up.text);
+        const auto* hooks = v ? v->get("hooks") : nullptr;
+        const auto* postGroups = hooks ? hooks->get("PostToolUse") : nullptr;
+        check(postGroups && postGroups->items.size() == 2 && postGroups->items[0].get("matcher") && postGroups->items[0].get("matcher")->str == "Write|Edit",
+              "user's own PostToolUse hook kept, ours appended");
+        check(hooks && hooks->get("Stop")->items.size() == 1, "existing Whisku hooks not duplicated");
+        check(v && v->keys.size() == 8 && v->keys[0] == "model" && v->keys[7] == "empty", "other settings kept, in their order");
+        check(up.text.find("\"n\": 0.1,") != std::string::npos && up.text.find("\"big\": 1234567890123,") != std::string::npos
+              && up.text.find("\"flag\": false") != std::string::npos && up.text.find("\"none\": null") != std::string::npos
+              && up.text.find("\"empty\": {}") != std::string::npos, "numbers, booleans, null and {} written back as they were");
+        check(v && v->get("s") && v->get("s")->str == "tab\there \xe5\xbc\xa0 \"q\"", "escapes and non-ASCII text survive");
+        check(up.text.find("\"command\": \"C:/Users/a/Whisku.exe\",\n") != std::string::npos && up.text.find("\"async\": true") != std::string::npos,
+              "new entry: exe with forward slashes, async");
+        check(claude::addHooks("{ not json", exe).result == claude::HookSetup::Unreadable, "invalid JSON -> left alone");
+        check(claude::addHooks(R"({"hooks": []})", exe).result == claude::HookSetup::Unreadable, "odd hooks shape -> left alone");
+        check(claude::addHooks("[1]", exe).result == claude::HookSetup::Unreadable, "not an object -> left alone");
+    }
     {   // End to end: the real hook process finds a stand-in Whiskerkey window and delivers the event.
         WNDCLASSEXW wc = { sizeof(wc) };
         wc.lpfnWndProc = claudeTestWndProc;
@@ -2934,7 +3022,7 @@ int runClaudeSelfTest() {
         std::string after = claude::pointHooks(before, "C:\\Users\\a\\Whiskerkey.exe", "C:\\Users\\a\\Whisku.exe");
         size_t n = 0;
         for (size_t p = 0; (p = after.find("\"C:/Users/a/Whisku.exe\", \"args\": [\"--claude-hook\"]", p)) != std::string::npos; ++p) ++n;
-        check(n == 3 && after.find("C:/Users/a/Whiskerkey.exe") == std::string::npos, "renamed exe: all three hooks point at Whisku.exe");
+        check(n == std::size(claude::HOOK_EVENTS) && after.find("C:/Users/a/Whiskerkey.exe") == std::string::npos, "renamed exe: every hook points at Whisku.exe");
         check(after.find(R"("C:\\Users\\a\\Whisku.exe")") != std::string::npos, "renamed exe: escaped backslash path, any case, replaced too");
         check(after.find("D:/Other/Whiskerkey.exe") != std::string::npos, "renamed exe: another folder's exe is left alone");
         check(claude::pointHooks("{}", "C:\\a\\Whiskerkey.exe", "C:\\a\\Whisku.exe") == "{}", "renamed exe: nothing to change -> unchanged");
@@ -3357,6 +3445,37 @@ void migrateFromKuroCat() {
     quitEarlierApp(L"KuroCatTrayOwnerClass", L"KuroCatOverlayWindowClass");
 }
 
+/// %USERPROFILE%\.claude\settings.json, or "" if the profile folder is unknown.
+std::wstring claudeSettingsPath() {
+    wchar_t profile[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"";
+    return std::wstring(profile) + L"\\.claude\\settings.json";
+}
+
+/// The whole file, or nothing if it can't be opened.
+std::optional<std::string> readWholeFile(const std::wstring& path) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return std::nullopt;
+    std::string text;
+    char buf[4096];
+    for (DWORD got = 0; ReadFile(f, buf, sizeof(buf), &got, nullptr) && got > 0 && text.size() < (4u << 20);) text.append(buf, got);
+    CloseHandle(f);
+    return text;
+}
+
+/// Replaces `path` with `text`, keeping the old file as `path + backupSuffix` (if there was one).
+bool replaceFileKeepingBackup(const std::wstring& path, const std::string& text, const wchar_t* backupSuffix) {
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES
+        && !CopyFileW(path.c_str(), (path + backupSuffix).c_str(), FALSE)) return false;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    BOOL ok = WriteFile(f, text.data(), (DWORD)text.size(), &written, nullptr);
+    CloseHandle(f);
+    return ok && written == text.size();
+}
+
 /// Whiskerkey became Whisku in 1.1.0, so Claude Code's hooks may still start Whiskerkey.exe next to this
 /// exe. Once that file is gone, they're pointed at this exe (the old file is kept as settings.json.before-whisku).
 void repointClaudeHooksAfterRename() {
@@ -3365,24 +3484,74 @@ void repointClaudeHooksAfterRename() {
     if (slash == std::wstring::npos || _wcsicmp(cur.c_str() + slash + 1, L"Whiskerkey.exe") == 0) return;
     std::wstring old = cur.substr(0, slash) + L"\\Whiskerkey.exe";
     if (GetFileAttributesW(old.c_str()) != INVALID_FILE_ATTRIBUTES) return;   // still there: leave the hooks alone
-    wchar_t profile[MAX_PATH] = {};
-    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return;
-    std::wstring settingsPath = std::wstring(profile) + L"\\.claude\\settings.json";
-    HANDLE f = CreateFileW(settingsPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return;
+    std::wstring settingsPath = claudeSettingsPath();
+    auto text = settingsPath.empty() ? std::nullopt : readWholeFile(settingsPath);
+    if (!text) return;
+    std::string updated = claude::pointHooks(*text, catlink::narrow(old), catlink::narrow(cur));
+    if (updated != *text) replaceFileKeepingBackup(settingsPath, updated, L".before-whisku");
+}
+
+/// Adds Whisku's missing hooks to Claude Code's settings.json (creating it if needed). The old file is kept
+/// as settings.json.before-whisku-hooks.
+claude::HookSetup installClaudeHooks() {
+    claude::HookSetup failed;
+    std::wstring path = claudeSettingsPath();
+    if (path.empty()) return failed;
     std::string text;
-    char buf[4096];
-    for (DWORD got = 0; ReadFile(f, buf, sizeof(buf), &got, nullptr) && got > 0 && text.size() < (4u << 20);) text.append(buf, got);
-    CloseHandle(f);
-    std::string updated = claude::pointHooks(text, catlink::narrow(old), catlink::narrow(cur));
-    if (updated == text) return;
-    if (!CopyFileW(settingsPath.c_str(), (settingsPath + L".before-whisku").c_str(), FALSE)) return;
-    f = CreateFileW(settingsPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return;
-    DWORD written = 0;
-    WriteFile(f, updated.data(), (DWORD)updated.size(), &written, nullptr);
-    CloseHandle(f);
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        auto read = readWholeFile(path);
+        if (!read) return failed;
+        text = *read;
+    }
+    claude::HookSetup setup = claude::addHooks(text, currentExePath());
+    if (setup.result != claude::HookSetup::Added) return setup;
+    CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
+    return replaceFileKeepingBackup(path, setup.text, L".before-whisku-hooks") ? setup : failed;
+}
+
+void reportHookSetup(HWND owner, const claude::HookSetup& setup) {
+    switch (setup.result) {
+        case claude::HookSetup::Added:
+            MessageBoxW(owner,
+                tr(L"重新打开 Claude Code 后生效：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。\n\n"
+                   L"原来的 settings.json 保留为 settings.json.before-whisku-hooks。只在本机，不会通过猫咪连线发给朋友。\n\n"
+                   L"如果以后移动了 Whisku.exe，需要重新设置一次。",
+                   L"Reopen Claude Code to start: the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.\n\n"
+                   L"Your old settings.json is kept as settings.json.before-whisku-hooks. It stays on this computer and never goes over Cat Link.\n\n"
+                   L"If you move Whisku.exe later, set them up again."),
+                tr(L"Claude Code 钩子设置好了", L"Claude Code hooks are set up"), MB_OK | MB_ICONINFORMATION);
+            break;
+        case claude::HookSetup::AlreadySetUp:
+            MessageBoxW(owner, tr(L"%USERPROFILE%\\.claude\\settings.json 里已经有 Whisku 需要的全部钩子。",
+                                  L"%USERPROFILE%\\.claude\\settings.json already has every hook Whisku needs."),
+                        tr(L"Claude Code 钩子已经设置好了", L"Claude Code hooks are already set up"), MB_OK | MB_ICONINFORMATION);
+            break;
+        case claude::HookSetup::Unreadable:
+            MessageBoxW(owner, tr(L"这个文件不是 Whisku 能读懂的 JSON（或者无法写入），所以没有改动它。可以用「复制钩子设置」，自己把钩子合并进去。",
+                                  L"It isn't JSON that Whisku can read (or it can't be written), so it was left as it is. Use \u201CCopy hook settings\u201D to add the hooks yourself."),
+                        tr(L"没能修改 %USERPROFILE%\\.claude\\settings.json", L"Couldn't change %USERPROFILE%\\.claude\\settings.json"),
+                        MB_OK | MB_ICONWARNING);
+            break;
+    }
+}
+
+/// At launch, until it has happened once: if Claude Code is on this PC (%USERPROFILE%\.claude exists), add
+/// Whisku's missing hooks and say so. After that it never runs again, so hooks you remove on purpose stay
+/// removed. Without Claude Code it looks again at the next launch.
+void setUpHooksOnFirstRun(HWND owner) {
+    if (regReadDword(L"SetUpClaudeHooks", 0)) return;
+    std::wstring path = claudeSettingsPath();
+    if (path.empty()) return;
+    DWORD folder = GetFileAttributesW(path.substr(0, path.find_last_of(L'\\')).c_str());
+    if (folder == INVALID_FILE_ATTRIBUTES || !(folder & FILE_ATTRIBUTE_DIRECTORY)) return;
+    regWrite(L"SetUpClaudeHooks", nullptr, 1);
+    if (installClaudeHooks().result != claude::HookSetup::Added) return;
+    MessageBoxW(owner,
+        tr(L"Whisku 在 %USERPROFILE%\\.claude\\settings.json 里加了它的钩子：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。已经打开的 Claude Code 如果没有反应，重新打开一次。\n\n"
+           L"原文件保留为 settings.json.before-whisku-hooks。不想要提醒的话，在菜单「Claude Code 提醒 \U0001F916」里关掉。如果以后移动了 Whisku.exe，在那里重新设置一次钩子。",
+           L"Whisku added its hooks to %USERPROFILE%\\.claude\\settings.json: the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer. If a Claude Code session that's already open doesn't show them, reopen it.\n\n"
+           L"Your old file is kept as settings.json.before-whisku-hooks. To turn the alerts off, use Claude Code alerts \U0001F916 in the menu. If you move Whisku.exe later, set up the hooks again there."),
+        tr(L"Whisku 已连上 Claude Code", L"Whisku is now connected to Claude Code"), MB_OK | MB_ICONINFORMATION);
 }
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
@@ -3601,6 +3770,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     tickAndRender(app);
     app.nextFrameTime = nowSeconds() + FRAME_INTERVAL;
     SetTimer(app.hwnd, TIMER_RENDER, 16, nullptr);
+    SetTimer(app.hwnd, TIMER_OFFER_HOOKS, 4000, nullptr);
 
     // Frame loop. WM_TIMER is only generated when the queue is empty, so a 1000-8000 Hz gaming mouse
     // (one WM_INPUT per report) could starve it and freeze the cat. Here frames are driven by time:

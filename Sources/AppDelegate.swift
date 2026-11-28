@@ -114,7 +114,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Check this fork's GitHub Releases shortly after launch, then every few hours
         startUpdateChecks()
         KuroCatMigration.repointRenamedClaudeHooks()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { KuroCatMigration.offerCleanup() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            KuroCatMigration.offerCleanup()
+            ClaudeHook.setUpHooksOnFirstRun()   // after the cleanup question, never on top of it
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

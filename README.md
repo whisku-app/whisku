@@ -72,7 +72,7 @@ Right-click the cat, or click its icon in the menu bar or the tray, for the menu
 
 - **Cat Link**: choose **🔗 Cat Link → Create a pairing code to invite a friend…** and send the code to your friend. They choose **Enter a friend's pairing code…** in the same menu (on Windows: copy the code, then click **Paste a friend's pairing code and link**). **⏸ Pause sharing my cat** hides your cat from your friend without disconnecting. **🎬 Demo: pretend friend** shows what it looks like, without sending anything.
 - **Break reminder**: **Break reminder ☕** sets how long you work before Whisku reminds you, and **Preview the reminder** shows it right away. Click **OK** and step away for 2 minutes (you get 30 seconds to save your work first), or **Later** to be reminded again in 30 minutes. 15 minutes without the mouse or keyboard, or 2 minutes with the screen locked or the computer asleep, also counts as a break.
-- **Claude Code alerts**: choose **Claude Code alerts 🤖 → Copy Claude Code hook settings**, merge what it copies into `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`), then reopen Claude Code.
+- **Claude Code alerts**: if Claude Code is installed, Whisku sets this up by itself the first time it starts. Otherwise, or to set it up again, choose **Claude Code alerts 🤖 → Set up Claude Code hooks**, then reopen Claude Code. It adds Whisku's hooks to `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`) and keeps the old file as `settings.json.before-whisku-hooks`. To add them yourself instead, use **Copy hook settings**. A "needs you" bubble closes once you answer.
 - **Updates**: Whisku checks at launch and every 6 hours, and asks before installing. **Check for updates** in the menu checks right away.
 - **Language**: the menus follow your system language. **语言 / Language** in the menu changes it.
 
@@ -96,6 +96,7 @@ Whisku sees every key you press, so here is exactly what it does with that.
 - **Removing everything.** First turn off **Start at login** (Mac) or **Start with Windows** in the menu, and quit Whisku.
   - **Mac:** delete the app, then run `defaults delete app.whisku` in Terminal.
   - **Windows:** delete the exe, then run `reg delete HKCU\Software\Whisku /f` in Command Prompt.
+  - **Claude Code:** in the `"hooks"` section of `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`), delete the entries that contain `--claude-hook`.
 - **Check it yourself.** All the code is in this repository.
 
 ## Troubleshooting

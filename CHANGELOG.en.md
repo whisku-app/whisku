@@ -4,6 +4,13 @@ English | [中文](CHANGELOG.md)
 
 What changed in each version of Whisku, newest first. Whisku was called Whiskerkey until v1.0.2. It started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17 and was called KuroCat until v1.3.3-mmccqq.8: those versions are listed below Whiskerkey 1.0, with version numbers like `v1.3.3-mmccqq.5` (the upstream version, then this project's release number).
 
+## v1.3.0 — unreleased
+
+macOS and Windows.
+
+- **"Needs you" bubbles close once you answer**: after you approve, the bubble closes as soon as that step has run. Typing a new prompt in that session, or ending it, closes its bubbles too ("done" included). Before, a "needs you" bubble stayed up for 10 minutes. (If you deny a request, Claude Code doesn't tell the cat, so the bubble stays until your next prompt, at most 10 minutes.)
+- **Hooks set up for you**: if Claude Code is on your computer, Whisku adds its hooks to `~/.claude/settings.json` the first time it starts (the old file is kept as `settings.json.before-whisku-hooks`) and tells you, so there's nothing to merge by hand. If you set them up before, the new ones are added. It happens only once: hooks you remove yourself aren't added back. To set them up again later, use **Claude Code alerts 🤖 → Set up Claude Code hooks**.
+
 ## v1.2.0 — 2026-11-28
 
 macOS and Windows. Whisku now uses its own name inside too.

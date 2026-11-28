@@ -72,7 +72,7 @@
 
 - **猫咪连线**：选「🔗 猫咪连线」→「创建配对码，邀请朋友…」，把配对码发给朋友。朋友在同一个菜单里选「输入朋友的配对码…」（Windows：复制配对码后点「粘贴朋友的配对码并连线」）。「⏸ 暂停分享我的猫」可以不断开连线，只让朋友看不到你的猫。「🎬 演示：模拟一位朋友」可以先看看效果，不会发送任何内容。
 - **休息提醒**：「休息提醒 ☕」里选择工作多久后提醒，「预览提醒」可以立刻看效果。点「好的」后离开 2 分钟就算休息（先给你 30 秒保存工作），点「等会儿」30 分钟后再提醒。15 分钟没碰鼠标和键盘，或者锁屏、电脑睡眠 2 分钟，也算休息。
-- **Claude Code 提醒**：选「Claude Code 提醒 🤖」→「复制 Claude Code 钩子设置」，把复制的内容合并到 `~/.claude/settings.json`（Windows：`%USERPROFILE%\.claude\settings.json`），然后重新打开 Claude Code。
+- **Claude Code 提醒**：装了 Claude Code 的话，Whisku 第一次启动时会自己设置好。否则，或者想重新设置，选「Claude Code 提醒 🤖」→「设置 Claude Code 钩子」，然后重新打开 Claude Code。它会把 Whisku 的钩子加进 `~/.claude/settings.json`（Windows：`%USERPROFILE%\.claude\settings.json`），原文件保留为 `settings.json.before-whisku-hooks`。想自己添加的话，用「复制钩子设置」。你回应后，「等你确认」的气泡就会消失。
 - **更新**：Whisku 启动时和之后每 6 小时检查一次，安装前会先问你。菜单里的「检查更新」可以立刻检查。
 - **语言**：菜单默认跟随系统语言，可以在菜单「语言 / Language」里切换。
 
@@ -96,6 +96,7 @@ Whisku 能看到你按的每一个键，所以这里写清楚它怎么处理这�
 - **彻底删除**：先在菜单里关掉「开机自动启动」，再退出 Whisku。
   - **Mac**：删除程序，然后在「终端」里运行 `defaults delete app.whisku`。
   - **Windows**：删除 exe，然后在「命令提示符」里运行 `reg delete HKCU\Software\Whisku /f`。
+  - **Claude Code**：在 `~/.claude/settings.json`（Windows：`%USERPROFILE%\.claude\settings.json`）的 `"hooks"` 里，删掉含有 `--claude-hook` 的条目。
 - **自己检查**：全部代码都在这个仓库里。
 
 ## 常见问题

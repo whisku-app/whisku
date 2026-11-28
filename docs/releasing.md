@@ -19,7 +19,8 @@ A release is "newer" when its tag has larger numbers: `v1.0.1` > `v1.0.0`. KuroC
 
 ## Making a release
 
-1. Bump the version in **both** places, to the same value:
+1. Bump the version in **both** places, to the same value. Since 1.3.0, each release raises only the last
+   number (1.3.0 → 1.3.1 → 1.3.2 …):
    - `Resources/Info.plist` → `CFBundleShortVersionString` (edit the text; `PlistBuddy -c Set` reformats the file)
    - `windows/src/main.cpp` → `APP_VERSION`
 2. Add a `## v<version> — <date>` section at the top of **both** `CHANGELOG.md` (中文) and

@@ -4,6 +4,13 @@
 
 Whisku 每个版本的改动，最新的在最上面。Whisku 在 v1.0.2 之前叫 Whiskerkey，基于 chanke17 的 [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3，v1.3.3-mmccqq.8 之前叫 KuroCat：那些版本列在 Whiskerkey 1.0 下面，版本号形如 `v1.3.3-mmccqq.5`（前面是上游版本，最后的数字是本项目的第几个版本）。
 
+## v1.3.0 — 未发布
+
+macOS 和 Windows。
+
+- **「等你确认」的气泡在你回应后就消失**：你批准后，那一步一运行完，小猫就收起气泡；你在那个会话里输入新的指令，或者结束会话，它的气泡（包括「完成了」）也会消失。以前「等你确认」的气泡会一直挂 10 分钟。（如果你拒绝了请求，Claude Code 不会通知小猫，气泡会留到你输入下一条指令，最多 10 分钟。）
+- **自动设置钩子**：电脑上装了 Claude Code 的话，Whisku 第一次启动时会自己把钩子加进 `~/.claude/settings.json`（原文件保留为 `settings.json.before-whisku-hooks`），然后告诉你一声，不用再自己合并。以前设置过的，会补上新的钩子。这只做一次：你自己删掉的钩子不会被加回来。以后想再设置，用「Claude Code 提醒 🤖」→「设置 Claude Code 钩子」。
+
 ## v1.2.0 — 2026-11-28
 
 macOS 和 Windows。Whisku 的内部也改用了自己的名字。
