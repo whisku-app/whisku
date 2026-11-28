@@ -116,6 +116,12 @@ final class CatCanvasView: NSView {
                 }
             }
             lastHoverCanvasPt = pt
+        } else if zone == .tail {
+            if let prev = lastHoverCanvasPt {
+                let delta = hypot(pt.x - prev.x, pt.y - prev.y)
+                if delta > 0.5 && delta < 80 { physics.registerTailTouch() }
+            }
+            lastHoverCanvasPt = pt
         } else {
             lastHoverCanvasPt = nil
         }

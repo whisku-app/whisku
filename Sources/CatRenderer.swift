@@ -7,6 +7,7 @@ enum CatHitZone {
     case head
     case body
     case keyboard   // draggable, but hovering it is not petting
+    case tail       // touching it for 3 s makes the cat grumpy
     case permissionPill
 }
 
@@ -61,6 +62,15 @@ enum CatRenderer {
         let hdy = (p.y - headCenter.y) / 42.0
         if hdx * hdx + hdy * hdy <= 1.0 {
             return .head
+        }
+
+        // The tail's visible part (not while it's tucked away).
+        if physics.tailTuck < 0.3 {
+            let c = tailCurve(physics: physics)
+            for i in 8...24 {   // t from 0.33 to 1: the part that sticks out from behind the body
+                let point = bezierPoint(c, t: CGFloat(i) / 24)
+                if hypot(p.x - point.x, p.y - point.y) <= 10 { return .tail }
+            }
         }
 
         // Mini keyboard & mouse area (allows dragging by grabbing keyboard too).
@@ -145,6 +155,12 @@ enum CatRenderer {
 
         // 9. Subtle Petting Sparkles / Sleep Z
         drawSparkles(in: ctx, physics: physics, eyeTheme: eyeTheme)
+
+        // 9a. Grumpy: a red 💢 by the head
+        if physics.angerLevel > 0.02 {
+            drawAngerMark(in: ctx, at: CGPoint(x: physics.headCenter.x + 41, y: physics.headCenter.y - 39),
+                          size: 15 * (1 + 0.08 * sin(physics.time * 9)), alpha: physics.angerLevel)
+        }
 
         // 9b. A mosquito bothering the sleeping cat
         if let m = physics.mosquito {
@@ -421,19 +437,45 @@ enum CatRenderer {
 
     // MARK: - Tail
 
-    private static func drawTail(in ctx: CGContext, seatX: CGFloat, seatY: CGFloat, physics: CatPhysics, coat: CatCoatTheme) {
+    typealias Curve = (root: CGPoint, c1: CGPoint, c2: CGPoint, tip: CGPoint)
+
+    /// The tail's curve: a low sweep out to the right, then a playful upward curl at the tip.
+    static func tailCurve(physics: CatPhysics) -> Curve {
+        let seatX = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
+        let seatY = CatPhysics.seatAnchor.y
         let p = physics.tailPhase
         let hunt = max(0, min(1, physics.huntIntensity.value))
-        let wag1 = sin(p) * (8.0 + hunt * 5.5)
-        let wag2 = cos(p * 1.3) * (6.0 + hunt * 4.5)
+        let lash = physics.tailLash   // the last warning before it gets grumpy: wider lashes
+        let wag1 = sin(p) * (8.0 + hunt * 5.5 + lash * 7.0)
+        let wag2 = cos(p * 1.3) * (6.0 + hunt * 4.5 + lash * 5.0)
         // Tail drops lower & swishes tautly when stalking/hunting!
         let huntDrop = hunt * 14.0
+        return (CGPoint(x: seatX + 34, y: seatY - 6),
+                CGPoint(x: seatX + 64, y: seatY + 2 + wag1 * 0.35 + huntDrop * 0.4),
+                CGPoint(x: seatX + 66 + wag2 * 0.4, y: seatY - 26 + wag1 * 0.7 + huntDrop),
+                CGPoint(x: seatX + 91 + wag2 * 0.5, y: seatY - 30 + wag1 * 0.85 + huntDrop))
+    }
 
-        // Signature low sweep out to the right, then playful upward curl at the tip!
-        let root = CGPoint(x: seatX + 34, y: seatY - 6)
-        let c1 = CGPoint(x: seatX + 64, y: seatY + 2 + wag1 * 0.35 + huntDrop * 0.4)
-        let c2 = CGPoint(x: seatX + 66 + wag2 * 0.4, y: seatY - 26 + wag1 * 0.7 + huntDrop)
-        let tip = CGPoint(x: seatX + 91 + wag2 * 0.5, y: seatY - 30 + wag1 * 0.85 + huntDrop)
+    static func bezierPoint(_ c: Curve, t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        return CGPoint(x: u*u*u*c.root.x + 3*u*u*t*c.c1.x + 3*u*t*t*c.c2.x + t*t*t*c.tip.x,
+                       y: u*u*u*c.root.y + 3*u*u*t*c.c1.y + 3*u*t*t*c.c2.y + t*t*t*c.tip.y)
+    }
+
+    /// The part of a curve from its start to `t` (de Casteljau), for the tail tucking away.
+    static func bezierPrefix(_ c: Curve, t: CGFloat) -> Curve {
+        func lerp(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+        let p01 = lerp(c.root, c.c1), p12 = lerp(c.c1, c.c2), p23 = lerp(c.c2, c.tip)
+        let p012 = lerp(p01, p12), p123 = lerp(p12, p23)
+        return (c.root, p01, p012, lerp(p012, p123))
+    }
+
+    private static func drawTail(in ctx: CGContext, seatX: CGFloat, seatY: CGFloat, physics: CatPhysics, coat: CatCoatTheme) {
+        // Grumpy: the tail slides back behind the body (out of sight at tuck 1).
+        let shown = 1 - physics.tailTuck * 0.97
+        guard shown > 0.05 else { return }
+        let full = tailCurve(physics: physics)
+        let (root, c1, c2, tip) = shown < 1 ? bezierPrefix(full, t: shown) : full
 
         ctx.saveGState()
         let tailColor = earTailColor(coat)
@@ -451,7 +493,7 @@ enum CatRenderer {
             ctx.clip()
             ctx.setStrokeColor(rgb(coat == .shorthair ? 0x55595A : 0xA57543, 0.50).cgColor)
             ctx.setLineWidth(3.5); ctx.setLineCap(.butt)
-            for t: CGFloat in [0.50, 0.78] {
+            for t: CGFloat in [0.50, 0.78] where shown >= 1 {
                 let u = 1-t
                 let p = CGPoint(x: u*u*u*root.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*tip.x,
                                 y: u*u*u*root.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*tip.y)
@@ -727,8 +769,9 @@ enum CatRenderer {
         let fold = physics.earFold.value
         let twitch = physics.earTwitch.value * 0.045
 
-        drawEar3D(in: ctx, isLeft: true, yawRad: yawRad, pitchRad: pitchRad, fold: fold, twitch: twitch, coat: coat)
-        drawEar3D(in: ctx, isLeft: false, yawRad: yawRad, pitchRad: pitchRad, fold: fold, twitch: -twitch, coat: coat)
+        let flat = max(0, min(1, physics.angerLevel))
+        drawEar3D(in: ctx, isLeft: true, yawRad: yawRad, pitchRad: pitchRad, fold: fold, twitch: twitch, flat: flat, coat: coat)
+        drawEar3D(in: ctx, isLeft: false, yawRad: yawRad, pitchRad: pitchRad, fold: fold, twitch: -twitch, flat: flat, coat: coat)
 
         ctx.restoreGState()
     }
@@ -765,13 +808,16 @@ enum CatRenderer {
 
     /// Head-local 3D corners of an ear before the 2.5D projection, plus its lean angle (0 = upright).
     /// Shared with the physics so the AirPods stay in the ear as it folds and twitches.
-    static func earCorners(isLeft: Bool, fold: CGFloat, twitch: CGFloat) -> (inner: EarPoint, outer: EarPoint, tip: EarPoint, angle: CGFloat) {
+    /// `flat` (0…1): grumpy "airplane ears", turned back and out, so from the front they look shorter and
+    /// point sideways.
+    static func earCorners(isLeft: Bool, fold: CGFloat, twitch: CGFloat, flat: CGFloat = 0) -> (inner: EarPoint, outer: EarPoint, tip: EarPoint, angle: CGFloat) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
-        let foldAngle = sign * (0.06 + fold * 0.34) + twitch
+        let foldAngle = sign * (0.06 + fold * 0.34 + flat * 0.62) + twitch
+        let length = 32.0 * (1 - 0.42 * flat)
         // Bases anchored comfortably inside the upper skull contour so they merge seamlessly at every yaw/pitch!
-        return (EarPoint(x: sign * 9.0, y: -16.0, z: 0.0),
-                EarPoint(x: sign * 35.0, y: -5.0, z: -2.0),
-                EarPoint(x: sign * 24.5 + sin(foldAngle) * 32.0, y: -20.0 - cos(foldAngle) * 32.0, z: -3.0),
+        return (EarPoint(x: sign * 9.0, y: -16.0 + flat * 2.0, z: 0.0),
+                EarPoint(x: sign * 35.0, y: -5.0 + flat * 1.5, z: -2.0),
+                EarPoint(x: sign * 24.5 + sin(foldAngle) * length, y: -20.0 - cos(foldAngle) * length, z: -3.0 - flat * 10.0),
                 foldAngle)
     }
 
@@ -782,10 +828,11 @@ enum CatRenderer {
         pitchRad: CGFloat,
         fold: CGFloat,
         twitch: CGFloat,
+        flat: CGFloat,
         coat: CatCoatTheme
     ) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
-        let corners = earCorners(isLeft: isLeft, fold: fold, twitch: twitch)
+        let corners = earCorners(isLeft: isLeft, fold: fold, twitch: twitch, flat: flat)
         func project(_ c: EarPoint) -> CGPoint { projectHead3D(x: c.x, y: c.y, z: c.z, yawRad: yawRad, pitchRad: pitchRad).pt }
         let innerBase3D = project(corners.inner)
         let outerBase3D = project(corners.outer)
@@ -890,7 +937,22 @@ enum CatRenderer {
             ctx.restoreGState()
             return
         }
-        if closure > 0 {
+        let anger = max(0, min(1, physics.angerLevel))
+        if anger > 0.02 {
+            // Grumpy: the lid slopes down toward the nose (inner corner low, outer corner high), not flat.
+            let lidY = -ry + 2 * ry * closure
+            let inward = -sign            // local x direction toward the nose
+            let slope = 0.62 * anger      // y per x: lower toward the nose
+            func lid(_ x: CGFloat) -> CGFloat { lidY + slope * x * inward }
+            let opening = CGMutablePath()
+            opening.move(to: CGPoint(x: -rx - 2, y: lid(-rx - 2)))
+            opening.addLine(to: CGPoint(x: rx + 2, y: lid(rx + 2)))
+            opening.addLine(to: CGPoint(x: rx + 2, y: ry + 2))
+            opening.addLine(to: CGPoint(x: -rx - 2, y: ry + 2))
+            opening.closeSubpath()
+            ctx.addPath(opening)
+            ctx.clip()
+        } else if closure > 0 {
             ctx.clip(to: CGRect(x: -rx - 2, y: -ry + 2 * ry * closure,
                                 width: 2 * rx + 4, height: 2 * ry * (1 - closure)))
         }
@@ -1485,6 +1547,22 @@ enum CatRenderer {
 
         // Front wing
         wing(-2.6 + flap * 0.35, alpha: 0.72)
+        ctx.restoreGState()
+    }
+
+    /// The 💢 anger mark, drawn as four small red curved strokes (no emoji font needed).
+    static func drawAngerMark(in ctx: CGContext, at center: CGPoint, size: CGFloat, alpha: CGFloat) {
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor(calibratedRed: 0.89, green: 0.17, blue: 0.16, alpha: alpha).cgColor)
+        ctx.setLineWidth(size * 0.17)
+        ctx.setLineCap(.round)
+        let a = size * 0.16, b = size * 0.62
+        for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] as [(CGFloat, CGFloat)] {
+            ctx.move(to: CGPoint(x: center.x + sx * a, y: center.y + sy * b))
+            ctx.addQuadCurve(to: CGPoint(x: center.x + sx * b, y: center.y + sy * a),
+                             control: CGPoint(x: center.x + sx * a * 1.2, y: center.y + sy * a * 1.2))
+            ctx.strokePath()
+        }
         ctx.restoreGState()
     }
 

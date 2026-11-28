@@ -640,6 +640,7 @@ private struct FunTab: View {
                 habit(tr("摸头、摸背时闭眼", "Closes its eyes when petted")) { physics?.demoPetting() }
                 habit(tr("连接耳机时戴上 AirPods 🎧", "Wears AirPods with headphones 🎧")) { physics?.demoEarbuds() }
                 habit(tr("睡着时会有蚊子来捣乱 🦟", "A mosquito visits while it sleeps 🦟")) { model.app?.runMosquitoDemo() }
+                habit(tr("一直摸它的尾巴会生气 💢", "Gets grumpy if you keep touching its tail 💢")) { physics?.demoGrumpyTail() }
             }
         }
     }

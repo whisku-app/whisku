@@ -343,6 +343,30 @@ final class CatPhysics {
 
     // Sleepy idle state
     private(set) var sleepiness: CGFloat = 0 // 0 = awake, 1 = napping
+
+    // Grumpy tail: keep touching the tail for 3 s and the cat gets grumpy. First the tail flicks faster (a
+    // warning), from 1.5 s the ears flatten, the eyes narrow and a 💢 appears, and at 3 s the tail tucks out
+    // of sight for 10 s. While grumpy, petting doesn't make it close its eyes, but calms it down faster.
+    static let grumpyAnnoyedAfter: CFTimeInterval = 1.5
+    /// From here the tail lashes even faster and wider: the last warning.
+    static let grumpyLastWarningAfter: CFTimeInterval = 2
+    static let grumpyAfter: CFTimeInterval = 3
+    static let grumpyDuration: CFTimeInterval = 10
+    /// Seconds of grumpiness each second of petting takes away (on top of time passing).
+    static let grumpyPetCalming: Double = 2
+    private var tailTouchStart: CFTimeInterval = 0   // 0 = not being touched
+    private var lastTailTouch: CFTimeInterval = 0
+    private var demoTailUntil: CFTimeInterval = 0
+    private(set) var grumpyUntil: CFTimeInterval = 0
+    /// 0 = calm, 1 = warning (faster flicks), 2 = last warning (even faster, wider).
+    private var tailWarning = 0
+    /// 0…1: how much wider the tail lashes (the last warning).
+    private(set) var tailLash: CGFloat = 0
+    /// 0…1: flattened ears, narrowed eyes and the 💢.
+    private(set) var angerLevel: CGFloat = 0
+    /// 0 = tail out, 1 = tucked out of sight.
+    private(set) var tailTuck: CGFloat = 0
+    var isGrumpy: Bool { CACurrentMediaTime() < grumpyUntil }
     private var sleepZCooldown: CGFloat = 0
 
     // Recent key memory so fast single taps linger visibly (~140ms)
@@ -354,7 +378,7 @@ final class CatPhysics {
     var effectiveEyeClosure: CGFloat {
         let petClose = max(petHeadIntensity * 1.0, petBodyIntensity * 0.62)
         let sleepClose = sleepiness * 0.92
-        return min(1.0, max(blinkProgress, max(petClose, sleepClose)))
+        return min(1.0, max(blinkProgress, max(petClose, max(sleepClose, angerLevel * 0.42))))
     }
 
     /// True when eyes should draw the signature glowing lime horizontal closed-eye lines
@@ -401,6 +425,46 @@ final class CatPhysics {
     /// Menu demo: the cat dozes off, a mosquito visits, the cat dozes off again, then wakes up.
     /// The nap ends once the cat has slept again for 2.5 s after the visit (60 s at most), so a slow
     /// frame rate can't end it mid-visit.
+    // MARK: Grumpy tail
+
+    /// The pointer moved over the tail. A pause longer than a stroke gap starts the 3 seconds over.
+    func registerTailTouch(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        guard now >= grumpyUntil else { return }
+        if now - lastTailTouch > CatPhysics.petStrokeGap { tailTouchStart = now }
+        lastTailTouch = now
+        sleepiness = 0
+    }
+
+    /// Demo: as if the tail were touched for 3 seconds.
+    func demoGrumpyTail(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        grumpyUntil = 0
+        tailTouchStart = now
+        lastTailTouch = now
+        demoTailUntil = now + Self.grumpyAfter + 0.1
+        sleepiness = 0
+    }
+
+    private func updateGrumpyTail(now: CFTimeInterval, dt: CGFloat) {
+        if now < demoTailUntil { lastTailTouch = now }
+        let touching = tailTouchStart > 0 && now - lastTailTouch <= CatPhysics.petStrokeGap
+        if !touching { tailTouchStart = 0 }
+        let held = touching ? now - tailTouchStart : 0
+        if held >= Self.grumpyAfter && now >= grumpyUntil {
+            grumpyUntil = now + Self.grumpyDuration
+            tailTouchStart = 0
+            demoTailUntil = 0
+            headOffsetY.velocity -= 30   // a little jolt
+        }
+        let grumpy = now < grumpyUntil
+        tailWarning = touching && !grumpy ? (held >= Self.grumpyLastWarningAfter ? 2 : 1) : 0
+        tailLash += ((tailWarning == 2 ? 1 : 0) - tailLash) * min(1, dt * 6)
+        let annoyed: CGFloat = grumpy ? 1 : max(0, min(1, CGFloat((held - Self.grumpyAnnoyedAfter) / 0.4)))
+        angerLevel += (annoyed - angerLevel) * min(1, dt * 8)
+        tailTuck = grumpy ? min(1, tailTuck + dt * 2.5) : max(0, tailTuck - dt * 2.0)
+    }
+
     // MARK: Demos (Settings › Fun): show a habit on demand
 
     private var demoKeys: [PhysicalKey] = []
@@ -784,7 +848,7 @@ final class CatPhysics {
     /// Same inputs as the renderer's ear drawing (see CatRenderer.drawEarsLayer).
     private func earCornersNow(isLeft: Bool) -> (inner: CatRenderer.EarPoint, outer: CatRenderer.EarPoint, tip: CatRenderer.EarPoint, angle: CGFloat) {
         let twitch = earTwitch.value * 0.045
-        return CatRenderer.earCorners(isLeft: isLeft, fold: earFold.value, twitch: isLeft ? twitch : -twitch)
+        return CatRenderer.earCorners(isLeft: isLeft, fold: earFold.value, twitch: isLeft ? twitch : -twitch, flat: angerLevel)
     }
 
     /// An AirPod held in a paw sits at the paw's inner top, so the paw stays outside the bud
@@ -850,6 +914,11 @@ final class CatPhysics {
     func registerPetStroke(canvasPoint: CGPoint, delta: CGFloat, isHead: Bool, at timestamp: CFTimeInterval? = nil) {
         guard CatSettings.shared.petInteraction else { return }
         let now = timestamp ?? CACurrentMediaTime()
+        if now < grumpyUntil {
+            // Grumpy: no happy eyes, but petting calms it down faster (~280 points of stroking a second).
+            grumpyUntil -= Double(delta) / 280 * Self.grumpyPetCalming
+            return
+        }
 
         // Petting must be deliberate: a cursor just passing over the cat shouldn't count.
         // A pause longer than the stroke gap starts a new stroke.
@@ -1002,6 +1071,12 @@ final class CatPhysics {
         } else {
             // Calm down gently once cursor stops darting
             huntIntensity.target = max(0.0, huntIntensity.target - dt * 0.65)
+        }
+        // No hunting eyes while its tail is being touched or it's grumpy (the pointer moving over the tail is
+        // fast, but it's being teased, not hunting).
+        if tailTouchStart > 0 || angerLevel > 0.05 || now < grumpyUntil {
+            huntIntensity.target = 0
+            huntIntensity.value = min(huntIntensity.value, max(0, huntIntensity.value - dt * 4))
         }
         huntIntensity.step(dt: dt, stiffness: 85, damping: 16)
         let hunt = max(0, min(1, huntIntensity.value))
@@ -1162,6 +1237,7 @@ final class CatPhysics {
         // Coiled low hunting crouch when chasing a fast-moving mouse!
         bodySquash.target = 1.0 - hunt * 0.11
 
+        updateGrumpyTail(now: now, dt: dt)
         headOffsetY.target = (leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 + hunt * 10.5)
         earFold.target = max(petHeadIntensity * 0.7, petBodyIntensity * 0.45) + sleepiness * 0.25 - hunt * 0.18
         earTwitch.target = 0
@@ -1275,7 +1351,8 @@ final class CatPhysics {
         let kpmBoost = min(2.4, CGFloat(kpmOverride ?? engine.currentKPM) / 160.0)
         let petBoost = max(petHeadIntensity, petBodyIntensity) * 1.4
         let huntBoost = hunt * 2.8
-        let tailSpeed: CGFloat = 1.85 + kpmBoost + petBoost + huntBoost - sleepiness * 1.1
+        let warningBoost: CGFloat = tailWarning == 2 ? 14 : tailWarning == 1 ? 6.5 : 0   // stop touching my tail!
+        let tailSpeed: CGFloat = 1.85 + kpmBoost + petBoost + huntBoost + warningBoost - sleepiness * 1.1
         tailPhase += dt * tailSpeed
 
         // 8. Update per-keycap glows

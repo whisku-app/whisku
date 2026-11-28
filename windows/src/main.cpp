@@ -1686,6 +1686,13 @@ void renderFriendCat(AppState& app, float dt) {
                 }
                 f.lastHover = cp;
                 f.hasLastHover = true;
+            } else if (zone == CatHitZone::Tail) {   // keep touching the tail and the cat gets grumpy
+                if (f.hasLastHover) {
+                    float d = std::hypot(cp.x - f.lastHover.x, cp.y - f.lastHover.y);
+                    if (d > 0.5f && d < 80.0f) f.physics.registerTailTouch();
+                }
+                f.lastHover = cp;
+                f.hasLastHover = true;
             } else {
                 f.hasLastHover = false;
             }
@@ -1788,6 +1795,13 @@ void tickAndRender(AppState& app) {
                     if (d > 0.5f && d < 80.0f) {
                         app.physics.registerPetStroke(cp, d, zone == CatHitZone::Head, app.settings);
                     }
+                }
+                app.lastHoverCanvas = cp;
+                app.hasLastHover = true;
+            } else if (zone == CatHitZone::Tail) {   // keep touching the tail and the cat gets grumpy
+                if (app.hasLastHover) {
+                    float d = std::hypot(cp.x - app.lastHoverCanvas.x, cp.y - app.lastHoverCanvas.y);
+                    if (d > 0.5f && d < 80.0f) app.physics.registerTailTouch();
                 }
                 app.lastHoverCanvas = cp;
                 app.hasLastHover = true;
@@ -2397,6 +2411,21 @@ int renderPreviewSheet(const std::wstring& outPath) {
         }
         runUntil([&] { return !p.mosquito.active && p.mosquitoDisturb < 0.05f && p.sleepiness > 0.9f; }, 30.0);
         snap(p, st, L"mosquito gone, asleep again");
+    }
+    {   // Grumpy tail: touched for 1 s (faster flicks), 2.7 s (flat ears, narrow eyes, anger mark, wider lashes),
+        // then grumpy with the tail tucked away
+        CatPhysics p; InputEngine eng = feed();
+        eng.lastMouseMoveTime = nowSeconds() - 10;
+        run(p, eng, st, 0.3, nullptr);
+        double start = nowSeconds();
+        p.demoGrumpyTail();
+        run(p, eng, st, start + 1.0 - nowSeconds(), nullptr);
+        snap(p, st, L"tail touched 1 s");
+        run(p, eng, st, start + 2.7 - nowSeconds(), nullptr);
+        snap(p, st, L"tail touched 2.7 s");
+        double end = nowSeconds() + 6.0;
+        while ((p.tailTuck < 1.0f || p.angerLevel < 0.98f) && nowSeconds() < end) { p.step(1.0f / 60.0f, rect, eng, st); Sleep(16); }
+        snap(p, st, L"grumpy, tail tucked");
     }
 
     const int cols = 4, labelH = 28;
@@ -3210,12 +3239,52 @@ int runSettingsSelfTest() {
         SendMessageW(GetDlgItem(w, ui::IdDemoFoot), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoPet), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoEarbuds), BM_CLICK, 0, 0);
+        SendMessageW(GetDlgItem(w, ui::IdDemoGrumpy), BM_CLICK, 0, 0);
         app.settings.saveToRegistry();
         CatSettings loaded;
         loaded.footEasterEgg = loaded.petInteraction = loaded.earbudAnimation = loaded.mosquitoVisits = false;
         loaded.loadFromRegistry();
         check(loaded.footEasterEgg && loaded.petInteraction && loaded.earbudAnimation && loaded.mosquitoVisits,
               "Fun: the demo buttons run, and the cat's habits are always on");
+        {   // Grumpy tail: warning, last warning, grumpy (tail tucked, petting calms it faster), calm again
+            CatPhysics p;
+            InputEngine eng; eng.externalFeed = true;
+            CatSettings cs;
+            RECT r = { 600, 300, 600 + 368, 300 + 320 };
+            double last = nowSeconds();
+            auto runFor = [&](double seconds, std::function<void()> each) {   // real frame times, like the app
+                double end = nowSeconds() + seconds;
+                while (nowSeconds() < end) {
+                    if (each) each();
+                    double t = nowSeconds();
+                    p.step((float)(t - last), r, eng, cs);
+                    last = t;
+                    Sleep(16);
+                }
+            };
+            runFor(0.3, nullptr);
+            CatRenderer::TailCurve c = CatRenderer::tailCurve(p);
+            Gdiplus::PointF tipPt = CatRenderer::bezierPoint(c, 0.9f);
+            check(CatRenderer::hitTest({ tipPt.X, tipPt.Y }, p) == CatHitZone::Tail, "Grumpy: the tail is a hover zone");
+            double start = nowSeconds();
+            p.demoGrumpyTail();
+            runFor(start + 1.0 - nowSeconds(), nullptr);
+            check(p.angerLevel < 0.1f && p.tailLash < 0.1f && !p.isGrumpy(), "Grumpy: at 1 s only the tail flicks faster");
+            runFor(start + 2.6 - nowSeconds(), nullptr);
+            check(p.angerLevel > 0.6f && p.tailLash > 0.6f && !p.isGrumpy(),
+                  "Grumpy: at 2.6 s the ears flatten, the eyes narrow, the anger mark shows and the tail lashes wider");
+            runFor(start + 3.8 - nowSeconds(), nullptr);
+            check(p.isGrumpy() && p.tailTuck > 0.9f && p.angerLevel > 0.9f, "Grumpy: at 3.8 s the tail is tucked away");
+            check(CatRenderer::hitTest({ tipPt.X, tipPt.Y }, p) != CatHitZone::Tail, "Grumpy: a tucked tail can't be touched");
+            check(p.huntIntensity.value < 0.05f, "Grumpy: no hunting eyes");
+            int i = 0;
+            runFor(1.0, [&] { ++i; p.registerPetStroke({ 172.0f + (i % 2) * 12.0f, 100.0f }, 12.0f, true, cs); });
+            check(p.isGrumpy() && p.petHeadIntensity < 0.05f, "Grumpy: petting doesn't make it close its eyes");
+            runFor(3.0, [&] { ++i; p.registerPetStroke({ 172.0f + (i % 2) * 12.0f, 100.0f }, 12.0f, true, cs); });
+            check(!p.isGrumpy(), "Grumpy: petting calms it down faster than 10 s");
+            runFor(0.8, nullptr);
+            check(p.tailTuck < 0.1f && p.angerLevel < 0.1f, "Grumpy: then the tail comes back");
+        }
         ui::showTab(ui::Cat);
         HWND coat = GetDlgItem(w, ui::IdCoat);
         SendMessageW(coat, CB_SETCURSEL, 1, 0);

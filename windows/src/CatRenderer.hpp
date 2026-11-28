@@ -13,7 +13,8 @@ enum class CatHitZone {
     None,
     Head,
     Body,
-    Keyboard   // drag-only: moving the cursor over the keyboard is not petting
+    Keyboard,  // drag-only: moving the cursor over the keyboard is not petting
+    Tail       // touching it for 3 s makes the cat grumpy
 };
 
 class CatRenderer {
@@ -29,6 +30,15 @@ public:
         float hdx = (p.x - headCenter.x) / 48.0f;
         float hdy = (p.y - headCenter.y) / 42.0f;
         if (hdx * hdx + hdy * hdy <= 1.0f) return CatHitZone::Head;
+
+        // The tail's visible part (not while it's tucked away).
+        if (physics.tailTuck < 0.3f) {
+            TailCurve c = tailCurve(physics);
+            for (int i = 8; i <= 24; i++) {   // t from 0.33 to 1: the part that sticks out from behind the body
+                Gdiplus::PointF q = bezierPoint(c, i / 24.0f);
+                if (std::hypot(p.x - q.X, p.y - q.Y) <= 10.0f) return CatHitZone::Tail;
+            }
+        }
 
         // Checked before the torso: the lower torso overlaps the keyboard.
         if (p.x >= 58.0f && p.x <= 294.0f && p.y >= 232.0f && p.y <= 296.0f) return CatHitZone::Keyboard;
@@ -94,6 +104,10 @@ public:
 
         // 10. Subtle Petting Sparkles & Sleep Z
         drawSparkles(g, physics, settings.eyeTheme);
+        if (physics.angerLevel > 0.02f) {   // grumpy: a red 💢 by the head
+            drawAngerMark(g, { headCenter.x + 41.0f, headCenter.y - 39.0f },
+                          15.0f * (1.0f + 0.08f * std::sin(physics.time * 9.0f)), physics.angerLevel);
+        }
         if (physics.mosquito.active) drawMosquito(g, physics.mosquito, physics.time);   // bothering the sleeping cat
     }
 
@@ -425,25 +439,75 @@ private:
 
     // MARK: - Tail
 
-    static void drawTail(Gdiplus::Graphics& g, float seatX, float seatY, const CatPhysics& physics, CatCoatTheme coat) {
+public:
+    struct TailCurve { Gdiplus::PointF root, c1, c2, tip; };
+
+    /// The tail's curve: a low sweep out to the right, then a playful upward curl at the tip.
+    static TailCurve tailCurve(const CatPhysics& physics) {
         using namespace Gdiplus;
+        float seatX = CatPhysics::SeatAnchor.x + physics.bodyShiftX.value;
+        float seatY = CatPhysics::SeatAnchor.y;
         float p = physics.tailPhase;
         float hunt = std::clamp(physics.huntIntensity.value, 0.0f, 1.0f);
-        float wag1 = std::sin(p) * (8.0f + hunt * 5.5f);
-        float wag2 = std::cos(p * 1.3f) * (6.0f + hunt * 4.5f);
-        float huntDrop = hunt * 14.0f;
+        float lash = physics.tailLash;   // the last warning before it gets grumpy: wider lashes
+        float wag1 = std::sin(p) * (8.0f + hunt * 5.5f + lash * 7.0f);
+        float wag2 = std::cos(p * 1.3f) * (6.0f + hunt * 4.5f + lash * 5.0f);
+        float huntDrop = hunt * 14.0f;   // the tail drops lower and swishes tautly when hunting
+        return { PointF(seatX + 34.0f, seatY - 6.0f),
+                 PointF(seatX + 64.0f, seatY + 2.0f + wag1 * 0.35f + huntDrop * 0.4f),
+                 PointF(seatX + 66.0f + wag2 * 0.4f, seatY - 26.0f + wag1 * 0.7f + huntDrop),
+                 PointF(seatX + 91.0f + wag2 * 0.5f, seatY - 30.0f + wag1 * 0.85f + huntDrop) };
+    }
 
-        PointF root(seatX + 34.0f, seatY - 6.0f);
-        PointF c1(seatX + 64.0f, seatY + 2.0f + wag1 * 0.35f + huntDrop * 0.4f);
-        PointF c2(seatX + 66.0f + wag2 * 0.4f, seatY - 26.0f + wag1 * 0.7f + huntDrop);
-        PointF tip(seatX + 91.0f + wag2 * 0.5f, seatY - 30.0f + wag1 * 0.85f + huntDrop);
+    static Gdiplus::PointF bezierPoint(const TailCurve& c, float t) {
+        float u = 1.0f - t;
+        return Gdiplus::PointF(u*u*u*c.root.X + 3*u*u*t*c.c1.X + 3*u*t*t*c.c2.X + t*t*t*c.tip.X,
+                               u*u*u*c.root.Y + 3*u*u*t*c.c1.Y + 3*u*t*t*c.c2.Y + t*t*t*c.tip.Y);
+    }
+
+    /// The part of a curve from its start to `t` (de Casteljau), for the tail tucking away.
+    static TailCurve bezierPrefix(const TailCurve& c, float t) {
+        auto lerp = [t](Gdiplus::PointF a, Gdiplus::PointF b) { return Gdiplus::PointF(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t); };
+        Gdiplus::PointF p01 = lerp(c.root, c.c1), p12 = lerp(c.c1, c.c2), p23 = lerp(c.c2, c.tip);
+        Gdiplus::PointF p012 = lerp(p01, p12), p123 = lerp(p12, p23);
+        return { c.root, p01, p012, lerp(p012, p123) };
+    }
+
+    /// The 💢 anger mark, drawn as four small red curved strokes (no emoji font needed).
+    static void drawAngerMark(Gdiplus::Graphics& g, Pt center, float size, float alpha) {
+        using namespace Gdiplus;
+        Pen pen(Color((BYTE)std::clamp(alpha * 255.0f, 0.0f, 255.0f), 227, 43, 41), size * 0.17f);
+        pen.SetStartCap(LineCapRound);
+        pen.SetEndCap(LineCapRound);
+        float a = size * 0.16f, b = size * 0.62f;
+        const float signs[4][2] = { { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
+        for (const auto& sg : signs) {
+            float sx = sg[0], sy = sg[1];
+            GraphicsPath stroke;
+            addQuadBezier(stroke, { center.x + sx * a, center.y + sy * b },
+                          { center.x + sx * a * 1.2f, center.y + sy * a * 1.2f },
+                          { center.x + sx * b, center.y + sy * a });
+            g.DrawPath(&pen, &stroke);
+        }
+    }
+
+private:
+    static void drawTail(Gdiplus::Graphics& g, float seatX, float seatY, const CatPhysics& physics, CatCoatTheme coat) {
+        using namespace Gdiplus;
+        (void)seatX; (void)seatY;
+        // Grumpy: the tail slides back behind the body (out of sight at tuck 1).
+        float shown = 1.0f - physics.tailTuck * 0.97f;
+        if (shown <= 0.05f) return;
+        TailCurve full = tailCurve(physics);
+        TailCurve c = shown < 1.0f ? bezierPrefix(full, shown) : full;
+        PointF root = c.root, c1 = c.c1, c2 = c.c2, tip = c.tip;
 
         Pen tailPen(earTailColor(coat), 11.0f);
         tailPen.SetStartCap(LineCapRound);
         tailPen.SetEndCap(LineCapRound);
         tailPen.SetLineJoin(LineJoinRound);
         g.DrawBezier(&tailPen, root, c1, c2, tip);
-        if (patterned(coat)) {
+        if (patterned(coat) && shown >= 1.0f) {   // the stripes only while the whole tail shows
             GraphicsState state = g.Save();
             GraphicsPath outline; outline.AddBezier(root,c1,c2,tip); outline.Widen(&tailPen);
             g.SetClip(&outline, CombineModeIntersect);
@@ -474,15 +538,16 @@ private:
         float fold = physics.earFold.value;
         float twitch = physics.earTwitch.value * 0.045f;
 
-        drawEar3D(g, true, yawRad, pitchRad, fold, twitch, coat);
-        drawEar3D(g, false, yawRad, pitchRad, fold, -twitch, coat);
+        float flat = std::clamp(physics.angerLevel, 0.0f, 1.0f);   // grumpy airplane ears
+        drawEar3D(g, true, yawRad, pitchRad, fold, twitch, flat, coat);
+        drawEar3D(g, false, yawRad, pitchRad, fold, -twitch, flat, coat);
         g.Restore(st);
     }
 
-    static void drawEar3D(Gdiplus::Graphics& g, bool isLeft, float yawRad, float pitchRad, float fold, float twitch, CatCoatTheme coat) {
+    static void drawEar3D(Gdiplus::Graphics& g, bool isLeft, float yawRad, float pitchRad, float fold, float twitch, float flat, CatCoatTheme coat) {
         using namespace Gdiplus;
         float sign = isLeft ? -1.0f : 1.0f;
-        CatPhysics::EarCorners e = CatPhysics::earCorners(isLeft, fold, twitch);   // shared with the AirPods
+        CatPhysics::EarCorners e = CatPhysics::earCorners(isLeft, fold, twitch, flat);   // shared with the AirPods
         Pt innerBase = projectHead3D(e.inner.x, e.inner.y, e.inner.z, yawRad, pitchRad);
         Pt outerBase = projectHead3D(e.outer.x, e.outer.y, e.outer.z, yawRad, pitchRad);
         Pt tip3D     = projectHead3D(e.tip.x, e.tip.y, e.tip.z, yawRad, pitchRad);
@@ -698,9 +763,23 @@ private:
             g.Restore(st);
             return;
         }
-        RectF opening(-rx - 2.0f, -ry + 2.0f * ry * closure,
-                      2.0f * rx + 4.0f, 2.0f * ry * (1.0f - closure));
-        if (closure > 0.0f) g.SetClip(opening, CombineModeIntersect);
+        float anger = std::clamp(physics.angerLevel, 0.0f, 1.0f);
+        if (anger > 0.02f) {
+            // Grumpy: the lid slopes down toward the nose (inner corner low, outer corner high), not flat.
+            float lidY = -ry + 2.0f * ry * closure;
+            float inward = -sign;            // local x direction toward the nose
+            float slope = 0.62f * anger;     // y per x: lower toward the nose
+            auto lid = [&](float x) { return lidY + slope * x * inward; };
+            PointF pts[4] = { PointF(-rx - 2.0f, lid(-rx - 2.0f)), PointF(rx + 2.0f, lid(rx + 2.0f)),
+                              PointF(rx + 2.0f, ry + 2.0f), PointF(-rx - 2.0f, ry + 2.0f) };
+            GraphicsPath opening;
+            opening.AddPolygon(pts, 4);
+            g.SetClip(&opening, CombineModeIntersect);
+        } else if (closure > 0.0f) {
+            RectF opening(-rx - 2.0f, -ry + 2.0f * ry * closure,
+                          2.0f * rx + 4.0f, 2.0f * ry * (1.0f - closure));
+            g.SetClip(opening, CombineModeIntersect);
+        }
 
         SolidBrush irisBrush(eyeCol);
         g.FillRectangle(&irisBrush, -rx - 1.0f, -ry - 1.0f, rx * 2.0f + 2.0f, ry * 2.0f + 2.0f);

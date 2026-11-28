@@ -207,10 +207,28 @@ public:
     int totalPetSessions = 0;
     float sleepiness = 0.0f;
 
+    // Grumpy tail (same as macOS): keep touching the tail for 3 s and the cat gets grumpy. First the tail
+    // flicks faster (a warning), from 1.5 s the ears flatten, the eyes narrow and a 💢 appears, from 2 s the
+    // tail lashes even faster (the last warning), and at 3 s the tail tucks out of sight for 10 s. While
+    // grumpy, petting doesn't make it close its eyes, but calms it down faster.
+    static constexpr double GrumpyAnnoyedAfter = 1.5;
+    static constexpr double GrumpyLastWarningAfter = 2.0;
+    static constexpr double GrumpyAfter = 3.0;
+    static constexpr double GrumpyDuration = 10.0;
+    /// Seconds of grumpiness each second of petting takes away (on top of time passing).
+    static constexpr double GrumpyPetCalming = 2.0;
+    /// 0…1: how much wider the tail lashes (the last warning).
+    float tailLash = 0.0f;
+    /// 0…1: flattened ears, narrowed eyes and the 💢.
+    float angerLevel = 0.0f;
+    /// 0 = tail out, 1 = tucked out of sight.
+    float tailTuck = 0.0f;
+    bool isGrumpy() const { return nowSeconds() < grumpyUntil_; }
+
     float effectiveEyeClosure() const {
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
         float sleepClose = sleepiness * 0.92f;
-        return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, sleepClose)));
+        return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, std::max(sleepClose, angerLevel * 0.42f))));
     }
 
     bool isHappyClosedEyes() const { return petHeadIntensity > 0.45f || isCheering(); }
@@ -257,6 +275,25 @@ public:
     /// Headphones "connected" and music playing for a moment: the AirPods go in, stay for 3 seconds, and
     /// come out again (unless real headphones are connected).
     void demoEarbuds() { demoEarbudsUntil_ = nowSeconds() + EarbudPutOnDuration + 3.0; }
+
+    /// As if the tail were touched for 3 seconds: warning, last warning, then grumpy.
+    void demoGrumpyTail(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        grumpyUntil_ = 0.0;
+        tailTouchStart_ = now;
+        lastTailTouch_ = now;
+        demoTailUntil_ = now + GrumpyAfter + 0.1;
+        sleepiness = 0.0f;
+    }
+
+    /// The pointer moved over the tail. A pause longer than a stroke gap starts the 3 seconds over.
+    void registerTailTouch(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        if (now < grumpyUntil_) return;
+        if (now - lastTailTouch_ > PetStrokeGap) tailTouchStart_ = now;
+        lastTailTouch_ = now;
+        sleepiness = 0.0f;
+    }
 
     /// Menu demo: the cat dozes off, a mosquito visits, the cat dozes off again, then wakes up.
     /// The nap ends once the cat has slept again for 2.5 s after the visit (60 s at most), so a slow
@@ -376,16 +413,19 @@ public:
     }
 
     /// Head-local 3D ear corners before projection, plus the ear's lean (shared with the renderer).
-    static EarCorners earCorners(bool isLeft, float fold, float twitch) {
+    /// `flat` (0…1): grumpy "airplane ears", turned back and out, so from the front they look shorter and
+    /// point sideways.
+    static EarCorners earCorners(bool isLeft, float fold, float twitch, float flat = 0.0f) {
         float sign = isLeft ? -1.0f : 1.0f;
-        float angle = sign * (0.06f + fold * 0.34f) + twitch;
-        return { { sign * 9.0f, -16.0f, 0.0f }, { sign * 35.0f, -5.0f, -2.0f },
-                 { sign * 24.5f + std::sin(angle) * 32.0f, -20.0f - std::cos(angle) * 32.0f, -3.0f }, angle };
+        float angle = sign * (0.06f + fold * 0.34f + flat * 0.62f) + twitch;
+        float length = 32.0f * (1.0f - 0.42f * flat);
+        return { { sign * 9.0f, -16.0f + flat * 2.0f, 0.0f }, { sign * 35.0f, -5.0f + flat * 1.5f, -2.0f },
+                 { sign * 24.5f + std::sin(angle) * length, -20.0f - std::cos(angle) * length, -3.0f - flat * 10.0f }, angle };
     }
 
     EarCorners earCornersNow(bool isLeft) const {
         float twitch = earTwitch.value * 0.045f;
-        return earCorners(isLeft, earFold.value, isLeft ? twitch : -twitch);
+        return earCorners(isLeft, earFold.value, isLeft ? twitch : -twitch, std::clamp(angerLevel, 0.0f, 1.0f));
     }
 
     /// 2.5D projection on the head sphere (same as the renderer), also returning depth.
@@ -493,6 +533,11 @@ public:
     void registerPetStroke(Pt canvasPoint, float delta, bool isHead, const CatSettings& settings) {
         if (!settings.petInteraction) return;
         double now = nowSeconds();
+        if (now < grumpyUntil_) {
+            // Grumpy: no happy eyes, but petting calms it down faster (~280 points of stroking a second).
+            grumpyUntil_ -= (double)delta / 280.0 * GrumpyPetCalming;
+            return;
+        }
 
         // Petting must be deliberate: a cursor just passing over the cat shouldn't count.
         // A pause longer than the stroke gap starts a new stroke.
@@ -597,6 +642,12 @@ public:
             sleepiness = 0.0f;
         } else {
             huntIntensity.target = std::max(0.0f, huntIntensity.target - dt * 0.65f);
+        }
+        // No hunting eyes while its tail is being touched or it's grumpy (the pointer moving over the tail is
+        // fast, but it's being teased, not hunting).
+        if (tailTouchStart_ > 0.0 || angerLevel > 0.05f || now < grumpyUntil_) {
+            huntIntensity.target = 0.0f;
+            huntIntensity.value = std::min(huntIntensity.value, std::max(0.0f, huntIntensity.value - dt * 4.0f));
         }
         huntIntensity.step(dt, 85.0f, 16.0f);
         float hunt = std::clamp(huntIntensity.value, 0.0f, 1.0f);
@@ -742,6 +793,7 @@ public:
         bodyShiftX.target = std::clamp(targetShiftX, -16.0f, 16.0f);
         bodyTilt.target = std::clamp(targetBodyTilt, -0.12f, 0.12f);
         bodySquash.target = 1.0f - hunt * 0.11f;
+        updateGrumpyTail(now, dt);
         headOffsetY.target = (leftPawTyping || rightPawTyping) ? 3.5f : (sleepiness * 5.0f + hunt * 10.5f);
         earFold.target = std::max(petHeadIntensity * 0.7f, petBodyIntensity * 0.45f) + sleepiness * 0.25f - hunt * 0.18f;
         earTwitch.target = 0.0f;
@@ -842,7 +894,8 @@ public:
         // 7. Tail wag speed
         float kpmBoost = std::min(2.4f, (float)engine.currentKPM() / 160.0f);
         float petBoost = std::max(petHeadIntensity, petBodyIntensity) * 1.4f;
-        float tailSpeed = 1.85f + kpmBoost + petBoost + hunt * 2.8f - sleepiness * 1.1f;
+        float warningBoost = tailWarning_ == 2 ? 14.0f : tailWarning_ == 1 ? 6.5f : 0.0f;   // stop touching my tail!
+        float tailSpeed = 1.85f + kpmBoost + petBoost + hunt * 2.8f + warningBoost - sleepiness * 1.1f;
         tailPhase += dt * tailSpeed;
 
         // 8. Keycap glow decay
@@ -900,6 +953,11 @@ private:
     double demoKeysUntil_ = 0.0;
     double demoPetStart_ = 0.0;
     double demoEarbudsUntil_ = 0.0;
+    double tailTouchStart_ = 0.0;   // 0 = not being touched
+    double lastTailTouch_ = 0.0;
+    double demoTailUntil_ = 0.0;
+    double grumpyUntil_ = 0.0;
+    int tailWarning_ = 0;           // 0 calm, 1 warning (faster flicks), 2 last warning (even faster, wider)
     double earbudPhaseStart_ = 0.0;
     float musicNoteCooldown_ = 0.6f;
     double lastPetTime_ = 0.0;
@@ -942,6 +1000,25 @@ private:
         mosquito.position = { -14.0f, hc.y - 58.0f };
         swatsDone_ = 0;
         swatStart_ = -1.0f;
+    }
+
+    void updateGrumpyTail(double now, float dt) {
+        if (now < demoTailUntil_) lastTailTouch_ = now;
+        bool touching = tailTouchStart_ > 0.0 && now - lastTailTouch_ <= PetStrokeGap;
+        if (!touching) tailTouchStart_ = 0.0;
+        double held = touching ? now - tailTouchStart_ : 0.0;
+        if (held >= GrumpyAfter && now >= grumpyUntil_) {
+            grumpyUntil_ = now + GrumpyDuration;
+            tailTouchStart_ = 0.0;
+            demoTailUntil_ = 0.0;
+            headOffsetY.velocity -= 30.0f;   // a little jolt
+        }
+        bool grumpy = now < grumpyUntil_;
+        tailWarning_ = touching && !grumpy ? (held >= GrumpyLastWarningAfter ? 2 : 1) : 0;
+        tailLash += ((tailWarning_ == 2 ? 1.0f : 0.0f) - tailLash) * std::min(1.0f, dt * 6.0f);
+        float annoyed = grumpy ? 1.0f : std::clamp((float)((held - GrumpyAnnoyedAfter) / 0.4), 0.0f, 1.0f);
+        angerLevel += (annoyed - angerLevel) * std::min(1.0f, dt * 8.0f);
+        tailTuck = grumpy ? std::min(1.0f, tailTuck + dt * 2.5f) : std::max(0.0f, tailTuck - dt * 2.0f);
     }
 
     void updateMosquito(double now, float dt, bool awake, const CatSettings& settings) {
