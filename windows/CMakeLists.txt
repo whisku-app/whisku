@@ -17,4 +17,4 @@ else()
     target_compile_options(Whisku PRIVATE -O2 -municode)
 endif()
 
-target_link_libraries(Whisku PRIVATE user32 gdi32 gdiplus shell32 advapi32 winhttp wtsapi32 bcrypt ole32 oleaut32 uuid)
+target_link_libraries(Whisku PRIVATE user32 gdi32 gdiplus shell32 advapi32 winhttp wtsapi32 bcrypt ole32 oleaut32 uuid comctl32)

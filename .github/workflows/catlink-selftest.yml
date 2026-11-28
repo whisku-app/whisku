@@ -81,6 +81,17 @@ jobs:
           if exist whisku-update-selftest.txt type whisku-update-selftest.txt
           exit /b %RC%
 
+      - name: Run settings window self-test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: cmd
+        run: |
+          cd windows
+          start "" /wait Whisku.exe --settings-selftest
+          set RC=%ERRORLEVEL%
+          if exist whisku-settings-selftest.txt type whisku-settings-selftest.txt
+          exit /b %RC%
+
       - name: Render preview sheet
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 5
@@ -101,4 +112,6 @@ jobs:
             windows/whisku-claude-selftest.txt
             windows/whisku-break-selftest.txt
             windows/whisku-update-selftest.txt
+            windows/whisku-settings-selftest.txt
+            windows/whisku-settings-*.png
             windows/preview.png

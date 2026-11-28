@@ -168,6 +168,53 @@ public:
         logic.setInterval(m * 60.0, now);
     }
 
+    // For the menu and the settings window (same texts as macOS).
+
+    /// "Working for 1 h 20 min" or "On a break"; empty while the reminder is off.
+    std::wstring statusText(double now) const {
+        if (minutes <= 0) return L"";
+        return logic.phase == Phase::Rest ? std::wstring(tr(L"正在休息", L"On a break"))
+                                          : tr(L"已连续工作 ", L"Working for ") + duration(logic.workedSeconds(now));
+    }
+
+    /// When the next reminder is due (same clock as `now`); nothing while off or on a break.
+    std::optional<double> nextReminderAt() const {
+        if (minutes <= 0 || logic.interval <= 0) return std::nullopt;
+        if (logic.phase == Phase::Work) return logic.workStart + logic.interval;
+        if (logic.phase == Phase::Remind) return logic.lastReminderAt + RepeatEvery;
+        return std::nullopt;
+    }
+
+    /// "15:40", the next reminder on the wall clock as Windows shows times; empty if there is none.
+    std::wstring nextBreakClock(double now) const {
+        auto at = nextReminderAt();
+        if (!at) return L"";
+        double left = std::max(0.0, *at - now);
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        ULARGE_INTEGER u;
+        u.LowPart = ft.dwLowDateTime;
+        u.HighPart = ft.dwHighDateTime;
+        u.QuadPart += (ULONGLONG)(left * 10000000.0);
+        ft.dwLowDateTime = u.LowPart;
+        ft.dwHighDateTime = u.HighPart;
+        SYSTEMTIME utc, local;
+        FileTimeToSystemTime(&ft, &utc);
+        SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local);
+        wchar_t buf[64] = {};
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, buf, 64);
+        return buf;
+    }
+
+    /// "15:40 (in 40 min)"; empty if there is no next reminder.
+    std::wstring nextBreakText(double now) const {
+        auto at = nextReminderAt();
+        if (!at) return L"";
+        double left = std::max(0.0, *at - now);
+        std::wstring time = nextBreakClock(now);
+        return left < 60 ? time + tr(L"（马上）", L" (now)") : time + tr(L"（还有 ", L" (in ") + duration(left) + tr(L"）", L")");
+    }
+
     /// A key press, click or scroll on this PC.
     void noteInput(double now) { logic.noteInput(now); }
 

@@ -61,13 +61,14 @@ struct CatSettings {
         showKeyBadges    = readDword(L"ShowKeyBadges", 1) != 0;
         showMouseBadges  = readDword(L"ShowMouseBadges", 1) != 0;
         showKeyLegends   = readDword(L"ShowKeyLegends", 1) != 0;
-        footEasterEgg    = readDword(L"FootEasterEgg", 1) != 0;
-        petInteraction   = readDword(L"PetInteraction", 1) != 0;
+        // The cat's habits are always on: Settings › Fun shows each with a Demo button, no switch.
+        footEasterEgg    = true;
+        petInteraction   = true;
         fullClickThrough = readDword(L"FullClickThrough", 0) != 0;
         alwaysOnTop      = readDword(L"AlwaysOnTop", 1) != 0;
         runAsAdmin       = readDword(L"RunAsAdmin", 0) != 0;
-        earbudAnimation  = readDword(L"EarbudAnimation", 1) != 0;
-        mosquitoVisits   = readDword(L"MosquitoVisits", 1) != 0;
+        earbudAnimation  = true;
+        mosquitoVisits   = true;
         scale            = std::clamp((float)readDword(L"ScalePct", 100) / 100.0f, 0.5f, 2.0f);
         coatTheme        = (CatCoatTheme)std::clamp((int)readDword(L"CoatTheme", 0), 0, 3);
         keyboardTheme    = (KeyboardTheme)std::clamp((int)readDword(L"KeyboardTheme", 0), 0, 2);
@@ -236,6 +237,23 @@ public:
     static constexpr float MosquitoFlight = 6.6f;
     static constexpr float MosquitoSwatAges[2] = { 2.88f, 3.88f };
     static constexpr float MosquitoSwatDuration = 0.42f;
+
+    // Demos (Settings › Fun): show a habit on demand.
+
+    /// Three keys held at once for a moment: one under each paw, and the hind foot on the third.
+    void demoFoot(const CatSettings& settings) {
+        demoKeys_ = { PhysicalKey::A, PhysicalKey::D, PhysicalKey::J };
+        demoActiveKeys_ = std::unordered_set<PhysicalKey>(demoKeys_.begin(), demoKeys_.end());
+        for (PhysicalKey k : demoKeys_) triggerKeyDown(k, settings);
+        demoKeysUntil_ = nowSeconds() + 1.6;
+    }
+
+    /// About 2.5 seconds of stroking the cat's head, so it closes its eyes.
+    void demoPetting() { demoPetStart_ = nowSeconds(); }
+
+    /// Headphones "connected" and music playing for a moment: the AirPods go in, stay for 3 seconds, and
+    /// come out again (unless real headphones are connected).
+    void demoEarbuds() { demoEarbudsUntil_ = nowSeconds() + EarbudPutOnDuration + 3.0; }
 
     /// Menu demo: the cat dozes off, a mosquito visits, the cat dozes off again, then wakes up.
     /// The nap ends once the cat has slept again for 2.5 s after the visit (60 s at most), so a slow
@@ -509,8 +527,14 @@ public:
         engine.pollMouse(dt);
 
         double now = nowSeconds();
-        const auto& activeKeys = engine.activeKeys;
-        const auto& orderedKeys = engine.pressedOrder;
+        const bool demoKeysHeld = now < demoKeysUntil_;   // a Demo button is "holding" keys
+        const auto& activeKeys = demoKeysHeld ? demoActiveKeys_ : engine.activeKeys;
+        const auto& orderedKeys = demoKeysHeld ? demoKeys_ : engine.pressedOrder;
+        if (demoPetStart_ > 0.0) {   // the petting demo strokes the head back and forth for 2.5 s
+            double t = now - demoPetStart_;
+            if (t > 2.5) demoPetStart_ = 0.0;
+            else registerPetStroke({ 184.0f + 26.0f * (float)std::sin(t * 9.0), 118.0f }, 280.0f * dt, true, settings);
+        }
 
         // 1. Petting decay & sparkles
         if (now - lastPetTime_ > 0.28) {
@@ -868,6 +892,11 @@ private:
     double lastScrollTime_ = 0.0;
     float scrollStrokePhase_ = 0.0f;
     bool headphonesConnected_ = false;
+    std::vector<PhysicalKey> demoKeys_;
+    std::unordered_set<PhysicalKey> demoActiveKeys_;
+    double demoKeysUntil_ = 0.0;
+    double demoPetStart_ = 0.0;
+    double demoEarbudsUntil_ = 0.0;
     double earbudPhaseStart_ = 0.0;
     float musicNoteCooldown_ = 0.6f;
     double lastPetTime_ = 0.0;
@@ -1034,7 +1063,8 @@ private:
     }
 
     void updateEarbudPhase(double now, float dt, const CatSettings& settings) {
-        bool wants = headphonesConnected_ && settings.earbudAnimation;
+        const bool demo = now < demoEarbudsUntil_;   // Settings › Fun › AirPods demo
+        bool wants = (headphonesConnected_ || demo) && settings.earbudAnimation;
         if ((earbudPhase == EarbudPhase::Off && wants) || (earbudPhase == EarbudPhase::On && !wants)) {
             earbudPhase = wants ? EarbudPhase::PuttingOn : EarbudPhase::TakingOff;
             earbudPhaseStart_ = now;
@@ -1059,7 +1089,7 @@ private:
             }
         }
         // Music notes drift out of the ears while something is playing through the headphones.
-        if (earbudPhase == EarbudPhase::On && headphonesPlaying && sleepiness < 0.5f) {
+        if (earbudPhase == EarbudPhase::On && (headphonesPlaying || demo) && sleepiness < 0.5f) {
             musicNoteCooldown_ -= dt;
             if (musicNoteCooldown_ <= 0.0f) {
                 musicNoteCooldown_ = randRange(1.5f, 2.6f);

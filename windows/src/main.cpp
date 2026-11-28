@@ -3,6 +3,7 @@
 #define _UNICODE
 #include <windows.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <winhttp.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -25,6 +26,7 @@
 #include <endpointvolume.h>
 
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "shell32.lib")
@@ -131,6 +133,11 @@ enum MenuCmd : UINT {
     CMD_BREAK_120,
     CMD_BREAK_180,
     CMD_BREAK_PREVIEW,
+    CMD_SETTINGS,            // Settings (on the tab it showed last)
+    CMD_SETTINGS_GENERAL,
+    CMD_SETTINGS_CAT,
+    CMD_SETTINGS_ALERTS,
+    CMD_SETTINGS_LINK,
     CMD_QUIT
 };
 
@@ -1348,53 +1355,6 @@ void startLinkDemo(AppState& app) {
     std::sort(app.demoQueue.begin(), app.demoQueue.end(), [](const auto& a, const auto& b) { return a.applyAt < b.applyAt; });
 }
 
-void appendLinkMenu(AppState& app, HMENU menu) {
-    using catlink::Status;
-    HMENU sub = CreatePopupMenu();
-    Status st = app.link.status();
-    std::string fname = app.link.friendName();
-    std::wstring friendW = fname.empty() ? tr(L"朋友", L"your friend") : catlink::widen(fname);
-    std::wstring status;
-    switch (st) {
-        case Status::Off: status = tr(L"未连线", L"not linked"); break;
-        case Status::Connecting: status = tr(L"正在连接服务器…", L"connecting to the server\u2026"); break;
-        case Status::WaitingForFriend: status = tr(L"已连接，等待朋友输入配对码", L"connected, waiting for your friend to enter the code"); break;
-        case Status::Linked: status = tr(L"已和 ", L"linked with ") + friendW + tr(L" 连线 \u25CF", L" \u25CF"); break;
-        case Status::FriendOffline: status = friendW + tr(L" 已离线，等待对方回来", L" is offline, waiting for them to come back"); break;
-        case Status::Reconnecting: status = tr(L"网络中断，正在重新连接…", L"network lost, reconnecting\u2026"); break;
-        case Status::FriendPaused: status = friendW + tr(L" 暂停了分享，暂时看不到 TA 的猫", L" paused sharing, so their cat is hidden"); break;
-    }
-    AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, (tr(L"状态：", L"Status: ") + status).c_str());
-    std::wstring err = app.link.lastError();
-    if (st == Status::Reconnecting && !err.empty()) AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, (tr(L"原因：", L"Reason: ") + err).c_str());
-    AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
-    if (st == Status::Off) {
-        AppendMenuW(sub, MF_STRING, CMD_LINK_CREATE, tr(L"创建配对码（自动复制，发给朋友）", L"Create a pairing code (copied for you to send to a friend)"));
-        AppendMenuW(sub, MF_STRING, CMD_LINK_JOIN, tr(L"粘贴朋友的配对码并连线（请先复制配对码）", L"Paste a friend's pairing code and link (copy it first)"));
-        if (!app.savedLinkCode.empty()) AppendMenuW(sub, MF_STRING, CMD_LINK_RECONNECT, (tr(L"重新连线（", L"Reconnect (") + app.savedLinkCode + tr(L"）", L")")).c_str());
-    } else if (auto code = app.link.code()) {
-        AppendMenuW(sub, MF_STRING, CMD_LINK_COPY, (tr(L"复制配对码 ", L"Copy pairing code ") + code->display()).c_str());
-        AppendMenuW(sub, MF_STRING, CMD_LINK_DISCONNECT, tr(L"断开连线", L"Disconnect"));
-    }
-    bool paused = app.link.paused();
-    AppendMenuW(sub, MF_STRING | (paused ? MF_CHECKED : 0), CMD_LINK_PAUSE, tr(L"\u23F8 暂停分享我的猫", L"\u23F8 Pause sharing my cat"));
-    if (paused) AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, tr(L"    朋友看不到你的猫，也收不到你的任何动作", L"    Your friend can't see your cat or any of your activity"));
-    AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
-    HMENU server = CreatePopupMenu();
-    AppendMenuW(server, MF_STRING | (app.linkServer == 'C' ? MF_CHECKED : 0), CMD_LINK_SERVER_CN, tr(L"EMQX 中国（上海）", L"EMQX China (Shanghai)"));
-    AppendMenuW(server, MF_STRING | (app.linkServer == 'G' ? MF_CHECKED : 0), CMD_LINK_SERVER_GLOBAL, tr(L"EMQX 国际（美国）", L"EMQX global (US)"));
-    AppendMenuW(sub, MF_POPUP, (UINT_PTR)server, tr(L"新配对码使用的服务器", L"Server for new pairing codes"));
-    std::wstring nickItem = tr(L"我的昵称：", L"My nickname: ") + (app.nickname.empty() ? std::wstring(tr(L"未设置", L"not set")) : app.nickname) + L"…";
-    AppendMenuW(sub, MF_STRING, CMD_LINK_NICKNAME, nickItem.c_str());
-    AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(sub, MF_STRING, CMD_LINK_DEMO, tr(L"\U0001F3AC 演示：模拟一位朋友", L"\U0001F3AC Demo: pretend friend"));
-    AppendMenuW(sub, MF_STRING, CMD_LINK_EXPLAIN, tr(L"对方能看到什么？", L"What does my friend see?"));
-    const wchar_t* title = paused && st != Status::Off ? tr(L"\U0001F517 猫咪连线（暂停分享中）", L"\U0001F517 Cat Link (sharing paused)")
-                         : st == Status::Linked || st == Status::FriendPaused ? tr(L"\U0001F517 猫咪连线（已连线）", L"\U0001F517 Cat Link (linked)")
-                         : tr(L"\U0001F517 猫咪连线", L"\U0001F517 Cat Link");
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, title);
-}
-
 void handleLinkCommand(AppState& app, UINT cmd) {
     HWND owner = app.menuOwnerHwnd ? app.menuOwnerHwnd : app.hwnd;
     switch (cmd) {
@@ -1480,144 +1440,104 @@ void onClaudeAlert(AppState& app, const claude::Alert* alert) {
     if (app.claude.sound && app.isVisible) MessageBeep(alert->kind == claude::Kind::Done ? MB_OK : MB_ICONASTERISK);
 }
 
-void showContextMenu(AppState& app, POINT screenPt) {
+// The settings window (everything that isn't in the short menu).
+#include "SettingsWindow.hpp"
+
+/// 8637 -> "8,637", grouped the way Windows shows numbers.
+std::wstring groupedNumber(long long n) {
+    std::wstring digits = std::to_wstring(n);
+    wchar_t sep[8] = L",", dec[8] = L".";
+    GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_STHOUSAND, sep, 8);
+    NUMBERFMTW fmt = {};
+    fmt.Grouping = 3;
+    fmt.lpDecimalSep = dec;
+    fmt.lpThousandSep = sep;
+    fmt.NegativeOrder = 1;
+    wchar_t buf[64] = {};
+    return GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, digits.c_str(), &fmt, buf, 64) > 0 ? std::wstring(buf) : digits;
+}
+
+/// The short menu's Cat Link line ("🔗 Linked with Mia"), or empty while Cat Link is off.
+std::wstring linkMenuLine(AppState& app) {
+    std::string fname = app.link.friendName();
+    std::wstring friendW = fname.empty() ? tr(L"朋友", L"your friend") : catlink::widen(fname);
+    switch (app.link.status()) {
+        case catlink::Status::Off: return L"";
+        case catlink::Status::Connecting:
+        case catlink::Status::Reconnecting: return tr(L"\U0001F517 猫咪连线：正在连接…", L"\U0001F517 Cat Link: connecting…");
+        case catlink::Status::WaitingForFriend: return tr(L"\U0001F517 猫咪连线：等待朋友加入", L"\U0001F517 Cat Link: waiting for your friend");
+        case catlink::Status::Linked: return tr(L"\U0001F517 已和 ", L"\U0001F517 Linked with ") + friendW + tr(L" 连线", L"");
+        case catlink::Status::FriendOffline: return L"\U0001F517 " + friendW + tr(L" 已离线", L" is offline");
+        case catlink::Status::FriendPaused: return L"\U0001F517 " + friendW + tr(L" 暂停了分享", L" paused sharing");
+    }
+    return L"";
+}
+
+/// The menu: the same from the cat (right-click), the friend's cat and the tray icon. Kept short (the same
+/// as macOS): everything else is in Settings, and lines that only matter sometimes appear only then.
+HMENU buildContextMenu(AppState& app) {
     HMENU menu = CreatePopupMenu();
-
-    // Status & live stats header
-    std::wstring statusStr = app.input.isRawInputRegistered
-        ? tr(L"\u25CF \u786C\u4EF6\u7EA7\u5168\u72B6\u6001\u76D1\u542C\u4E2D (Raw Input \u6E38\u620F/\u6253\u5B57)", L"\u25CF Hardware-level listening (Raw Input, typing and games)")
-        : tr(L"\u26A0 Raw Input \u672A\u542F\u52A8", L"\u26A0 Raw Input not running");
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, statusStr.c_str());
+    bool warned = false;
+    if (!app.input.isRawInputRegistered) {
+        AppendMenuW(menu, MF_STRING, CMD_SETTINGS_GENERAL, tr(L"\u26A0 Raw Input 未启动（点这里查看设置）", L"\u26A0 Raw Input not running (see Settings)"));
+        warned = true;
+    }
     if (!app.isElevated && app.lastBlockedForegroundTime > 0.0 && nowSeconds() - app.lastBlockedForegroundTime < 600.0) {
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tr(L"⚠ 刚才的游戏以管理员权限运行，键盘被 Windows 拦截了", L"\u26A0 The last game ran as administrator, so Windows hid its keyboard"));
+        AppendMenuW(menu, MF_STRING, CMD_RELAUNCH_ADMIN, tr(L"\u26A0 刚才的游戏以管理员权限运行：点这里以管理员身份重启", L"\u26A0 The last game ran as administrator: click to restart as administrator"));
+        warned = true;
     }
+    if (warned) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-    std::wstring stats = tr(L"\u4ECA\u65E5\u51FB\u952E ", L"Keys today ") + std::to_wstring(app.input.totalKeystrokesToday)
-        + L"  \u00B7  KPM " + std::to_wstring(app.input.currentKPM())
-        + tr(L"  \u00B7  \u6478\u732B ", L"  \u00B7  Pets ") + std::to_wstring(app.physics.totalPetSessions) + tr(L" \u6B21", L"");
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, stats.c_str());
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, (tr(L"\u2328 今日击键 ", L"\u2328 Keys today ") + groupedNumber(app.input.totalKeystrokesToday)).c_str());
+    // The break timer. (A Windows menu item has one line, so this is two items, both opening Settings › Alerts.)
+    double t = breaks::clock();
+    std::wstring status = app.breaks.statusText(t);
+    if (!status.empty()) {
+        std::wstring next = app.breaks.nextBreakClock(t);
+        if (next.empty()) {
+            AppendMenuW(menu, MF_STRING, CMD_SETTINGS_ALERTS, (L"\u2615 " + status).c_str());
+        } else {
+            AppendMenuW(menu, MF_STRING, CMD_SETTINGS_ALERTS, (L"\u23F1 " + status).c_str());
+            AppendMenuW(menu, MF_STRING, CMD_SETTINGS_ALERTS, (L"\u2615 " + std::wstring(tr(L"下次提醒 ", L"Next break at ")) + next).c_str());
+        }
+    }
+    std::wstring linkLine = linkMenuLine(app);
+    if (!linkLine.empty()) AppendMenuW(menu, MF_STRING, CMD_SETTINGS_LINK, linkLine.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-    // Which cats to show: ours and the friend's (Cat Link) independently, or all at once.
-    HMENU showMenu = CreatePopupMenu();
-    AppendMenuW(showMenu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, tr(L"我的猫", L"My cat"));
-    AppendMenuW(showMenu, MF_STRING | (app.showFriendCat ? MF_CHECKED : 0), CMD_LINK_SHOW_FRIEND, tr(L"朋友的猫", L"Friend's cat"));
-    AppendMenuW(showMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(showMenu, MF_STRING, CMD_SHOW_ALL, tr(L"全部显示", L"Show all"));
-    AppendMenuW(showMenu, MF_STRING, CMD_HIDE_ALL, tr(L"全部隐藏", L"Hide all"));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)showMenu, tr(L"显示的猫咪", L"Cats to show"));
-    AppendMenuW(menu, MF_STRING | (app.settings.fullClickThrough ? MF_CHECKED : 0), CMD_TOGGLE_CLICKTHROUGH, tr(L"\u5B8C\u5168\u9F20\u6807\u7A7F\u900F (Ctrl+Alt+Shift+P / \u6309\u4F4FAlt\u53EF\u53F3\u952E)", L"Full click-through (Ctrl+Alt+Shift+P / hold Alt to right-click)"));
-    AppendMenuW(menu, MF_STRING | (app.settings.alwaysOnTop ? MF_CHECKED : 0), CMD_TOGGLE_TOPMOST, tr(L"\u7A97\u53E3\u7F6E\u9876\u663E\u793A", L"Always on top"));
-    AppendMenuW(menu, MF_STRING | (isAutoStartEnabled() ? MF_CHECKED : 0), CMD_TOGGLE_AUTOSTART, tr(L"\u5F00\u673A\u81EA\u52A8\u542F\u52A8", L"Start with Windows"));
-    if (app.isElevated) {
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, tr(L"\u2713 \u5DF2\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u8FD0\u884C\uFF08\u7BA1\u7406\u5458\u6743\u9650\u6E38\u620F\u7684\u952E\u76D8\u4E5F\u80FD\u76D1\u542C\uFF09", L"\u2713 Running as administrator (sees keys in admin games too)"));
+    // Which cats to show. Without Cat Link there's only ours; with it, ours and the friend's, or both.
+    bool linkOn = app.link.status() != catlink::Status::Off;
+    if (linkOn) {
+        HMENU showMenu = CreatePopupMenu();
+        AppendMenuW(showMenu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, tr(L"我的猫", L"My cat"));
+        AppendMenuW(showMenu, MF_STRING | (app.showFriendCat ? MF_CHECKED : 0), CMD_LINK_SHOW_FRIEND, tr(L"朋友的猫", L"Friend's cat"));
+        AppendMenuW(showMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(showMenu, MF_STRING, CMD_SHOW_ALL, tr(L"全部显示", L"Show all"));
+        AppendMenuW(showMenu, MF_STRING, CMD_HIDE_ALL, tr(L"全部隐藏", L"Hide all"));
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)showMenu, tr(L"显示的猫咪", L"Cats to show"));
     } else {
-        AppendMenuW(menu, MF_STRING, CMD_RELAUNCH_ADMIN, tr(L"\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u91CD\u65B0\u542F\u52A8\uFF08\u6E38\u620F\u91CC\u952E\u76D8\u6CA1\u53CD\u5E94\u65F6\u70B9\u8FD9\u91CC\uFF09", L"Restart as administrator (if keys don't show in a game)"));
+        AppendMenuW(menu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, tr(L"显示我的猫", L"Show my cat"));
     }
-    AppendMenuW(menu, MF_STRING | (app.settings.runAsAdmin ? MF_CHECKED : 0), CMD_TOGGLE_RUN_AS_ADMIN, tr(L"\u6BCF\u6B21\u542F\u52A8\u90FD\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u8FD0\u884C", L"Always run as administrator"));
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-
-    AppendMenuW(menu, MF_STRING | (app.settings.showKeyBadges ? MF_CHECKED : 0), CMD_TOGGLE_BADGES, tr(L"\u663E\u793A\u6309\u952E\u6C14\u6CE1 ([S] [W] [\u21E7])", L"Show key bubbles ([S] [W] [\u21E7])"));
-    AppendMenuW(menu, MF_STRING | (app.settings.showMouseBadges ? MF_CHECKED : 0), CMD_TOGGLE_MOUSE_BADGES, tr(L"\u663E\u793A\u9F20\u6807\u70B9\u51FB\u6C14\u6CE1 ([\u5DE6\u952E] [\u53F3\u952E])", L"Show mouse click bubbles ([Left] [Right])"));
-    AppendMenuW(menu, MF_STRING | (app.settings.showKeyLegends ? MF_CHECKED : 0), CMD_TOGGLE_KEY_LEGENDS, tr(L"\u663E\u793A\u952E\u76D8\u5B57\u7B26", L"Show key labels"));
-    AppendMenuW(menu, MF_STRING | (app.settings.footEasterEgg ? MF_CHECKED : 0), CMD_TOGGLE_FOOT, tr(L"3\u952E\u540C\u65F6\u6309\u300C\u7528\u811A\u6309\u300D\u5F69\u86CB", L"3 keys at once: press one with a foot"));
-    AppendMenuW(menu, MF_STRING | (app.settings.petInteraction ? MF_CHECKED : 0), CMD_TOGGLE_PET, tr(L"\u6478\u5934/\u6478\u80CC\u95ED\u773C\u4E92\u52A8", L"Close eyes when petted"));
-    AppendMenuW(menu, MF_STRING | (app.settings.earbudAnimation ? MF_CHECKED : 0), CMD_TOGGLE_EARBUDS, tr(L"连接耳机时戴上 AirPods \U0001F3A7", L"Wear AirPods with headphones \U0001F3A7"));
-    AppendMenuW(menu, MF_STRING | (app.settings.mosquitoVisits ? MF_CHECKED : 0), CMD_TOGGLE_MOSQUITO, tr(L"睡着时会有蚊子来捣乱 \U0001F99F", L"Mosquito visits while asleep \U0001F99F"));
-    AppendMenuW(menu, MF_STRING, CMD_MOSQUITO_DEMO, tr(L"\U0001F3AC 演示：蚊子来了", L"\U0001F3AC Demo: here comes a mosquito"));
-    HMENU claudeMenu = CreatePopupMenu();
-    AppendMenuW(claudeMenu, MF_STRING | (app.claude.enabled ? MF_CHECKED : 0), CMD_CLAUDE_TOGGLE, tr(L"完成或等你确认时提醒", L"Alert when a session is done or needs you"));
-    AppendMenuW(claudeMenu, MF_STRING | (app.claude.sound ? MF_CHECKED : 0), CMD_CLAUDE_SOUND, tr(L"提示音", L"Sound"));
-    AppendMenuW(claudeMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(claudeMenu, MF_STRING | (app.claude.enabled ? 0 : MF_GRAYED), CMD_CLAUDE_TEST_DONE, tr(L"试一下「完成了」", L"Try \u201Cdone\u201D"));
-    AppendMenuW(claudeMenu, MF_STRING | (app.claude.enabled ? 0 : MF_GRAYED), CMD_CLAUDE_TEST_NEEDS, tr(L"试一下「等你确认」", L"Try \u201Cneeds you\u201D"));
-    AppendMenuW(claudeMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(claudeMenu, MF_STRING, CMD_CLAUDE_SETUP, tr(L"设置 Claude Code 钩子", L"Set up Claude Code hooks"));
-    AppendMenuW(claudeMenu, MF_STRING, CMD_CLAUDE_COPY, tr(L"复制钩子设置（自己添加）", L"Copy hook settings (to add yourself)"));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)claudeMenu, tr(L"Claude Code 提醒 \U0001F916", L"Claude Code alerts \U0001F916"));
-    HMENU breakMenu = CreatePopupMenu();
-    if (app.breaks.minutes > 0) {
-        double now = breaks::clock();
-        std::wstring status = app.breaks.logic.phase == breaks::Phase::Rest ? std::wstring(tr(L"正在休息", L"On a break"))
-            : tr(L"已连续工作 ", L"Working for ") + breaks::duration(app.breaks.logic.workedSeconds(now));
-        AppendMenuW(breakMenu, MF_STRING | MF_GRAYED, 0, status.c_str());
-        AppendMenuW(breakMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_SETTINGS_CAT, tr(L"猫咪皮肤 \U0001F431", L"Cat coat \U0001F431"));   // coat, eyes, keyboard, size
+    if (linkOn) {
+        AppendMenuW(menu, MF_STRING | (app.link.paused() ? MF_CHECKED : 0), CMD_LINK_PAUSE, tr(L"\u23F8 暂停分享我的猫", L"\u23F8 Pause sharing my cat"));
     }
-    AppendMenuW(breakMenu, MF_STRING | MF_GRAYED, 0, tr(L"工作多久后提醒：", L"Remind me after working:"));
-    for (int m : breaks::Center::Choices) {
-        int cmd = m == 0 ? CMD_BREAK_OFF : m == 30 ? CMD_BREAK_30 : m == 60 ? CMD_BREAK_60 : m == 120 ? CMD_BREAK_120 : CMD_BREAK_180;
-        std::wstring title = L"    " + (m == 0 ? std::wstring(tr(L"关闭", L"Off")) : breaks::duration(m * 60.0));
-        AppendMenuW(breakMenu, MF_STRING | (app.breaks.minutes == m ? MF_CHECKED : 0), cmd, title.c_str());
-    }
-    AppendMenuW(breakMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(breakMenu, MF_STRING, CMD_BREAK_PREVIEW, tr(L"预览提醒", L"Preview the reminder"));
-    AppendMenuW(breakMenu, MF_STRING | MF_GRAYED, 0, tr(L"离开 15 分钟、点「好的」后离开 2 分钟，或锁屏 2 分钟，都算休息",
-                                                        L"A break: 15 min away, 2 min after OK, or 2 min locked"));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)breakMenu, tr(L"休息提醒 \u2615", L"Break reminder \u2615"));
+    AppendMenuW(menu, MF_STRING, CMD_RESET_POS, tr(L"移回右下角", L"Move to corner"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-    // Cat Coat Skin submenu
-    HMENU coatMenu = CreatePopupMenu();
-    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::ClassicBlack ? MF_CHECKED : 0), CMD_COAT_BLACK, tr(L"\u7ECF\u5178\u5C0F\u9ED1\u732B (\u539F\u7248)", L"Classic black cat (original)"));
-    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::Siamese ? MF_CHECKED : 0), CMD_COAT_SIAMESE, tr(L"\u6316\u7164\u66B9\u7F57\u732B", L"Seal-point Siamese"));
-    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::Shorthair ? MF_CHECKED : 0), CMD_COAT_SHORTHAIR, tr(L"美短（银虎斑加白）", L"American Shorthair (silver tabby & white)"));
-    AppendMenuW(coatMenu, MF_STRING | (app.settings.coatTheme == CatCoatTheme::OrangeWhite ? MF_CHECKED : 0), CMD_COAT_ORANGE_WHITE, tr(L"橘白猫", L"Orange & white"));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)coatMenu, tr(L"\u732B\u54AA\u76AE\u80A4", L"Cat coat"));
-
-    // Keyboard Theme submenu
-    HMENU kbMenu = CreatePopupMenu();
-    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::ClassicMilk ? MF_CHECKED : 0), CMD_KB_MILK, tr(L"\u7ECF\u5178\u5976\u767D\u6696\u9EC4 (\u539F\u7248)", L"Classic cream & warm yellow (original)"));
-    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::MidnightHacker ? MF_CHECKED : 0), CMD_KB_HACKER, tr(L"\u6697\u591C\u6781\u5BA2\u9ED1", L"Midnight hacker black"));
-    AppendMenuW(kbMenu, MF_STRING | (app.settings.keyboardTheme == KeyboardTheme::RetroCream ? MF_CHECKED : 0), CMD_KB_RETRO, tr(L"\u590D\u53E4\u5976\u6CB9\u7070", L"Retro cream grey"));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)kbMenu, tr(L"\u952E\u76D8\u914D\u8272", L"Keyboard colors"));
-
-    // Eye Color submenu
-    HMENU eyeMenu = CreatePopupMenu();
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::NeonChartreuse ? MF_CHECKED : 0), CMD_EYE_LIME, tr(L"\u7ECF\u5178\u8367\u5149\u9EC4\u7EFF (\u539F\u7248)", L"Classic neon chartreuse (original)"));
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::SiameseBlue ? MF_CHECKED : 0), CMD_EYE_BLUE, tr(L"\u66B9\u7F57\u5B9D\u77F3\u84DD", L"Siamese sapphire blue"));
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::WarmAmber ? MF_CHECKED : 0), CMD_EYE_AMBER, tr(L"\u7425\u73C0\u91D1\u77B3", L"Amber gold"));
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::IceCyan ? MF_CHECKED : 0), CMD_EYE_CYAN, tr(L"\u51B0\u6676\u6D45\u84DD", L"Ice blue"));
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::SoftAmber ? MF_CHECKED : 0), CMD_EYE_SOFT_AMBER, tr(L"柔和琥珀", L"Soft amber"));
-    AppendMenuW(eyeMenu, MF_STRING | (app.settings.eyeTheme == EyeColorTheme::ReferenceHazel ? MF_CHECKED : 0), CMD_EYE_REFERENCE_HAZEL, tr(L"淡金青绿", L"Pale gold-green"));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)eyeMenu, tr(L"\u77B3\u8272\u5207\u6362", L"Eye color"));
-
-    // Scale submenu
-    HMENU scaleMenu = CreatePopupMenu();
-    auto chk = [&](float v) -> UINT { return std::fabs(app.settings.scale - v) < 0.05f ? MF_CHECKED : 0; };
-    AppendMenuW(scaleMenu, MF_STRING | chk(0.65f), CMD_SCALE_65,  tr(L"\u8FF7\u4F60 (0.65x)", L"Mini (0.65x)"));
-    AppendMenuW(scaleMenu, MF_STRING | chk(0.85f), CMD_SCALE_85,  tr(L"\u504F\u5C0F (0.85x)", L"Small (0.85x)"));
-    AppendMenuW(scaleMenu, MF_STRING | chk(1.00f), CMD_SCALE_100, tr(L"\u6807\u51C6 (1.0x)", L"Standard (1.0x)"));
-    AppendMenuW(scaleMenu, MF_STRING | chk(1.25f), CMD_SCALE_125, tr(L"\u504F\u5927 (1.25x)", L"Large (1.25x)"));
-    AppendMenuW(scaleMenu, MF_STRING | chk(1.50f), CMD_SCALE_150, tr(L"\u8D85\u5927 (1.5x)", L"Extra large (1.5x)"));
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)scaleMenu, tr(L"\u5C3A\u5BF8\u5927\u5C0F", L"Size"));
-
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    appendLinkMenu(app, menu);
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, CMD_DEMO_BURST, tr(L"\u6F14\u793A\u6253\u5B57\u52A8\u753B", L"Demo: typing"));
-    AppendMenuW(menu, MF_STRING, CMD_RESET_POS, tr(L"\u91CD\u7F6E\u4F4D\u7F6E\u5230\u53F3\u4E0B\u89D2", L"Move back to the bottom-right corner"));
-    // Language: the title is in both languages so it can be found whichever one is showing.
-    HMENU langMenu = CreatePopupMenu();
-    l10n::Language lang = l10n::current();
-    AppendMenuW(langMenu, MF_STRING | (lang == l10n::Language::System ? MF_CHECKED : 0), CMD_LANG_SYSTEM, L"跟随系统 / System");
-    AppendMenuW(langMenu, MF_STRING | (lang == l10n::Language::Chinese ? MF_CHECKED : 0), CMD_LANG_CHINESE, L"中文");
-    AppendMenuW(langMenu, MF_STRING | (lang == l10n::Language::English ? MF_CHECKED : 0), CMD_LANG_ENGLISH, L"English");
-    AppendMenuW(menu, MF_POPUP, (UINT_PTR)langMenu, L"语言 / Language");
-    if (!UPDATE_CHECKS_ENABLED) {
-        std::wstring verTxt = std::wstring(tr(L"版本 v", L"Version v")) + APP_VERSION + tr(L"（分支版，已关闭更新检查）", L" (fork, update check off)");
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, verTxt.c_str());
-    } else if (!app.availableUpdateVersion.empty()) {
+    if (UPDATE_CHECKS_ENABLED && !app.availableUpdateVersion.empty()) {
         std::wstring upTxt = app.isUpdating
-            ? (tr(L"\u23F3 \u6B63\u5728\u4E0B\u8F7D\u66F4\u65B0 ", L"\u23F3 Downloading update ") + app.availableUpdateVersion + L"...")
-            : (tr(L"\U0001F195 \u53D1\u73B0\u65B0\u7248\u672C ", L"\U0001F195 New version ") + app.availableUpdateVersion + tr(L" (\u70B9\u51FB\u81EA\u52A8\u66F4\u65B0)", L" (click to update)"));
+            ? (tr(L"\u23F3 正在下载更新 ", L"\u23F3 Downloading update ") + app.availableUpdateVersion + L"...")
+            : (tr(L"\U0001F195 发现新版本 ", L"\U0001F195 New version ") + app.availableUpdateVersion + tr(L" (点击自动更新)", L" (click to update)"));
         AppendMenuW(menu, MF_STRING | (app.isUpdating ? MF_GRAYED : 0), CMD_OPEN_UPDATE, upTxt.c_str());
-    } else {
-        std::wstring chkTxt = std::wstring(tr(L"\u68C0\u67E5\u66F4\u65B0 (\u5F53\u524D v", L"Check for updates (now v")) + APP_VERSION + L")";
-        AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATE, chkTxt.c_str());
     }
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, CMD_QUIT, tr(L"\u9000\u51FA Whisku", L"Quit Whisku"));
+    AppendMenuW(menu, MF_STRING, CMD_SETTINGS, tr(L"设置（猫咪连线等）…", L"Settings (Cat Link and more)…"));
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, tr(L"退出 Whisku", L"Quit Whisku"));
+    return menu;
+}
 
+void showContextMenu(AppState& app, POINT screenPt) {
+    HMENU menu = buildContextMenu(app);
     HWND menuOwner = app.menuOwnerHwnd ? app.menuOwnerHwnd : app.hwnd;
     SetForegroundWindow(menuOwner);
     UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, menuOwner, nullptr);
@@ -1639,172 +1559,34 @@ void showContextMenu(AppState& app, POINT screenPt) {
             showFriendWindow(app, show && (app.link.status() != catlink::Status::Off || nowSeconds() < app.demoUntil));
             break;
         }
-        case CMD_TOGGLE_CLICKTHROUGH:
-            app.settings.fullClickThrough = !app.settings.fullClickThrough;
-            app.settings.saveToRegistry();
-            if (app.settings.fullClickThrough) {
-                showTrayBalloon(app,
-                    tr(L"Whisku \u5DF2\u5F00\u542F\u5B8C\u5168\u9F20\u6807\u7A7F\u900F", L"Whisku full click-through is on"),
-                    tr(L"\u53D6\u6D88\u65B9\u5F0F\uFF1A\u6309 Ctrl+Alt+Shift+P\uFF0C\u6216\u6309\u4F4F Alt \u952E\u53F3\u952E\u5C0F\u732B\uFF0C\u6216\u70B9\u53F3\u4E0B\u89D2\u6258\u76D8\u5C0F\u732B\u56FE\u6807\uFF0C\u6216\u518D\u6B21\u53CC\u51FB Whisku.exe", L"To turn it off: press Ctrl+Alt+Shift+P, hold Alt and right-click the cat, click the cat in the tray, or open Whisku.exe again"));
-            }
-            break;
-        case CMD_TOGGLE_TOPMOST:
-            app.settings.alwaysOnTop = !app.settings.alwaysOnTop;
-            applyWindowScaleAndPosition(app, false);
-            break;
-        case CMD_TOGGLE_AUTOSTART:
-            setAutoStartEnabled(!isAutoStartEnabled());
-            break;
-        case CMD_TOGGLE_BADGES:
-            app.settings.showKeyBadges = !app.settings.showKeyBadges;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_TOGGLE_MOUSE_BADGES:
-            app.settings.showMouseBadges = !app.settings.showMouseBadges;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_TOGGLE_KEY_LEGENDS:
-            app.settings.showKeyLegends = !app.settings.showKeyLegends;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_TOGGLE_FOOT:
-            app.settings.footEasterEgg = !app.settings.footEasterEgg;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_TOGGLE_PET:
-            app.settings.petInteraction = !app.settings.petInteraction;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_COAT_BLACK:
-            app.settings.coatTheme = CatCoatTheme::ClassicBlack;
-            app.settings.eyeTheme = EyeColorTheme::NeonChartreuse;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_COAT_SIAMESE:
-            app.settings.coatTheme = CatCoatTheme::Siamese;
-            app.settings.eyeTheme = EyeColorTheme::SiameseBlue;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_COAT_SHORTHAIR:
-        case CMD_COAT_ORANGE_WHITE:
-            app.settings.coatTheme = cmd == CMD_COAT_SHORTHAIR ? CatCoatTheme::Shorthair : CatCoatTheme::OrangeWhite;
-            app.settings.eyeTheme = EyeColorTheme::SoftAmber;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_EYE_SOFT_AMBER: app.settings.eyeTheme = EyeColorTheme::SoftAmber; app.settings.saveToRegistry(); break;
-        case CMD_EYE_REFERENCE_HAZEL: app.settings.eyeTheme = EyeColorTheme::ReferenceHazel; app.settings.saveToRegistry(); break;
-        case CMD_KB_MILK:   app.settings.keyboardTheme = KeyboardTheme::ClassicMilk; app.settings.saveToRegistry(); break;
-        case CMD_KB_HACKER: app.settings.keyboardTheme = KeyboardTheme::MidnightHacker; app.settings.saveToRegistry(); break;
-        case CMD_KB_RETRO:  app.settings.keyboardTheme = KeyboardTheme::RetroCream; app.settings.saveToRegistry(); break;
-        case CMD_EYE_LIME:  app.settings.eyeTheme = EyeColorTheme::NeonChartreuse; app.settings.saveToRegistry(); break;
-        case CMD_EYE_BLUE:  app.settings.eyeTheme = EyeColorTheme::SiameseBlue; app.settings.saveToRegistry(); break;
-        case CMD_EYE_AMBER: app.settings.eyeTheme = EyeColorTheme::WarmAmber; app.settings.saveToRegistry(); break;
-        case CMD_EYE_CYAN:  app.settings.eyeTheme = EyeColorTheme::IceCyan; app.settings.saveToRegistry(); break;
-        case CMD_SCALE_65:  app.settings.scale = 0.65f; applyWindowScaleAndPosition(app, true); break;
-        case CMD_SCALE_85:  app.settings.scale = 0.85f; applyWindowScaleAndPosition(app, true); break;
-        case CMD_SCALE_100: app.settings.scale = 1.00f; applyWindowScaleAndPosition(app, true); break;
-        case CMD_SCALE_125: app.settings.scale = 1.25f; applyWindowScaleAndPosition(app, true); break;
-        case CMD_SCALE_150: app.settings.scale = 1.50f; applyWindowScaleAndPosition(app, true); break;
-        case CMD_DEMO_BURST:
-            app.demoActive = true;
-            app.demoStartTime = nowSeconds();
-            app.demoStepIdx = 0;
+        case CMD_LINK_SHOW_FRIEND:
+        case CMD_LINK_PAUSE:
+            handleLinkCommand(app, cmd);
             break;
         case CMD_RESET_POS:
             app.settings.posX = -99999;
             app.settings.posY = -99999;
             applyWindowScaleAndPosition(app, false);
             break;
-        case CMD_CHECK_UPDATE:
-            if (app.menuOwnerHwnd) startAsyncUpdateCheck(app.menuOwnerHwnd, true, 0);
-            break;
-        case CMD_OPEN_UPDATE: {
+        case CMD_OPEN_UPDATE:
             startInAppUpdate(app);
             break;
-        }
         case CMD_RELAUNCH_ADMIN:
             // The elevated copy starts with --takeover and waits for this one to exit.
             if (relaunchSelfElevated(L"--takeover --no-elevate")) quitApp(app);
             break;
-        case CMD_TOGGLE_RUN_AS_ADMIN:
-            app.settings.runAsAdmin = !app.settings.runAsAdmin;
-            app.settings.saveToRegistry();
-            if (app.settings.runAsAdmin && !app.isElevated && relaunchSelfElevated(L"--takeover --no-elevate")) {
-                quitApp(app);
-            }
-            break;
-        case CMD_LINK_CREATE: case CMD_LINK_JOIN: case CMD_LINK_RECONNECT: case CMD_LINK_COPY:
-        case CMD_LINK_DISCONNECT: case CMD_LINK_SERVER_CN: case CMD_LINK_SERVER_GLOBAL:
-        case CMD_LINK_SHOW_FRIEND: case CMD_LINK_EXPLAIN: case CMD_LINK_NICKNAME: case CMD_LINK_DEMO:
-        case CMD_LINK_PAUSE:
-            handleLinkCommand(app, cmd);
-            break;
-        case CMD_TOGGLE_EARBUDS:
-            app.settings.earbudAnimation = !app.settings.earbudAnimation;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_TOGGLE_MOSQUITO:
-            app.settings.mosquitoVisits = !app.settings.mosquitoVisits;
-            app.settings.saveToRegistry();
-            break;
-        case CMD_MOSQUITO_DEMO:
-            app.physics.summonMosquito();
-            break;
-        case CMD_LANG_SYSTEM: case CMD_LANG_CHINESE: case CMD_LANG_ENGLISH:
-            l10n::set(cmd == CMD_LANG_CHINESE ? l10n::Language::Chinese : cmd == CMD_LANG_ENGLISH ? l10n::Language::English : l10n::Language::System);
-            // Menus are rebuilt each time they open; refresh the tray tip and the friend's name tag.
-            setTrayTip(app, linkTrayTip(app));
-            updateFriendLabel(app);
-            break;
-        case CMD_CLAUDE_TOGGLE:
-            app.claude.enabled = !app.claude.enabled;
-            if (!app.claude.enabled) app.claude.alerts.clear();
-            regWrite(L"ClaudeAlerts", nullptr, app.claude.enabled ? 1 : 0);
-            break;
-        case CMD_CLAUDE_SOUND:
-            app.claude.sound = !app.claude.sound;
-            regWrite(L"ClaudeAlertSound", nullptr, app.claude.sound ? 1 : 0);
-            break;
-        case CMD_CLAUDE_TEST_DONE:
-            onClaudeAlert(app, app.claude.receive(claude::Kind::Done, L"Whisku", L"menu-test-done", nullptr, nowSeconds()));
-            break;
-        case CMD_CLAUDE_TEST_NEEDS:
-            onClaudeAlert(app, app.claude.receive(claude::Kind::NeedsYou, L"Whisku", L"menu-test-needs", nullptr, nowSeconds()));
-            break;
-        case CMD_BREAK_OFF: case CMD_BREAK_30: case CMD_BREAK_60: case CMD_BREAK_120: case CMD_BREAK_180: {
-            int m = cmd == CMD_BREAK_OFF ? 0 : cmd == CMD_BREAK_30 ? 30 : cmd == CMD_BREAK_60 ? 60 : cmd == CMD_BREAK_120 ? 120 : 180;
-            app.breaks.setMinutes(m, breaks::clock());
-            regWrite(L"BreakReminderMinutes", nullptr, (DWORD)m);
-            break;
-        }
-        case CMD_BREAK_PREVIEW:
-            app.breaks.showPreview(breaks::clock());
-            break;
-        case CMD_CLAUDE_COPY: {
-            wchar_t exe[MAX_PATH * 2] = {};
-            GetModuleFileNameW(nullptr, exe, MAX_PATH * 2 - 1);
-            writeClipboardText(app.menuOwnerHwnd, claude::settingsSnippet(exe));
-            MessageBoxW(app.menuOwnerHwnd,
-                tr(L"把它合并到 %USERPROFILE%\\.claude\\settings.json 的 \"hooks\" 里，然后重新打开 Claude Code。\n\n"
-                   L"之后每当一个会话完成，或者 Claude 等你确认时，小猫都会提醒你；你回应后，气泡就会消失。只在本机，不会通过猫咪连线发给朋友。\n\n"
-                   L"如果以后移动了 Whisku.exe，需要重新复制一次。",
-                   L"Merge it into the \"hooks\" section of %USERPROFILE%\\.claude\\settings.json, then reopen Claude Code.\n\n"
-                   L"From then on, the cat tells you whenever a session finishes or Claude needs your OK, and closes the bubble once you answer. It stays on this computer and never goes over Cat Link.\n\n"
-                   L"If you move Whisku.exe later, copy the settings again."),
-                tr(L"已复制 Claude Code 钩子设置", L"Claude Code hook settings copied"), MB_OK | MB_ICONINFORMATION);
-            break;
-        }
-        case CMD_CLAUDE_SETUP:
-            reportHookSetup(app.menuOwnerHwnd, installClaudeHooks());
-            break;
+        case CMD_SETTINGS: settingsui::open(app); break;
+        case CMD_SETTINGS_GENERAL: settingsui::open(app, settingsui::General); break;
+        case CMD_SETTINGS_CAT: settingsui::open(app, settingsui::Cat); break;
+        case CMD_SETTINGS_ALERTS: settingsui::open(app, settingsui::Alerts); break;
+        case CMD_SETTINGS_LINK: settingsui::open(app, settingsui::CatLink); break;
         case CMD_QUIT:
             quitApp(app);
             break;
         default:
             break;
     }
-    // Theme changes: tell the friend right away.
-    if (cmd >= CMD_COAT_BLACK && cmd <= CMD_EYE_REFERENCE_HAZEL) app.link.profileChanged();
+    settingsui::refresh(app);   // an open settings window shows the change at once
 }
 
 bool physicsLooksSane(const CatPhysics& p) {
@@ -3241,6 +3023,170 @@ bool copySettingsKey(const wchar_t* from, const wchar_t* to, bool deleteOld);   
 
 /// `Whisku.exe --update-selftest`: version rules, release parsing, and a real download through
 /// GitHub (upstream's latest release has the same file names). Writes whisku-update-selftest.txt.
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
+
+/// A window as the screen shows it, saved as a PNG (for checking the settings window's layout).
+void saveWindowPng(HWND hwnd, const std::wstring& path) {
+    RECT r;
+    GetWindowRect(hwnd, &r);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateCompatibleBitmap(screen, w, h);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT);
+    SelectObject(mem, old);
+    {
+        Gdiplus::Bitmap image(bmp, nullptr);
+        CLSID png;
+        if (pngEncoder(png)) image.Save(path.c_str(), &png, nullptr);
+    }
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+}
+
+/// `Whisku.exe --settings-selftest`: the short menu and the settings window (every tab, both languages,
+/// with a picture of each: whisku-settings-<tab>-<en|zh>.png). Results in whisku-settings-selftest.txt.
+int runSettingsSelfTest() {
+    Gdiplus::GdiplusStartupInput gdipInput;
+    ULONG_PTR gdipToken = 0;
+    Gdiplus::GdiplusStartup(&gdipToken, &gdipInput, nullptr);
+    std::string report;
+    int failures = 0;
+    auto save = [&] {
+        HANDLE f = CreateFileW(L"whisku-settings-selftest.txt", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f != INVALID_HANDLE_VALUE) { DWORD n = 0; WriteFile(f, report.data(), (DWORD)report.size(), &n, nullptr); CloseHandle(f); }
+    };
+    auto check = [&](bool ok, const std::string& what) {
+        report += (ok ? "PASS  " : "FAIL  ") + what + "\r\n";
+        if (!ok) ++failures;
+        save();
+    };
+    auto pump = [](int ms) {
+        double until = nowSeconds() + ms / 1000.0;
+        MSG m;
+        do {
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+            Sleep(10);
+        } while (nowSeconds() < until);
+    };
+    report += "started\r\n";
+    save();
+    l10n::Language languageBefore = l10n::current();
+    AppState& app = *new AppState();   // never freed: the test process just exits
+    g_app = &app;
+    app.breaks.begin(60, breaks::clock());
+    namespace ui = settingsui;
+
+    {   // The short menu.
+        l10n::set(l10n::Language::English);
+        HMENU m = buildContextMenu(app);
+        std::vector<std::wstring> items;
+        std::string list;
+        for (int i = 0; i < GetMenuItemCount(m); ++i) {
+            wchar_t buf[256] = {};
+            GetMenuStringW(m, i, buf, 256, MF_BYPOSITION);
+            items.push_back(buf);
+            if (buf[0]) list += catlink::narrow(buf) + " | ";
+        }
+        DestroyMenu(m);
+        auto has = [&](const wchar_t* part) { for (auto& t : items) if (t.find(part) != std::wstring::npos) return true; return false; };
+        report += "      menu: " + list + "\r\n";
+        check(has(L"Keys today"), "menu: keys today");
+        check(has(L"Working for") && has(L"Next break at"), "menu: the break timer (working time and next break)");
+        check(has(L"Show my cat") && !has(L"Cats to show") && !has(L"Pause sharing"), "menu: Cat Link off -> 'Show my cat', no 'Cats to show' or pause");
+        check(has(L"Cat coat") && has(L"Move to corner") && has(L"Settings (Cat Link and more)") && has(L"Quit Whisku"), "menu: cat coat, corner, settings, quit");
+        check(!has(L"click-through") && !has(L"KPM") && !has(L"Pets") && !has(L"Eye color"), "menu: no click-through, KPM, pets or old submenus");
+        check(items.size() <= 14, "menu: short (" + std::to_string(items.size()) + " lines)");
+    }
+    for (auto [language, tag] : { std::pair{ l10n::Language::English, L"en" }, std::pair{ l10n::Language::Chinese, L"zh" } }) {
+        l10n::set(language);
+        std::string t8 = catlink::narrow(tag);
+        ui::open(app, ui::General);
+        pump(300);
+        HWND w = ui::state().hwnd;
+        check(w && IsWindowVisible(w), "settings window opens (" + t8 + ")");
+        if (!w) continue;
+        for (int t = 0; t < ui::TabCount; ++t) {
+            double t0 = nowSeconds();
+            ui::showTab(t);
+            double ms = (nowSeconds() - t0) * 1000.0;
+            pump(150);
+            RECT client;
+            GetClientRect(w, &client);
+            bool onlyThis = true;
+            for (int o = 0; o < ui::TabCount; ++o) for (HWND c : ui::state().pages[o]) if ((IsWindowVisible(c) != FALSE) != (o == t)) onlyThis = false;
+            std::string name = catlink::narrow(ui::tabTitle(t)) + " (" + t8 + ")";
+            check(onlyThis, name + ": only its page is visible");
+            check(client.bottom == ui::state().pageHeight[t], name + ": the window fits the page (" + std::to_string(client.bottom) + " px)");
+            check(ms < 50.0, name + ": switching took " + std::to_string((int)ms) + " ms");
+            saveWindowPng(w, L"whisku-settings-" + std::to_wstring(t) + L"-" + tag + L".png");
+        }
+        check(ui::tallestPage() < MulDiv(860, (int)ui::state().dpi, 96), "every tab fits on a 1080p screen (" + t8 + ")");
+        DestroyWindow(w);
+        pump(100);
+    }
+    {   // Changes apply at once.
+        l10n::set(l10n::Language::English);
+        ui::open(app, ui::Fun);
+        pump(200);
+        HWND w = ui::state().hwnd;
+        bool bubbles = app.settings.showKeyBadges;
+        SendMessageW(GetDlgItem(w, ui::IdKeyBubbles), BM_CLICK, 0, 0);
+        check(app.settings.showKeyBadges != bubbles, "Fun: clicking 'Show key bubbles' changes it at once");
+        SendMessageW(GetDlgItem(w, ui::IdKeyBubbles), BM_CLICK, 0, 0);
+        SendMessageW(GetDlgItem(w, ui::IdDemoFoot), BM_CLICK, 0, 0);
+        SendMessageW(GetDlgItem(w, ui::IdDemoPet), BM_CLICK, 0, 0);
+        SendMessageW(GetDlgItem(w, ui::IdDemoEarbuds), BM_CLICK, 0, 0);
+        app.settings.saveToRegistry();
+        CatSettings loaded;
+        loaded.footEasterEgg = loaded.petInteraction = loaded.earbudAnimation = loaded.mosquitoVisits = false;
+        loaded.loadFromRegistry();
+        check(loaded.footEasterEgg && loaded.petInteraction && loaded.earbudAnimation && loaded.mosquitoVisits,
+              "Fun: the demo buttons run, and the cat's habits are always on");
+        ui::showTab(ui::Cat);
+        HWND coat = GetDlgItem(w, ui::IdCoat);
+        SendMessageW(coat, CB_SETCURSEL, 1, 0);
+        SendMessageW(w, WM_COMMAND, MAKEWPARAM(ui::IdCoat, CBN_SELCHANGE), (LPARAM)coat);
+        check(app.settings.coatTheme == CatCoatTheme::Siamese && app.settings.eyeTheme == EyeColorTheme::SiameseBlue,
+              "Cat: the Siamese coat comes with its blue eyes");
+        check(SendMessageW(GetDlgItem(w, ui::IdEye), CB_GETCURSEL, 0, 0) == 1, "Cat: the eye color list follows");
+        SendMessageW(coat, CB_SETCURSEL, 0, 0);
+        SendMessageW(w, WM_COMMAND, MAKEWPARAM(ui::IdCoat, CBN_SELCHANGE), (LPARAM)coat);
+        ui::showTab(ui::CatLink);
+        SetWindowTextW(GetDlgItem(w, ui::IdJoinCode), L"WK-C-NOPE");
+        SendMessageW(GetDlgItem(w, ui::IdJoin), BM_CLICK, 0, 0);
+        pump(100);
+        wchar_t typed[64] = {};
+        GetWindowTextW(GetDlgItem(w, ui::IdJoinCode), typed, 64);
+        check(ui::state().codeError && app.link.status() == catlink::Status::Off, "Cat Link: a wrong code shows a note and doesn't link");
+        check(std::wstring(typed) == L"WK-C-NOPE" && IsWindowVisible(GetDlgItem(w, ui::IdJoinCode)), "Cat Link: what was typed stays after the page is rebuilt");
+        ui::showTab(ui::General);
+        HWND lang = GetDlgItem(w, ui::IdLanguage);
+        SendMessageW(lang, CB_SETCURSEL, 1, 0);
+        SendMessageW(w, WM_COMMAND, MAKEWPARAM(ui::IdLanguage, CBN_SELCHANGE), (LPARAM)lang);
+        wchar_t title[64] = {};
+        GetWindowTextW(w, title, 64);
+        wchar_t first[64] = {};
+        TCITEMW item = {};
+        item.mask = TCIF_TEXT;
+        item.pszText = first;
+        item.cchTextMax = 64;
+        SendMessageW(ui::state().tabs, TCM_GETITEMW, 0, (LPARAM)&item);
+        check(std::wstring(title) == L"Whisku 设置" && std::wstring(first) == L"通用", "language: the window and its tabs switch to Chinese at once");
+        DestroyWindow(w);
+        pump(100);
+    }
+    l10n::set(languageBefore);
+    report += failures == 0 ? "RESULT: all passed\r\n" : "RESULT: " + std::to_string(failures) + " failed\r\n";
+    save();
+    Gdiplus::GdiplusShutdown(gdipToken);
+    return failures == 0 ? 0 : 1;
+}
+
 int runUpdateSelfTest() {
     std::string report;
     int failures = 0;
@@ -3569,6 +3515,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();
+    if (commandLineHasFlag(L"--settings-selftest")) return runSettingsSelfTest();
     if (commandLineHasFlag(L"--link-selftest")) {
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -3793,6 +3740,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
                 exitCode = (int)msg.wParam;
                 break;
             }
+            if (settingsui::handleKeyboard(&msg)) continue;   // Tab / Enter in the settings window
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
             if (nowSeconds() > drainUntil) break;
