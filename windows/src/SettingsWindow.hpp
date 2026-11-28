@@ -179,6 +179,22 @@ public:
         return e;
     }
 
+    /// A label on its own line, then a full-width text field with a button (the pairing code: too long
+    /// to fit beside its label).
+    HWND wideField(const std::wstring& label, const std::wstring& text, const wchar_t* cue, int id, int limit,
+                   const std::wstring& button, int buttonId) {
+        make(L"STATIC", label, SS_LEFT | SS_NOPREFIX, left(), y_, width(), px(20));
+        y_ += px(22);
+        int bw = buttonWidth(button);
+        int fw = width() - bw - px(8);
+        HWND e = make(L"EDIT", text, ES_AUTOHSCROLL | WS_TABSTOP, left(), y_, fw, px(24), id, WS_EX_CLIENTEDGE);
+        SendMessageW(e, EM_SETLIMITTEXT, limit, 0);
+        if (cue) SendMessageW(e, EM_SETCUEBANNER, TRUE, (LPARAM)cue);
+        make(L"BUTTON", button, BS_PUSHBUTTON | WS_TABSTOP, left() + fw + px(8), y_ - px(1), bw, px(26), buttonId);
+        y_ += px(32);
+        return e;
+    }
+
     void space(int dip) { y_ += px(dip); }
     void addRaw(HWND c) { st_.pages[tab_].push_back(c); }
     int left() const { return px(20) + indent_; }
@@ -353,8 +369,8 @@ inline void buildCatLink(AppState& app, Builder& b) {
             b.buttons({ { tr(L"复制配对码", L"Copy code"), IdCopyCode }, { tr(L"断开连线", L"Disconnect"), IdDisconnect } });
         } else {
             b.buttons({ { tr(L"创建配对码，邀请朋友…", L"Create a pairing code to invite a friend…"), IdCreateCode } });
-            b.field(tr(L"朋友的配对码", L"Friend's pairing code"), st.joinText, L"WK-C-XXXX-XXXX-XXXX-XXXX-XXXX", IdJoinCode, 40,
-                    tr(L"连线", L"Link"), IdJoin);
+            b.wideField(tr(L"或者输入朋友的配对码：", L"Or enter a friend's pairing code:"), st.joinText,
+                        L"WK-C-XXXX-XXXX-XXXX-XXXX-XXXX", IdJoinCode, 40, tr(L"连线", L"Link"), IdJoin);
             if (st.codeError) {
                 b.note(tr(L"配对码不对：请检查是否完整复制（WK- 开头，共 5 组 4 个字符）。",
                           L"That code isn't right: check that you copied all of it (it starts with WK- and has 5 groups of 4 characters)."));
@@ -365,7 +381,7 @@ inline void buildCatLink(AppState& app, Builder& b) {
         }
     });
     b.group(tr(L"分享", L"Sharing"), [&] {
-        b.check(tr(L"⏸ 暂停分享我的猫", L"⏸ Pause sharing my cat"), IdPause, app.link.paused());
+        b.check(tr(L"暂停分享我的猫", L"Pause sharing my cat"), IdPause, app.link.paused());
         if (app.link.paused()) b.note(tr(L"朋友看不到你的猫，也收不到你的任何动作。", L"Your friend can't see your cat or any of your activity."));
         b.check(tr(L"显示朋友的猫", L"Show my friend's cat"), IdShowFriend, app.showFriendCat);
     });

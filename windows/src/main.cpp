@@ -1056,8 +1056,8 @@ const wchar_t* linkWhatIsShared() {
 
 /// What pausing and disconnecting do (shown in "What does my friend see?").
 const wchar_t* linkPauseAndDisconnect() {
-    return tr(L"\n\n勾选本菜单里的「⏸ 暂停分享我的猫」后，你的猫会从朋友的屏幕上消失，你的任何动作都不再发送，只发一个“已暂停”的信号，让对方知道你们还连着；你仍然能看到朋友的猫。断开连线后就不再发送任何内容。",
-              L"\n\nWith \u23F8 Pause sharing my cat (in this menu) on, your cat disappears from your friend's screen and none of your activity is sent, only a \"paused\" signal so their app knows you're still linked. You still see their cat. Nothing is sent after you disconnect.");
+    return tr(L"\n\n打开「暂停分享我的猫」后（在菜单或设置里），你的猫会从朋友的屏幕上消失，你的任何动作都不再发送，只发一个“已暂停”的信号，让对方知道你们还连着；你仍然能看到朋友的猫。断开连线后就不再发送任何内容。",
+              L"\n\nWith Pause sharing my cat on (in the menu or Settings), your cat disappears from your friend's screen and none of your activity is sent, only a \"paused\" signal so their app knows you're still linked. You still see their cat. Nothing is sent after you disconnect.");
 }
 
 std::wstring regReadString(const wchar_t* name) {
@@ -1363,7 +1363,7 @@ void handleLinkCommand(AppState& app, UINT cmd) {
             startLink(app, code);
             writeClipboardText(owner, code.display());
             std::wstring msg = tr(L"配对码已复制到剪贴板：\n\n    ", L"The pairing code is copied to the clipboard:\n\n    ") + code.display()
-                + tr(L"\n\n把它发给你的朋友（比如用微信）。朋友在 Whisku 菜单「猫咪连线」里粘贴它，你们的猫就会出现在对方的屏幕上。", L"\n\nSend it to your friend (for example on WeChat). When they paste it in Whisku's Cat Link menu, your cats appear on each other's screens.")
+                + tr(L"\n\n把它发给你的朋友（比如用微信）。朋友在 Whisku 的「设置 → 猫咪连线」里粘贴它，你们的猫就会出现在对方的屏幕上。", L"\n\nSend it to your friend (for example on WeChat). When they paste it in Whisku's Settings → Cat Link, your cats appear on each other's screens.")
                 + tr(L"\n配对码就是你们的密钥，请只发给这位朋友。\n\n", L"\nThe code is your shared key, so send it only to this friend.\n\n") + linkWhatIsShared();
             MessageBoxW(nullptr, msg.c_str(), tr(L"Whisku 猫咪连线", L"Whisku Cat Link"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
             break;
@@ -1520,7 +1520,7 @@ HMENU buildContextMenu(AppState& app) {
     }
     AppendMenuW(menu, MF_STRING, CMD_SETTINGS_CAT, tr(L"猫咪皮肤 \U0001F431", L"Cat coat \U0001F431"));   // coat, eyes, keyboard, size
     if (linkOn) {
-        AppendMenuW(menu, MF_STRING | (app.link.paused() ? MF_CHECKED : 0), CMD_LINK_PAUSE, tr(L"\u23F8 暂停分享我的猫", L"\u23F8 Pause sharing my cat"));
+        AppendMenuW(menu, MF_STRING | (app.link.paused() ? MF_CHECKED : 0), CMD_LINK_PAUSE, tr(L"暂停分享我的猫", L"Pause sharing my cat"));
     }
     AppendMenuW(menu, MF_STRING, CMD_RESET_POS, tr(L"移回右下角", L"Move to corner"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
