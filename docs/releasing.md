@@ -44,3 +44,18 @@ The signing certificate (created by `scripts/create-macos-signing-cert.sh`, back
 `~/Whisku-signing`) must never be uploaded. That's why the Mac build is made locally: an update
 signed any other way would make macOS forget the Input Monitoring permission, and the app refuses to
 install it.
+
+## Testing with Whisku Dev (Mac)
+
+`scripts/dev.sh` builds this folder as **Whisku Dev** (`app.whisku.dev`), installs it as
+`/Applications/Whisku Dev.app` and starts it, next to the installed Whisku. It's a separate app to macOS:
+
+- its own settings, copied once from Whisku (except Cat Link's code, so the two don't link to each other),
+  and its cat starts to the left of Whisku's;
+- its own Input Monitoring permission (macOS asks once; rebuilds keep it, same certificate);
+- no update checks, no migrations, no automatic Claude Code hook setup, its own start-at-login entry.
+  Claude Code bubbles show on both cats.
+- "DEV" next to its menu bar cat and a 🧪 line in its menu.
+
+Run `scripts/dev.sh` again after each change. `scripts/dev.sh --remove` moves it to the Trash and deletes its
+settings. A plain `./build.sh` (and `scripts/release.sh`) still builds the real Whisku.app (`app.whisku`).

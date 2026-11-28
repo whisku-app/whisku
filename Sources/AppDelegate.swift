@@ -25,9 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
         if resolveDuplicateRunningCopies() { return }
         // Whisku replaces KuroCat and Whiskerkey (earlier app IDs): two cats would both react to the keyboard.
-        KuroCatMigration.quitRunningKuroCat()
+        // (Whisku Dev runs next to the real Whisku on purpose, so it leaves other apps alone.)
+        if !DevBuild.isDev { KuroCatMigration.quitRunningKuroCat() }
 
-        overlayWindow = OverlayWindow()
+        overlayWindow = OverlayWindow(defaultShiftX: DevBuild.isDev ? DevBuild.catShiftX : 0)
         overlayWindow.orderFrontRegardless()
 
         let catView = overlayWindow.catView
@@ -101,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catLink.setup(mainWindow: overlayWindow)
 
         setupStatusItem()
-        if KuroCatMigration.removeKuroCatLoginItem() {
+        if !DevBuild.isDev && KuroCatMigration.removeKuroCatLoginItem() {
             // KuroCat or Whiskerkey (earlier app IDs) started at login: Whisku does now.
             _ = setAutoStartEnabled(true)
         }
@@ -113,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Check this fork's GitHub Releases shortly after launch, then every few hours
         startUpdateChecks()
+        guard !DevBuild.isDev else { return }   // Whisku Dev never changes Claude Code's settings
         KuroCatMigration.repointRenamedClaudeHooks()
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
             KuroCatMigration.offerCleanup()
@@ -234,17 +236,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image = makeMenuBarCatIcon()
             button.toolTip = tr("Whisku 黑猫键盘桌宠", "Whisku keyboard cat")
         }
+        updateLinkIndicator(false)   // Whisku Dev shows "DEV" next to its cat
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
     }
 
-    /// A small 🔗 next to the menu bar cat while linked with an online friend.
+    /// A small 🔗 next to the menu bar cat while linked with an online friend (and "DEV" in Whisku Dev).
     private func updateLinkIndicator(_ linked: Bool) {
         guard let statusItem, let button = statusItem.button else { return }
-        statusItem.length = linked ? NSStatusItem.variableLength : NSStatusItem.squareLength
-        button.title = linked ? "🔗" : ""
-        button.imagePosition = linked ? .imageLeft : .imageOnly
+        let title = (DevBuild.isDev ? "DEV" : "") + (linked ? "🔗" : "")
+        statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        button.title = title
+        button.imagePosition = title.isEmpty ? .imageOnly : .imageLeft
         button.toolTip = !linked ? tr("Whisku 黑猫键盘桌宠", "Whisku keyboard cat")
             : catLink.isSharingPaused ? tr("Whisku 黑猫键盘桌宠 · 猫咪连线中（暂停分享）", "Whisku keyboard cat · Cat Link on (sharing paused)")
             : tr("Whisku 黑猫键盘桌宠 · 猫咪连线中", "Whisku keyboard cat · Cat Link on")
@@ -263,6 +267,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let engine = InputEngine.shared
         let settings = CatSettings.shared
         let physics = overlayWindow.catView.physics
+
+        if DevBuild.isDev {
+            let devItem = NSMenuItem(title: tr("🧪 Whisku Dev：测试版", "🧪 Whisku Dev: test build"), action: nil, keyEquivalent: "")
+            devItem.isEnabled = false
+            menu.addItem(devItem)
+        }
 
         // Status header
         let statusPrefix = engine.status == .needsPermission ? "⚠️" : "🟢"
@@ -456,7 +466,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(languageParent)
 
         if !Self.updateChecksEnabled {
-            let versionItem = NSMenuItem(title: tr("版本 v\(currentAppVersion) (分支版，已关闭更新检查)", "Version v\(currentAppVersion) (fork, update check off)"), action: nil, keyEquivalent: "")
+            let versionItem = NSMenuItem(title: DevBuild.isDev
+                ? tr("🧪 Whisku Dev v\(currentAppVersion)（测试版，不检查更新）", "🧪 Whisku Dev v\(currentAppVersion) (test build, no updates)")
+                : tr("版本 v\(currentAppVersion) (分支版，已关闭更新检查)", "Version v\(currentAppVersion) (fork, update check off)"), action: nil, keyEquivalent: "")
             versionItem.isEnabled = false
             menu.addItem(versionItem)
         } else if let ver = availableUpdateVersion {
@@ -527,7 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return dir.appendingPathComponent("\(Self.launchAgentLabel).plist")
     }
 
-    static let launchAgentLabel = "app.whisku"
+    static let launchAgentLabel = DevBuild.isDev ? "app.whisku.dev" : "app.whisku"
 
     private func isAutoStartEnabled() -> Bool {
         FileManager.default.fileExists(atPath: launchAgentURL.path)
@@ -681,7 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// replace this fork with upstream's build. Kept as a switch so upstream merges stay simple.
     // MARK: - Updates (only from this fork's own GitHub Releases, never from upstream)
 
-    private static let updateChecksEnabled = true
+    private static let updateChecksEnabled = !DevBuild.isDev   // Whisku Dev never updates itself
     private static let updateRepo = "whisku-app/whisku"
     private static let latestReleaseAPI = "https://api.github.com/repos/\(updateRepo)/releases/latest"
     private static let updatePageURLString = "https://github.com/\(updateRepo)/releases/latest"

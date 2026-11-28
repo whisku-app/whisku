@@ -1,6 +1,7 @@
 .DS_Store
 KuroCat.app/
 Whisku.app/
+Whisku Dev.app/
 Whiskerkey.app/
 LiveDemos/
 windows/*.exe
@@ -16,4 +17,4 @@ preview.png
 preview_siamese.png
 *.log
 dist/
-ideas.md
+notes/

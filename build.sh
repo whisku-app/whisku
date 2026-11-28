@@ -1,17 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# ./build.sh          Whisku.app (app.whisku), the real app
+# ./build.sh --dev    "Whisku Dev.app" (app.whisku.dev), a test build that runs next to the installed
+#                     Whisku with its own settings and permission (see Sources/DevBuild.swift)
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="Whisku"
-APP_BUNDLE="$ROOT/${APP_NAME}.app"
+APP_NAME="Whisku"   # the executable's name, in both builds
+BUNDLE_ID="app.whisku"
+BUNDLE_NAME="Whisku"
+if [ "${1:-}" = "--dev" ]; then
+    BUNDLE_ID="app.whisku.dev"
+    BUNDLE_NAME="Whisku Dev"
+fi
+APP_BUNDLE="$ROOT/${BUNDLE_NAME}.app"
 CONTENTS="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
 
-echo "==> Building ${APP_NAME}.app..."
+echo "==> Building ${BUNDLE_NAME}.app..."
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+if [ "$BUNDLE_ID" != "app.whisku" ]; then
+    PLIST="$CONTENTS/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" -c "Set :CFBundleName $BUNDLE_NAME" \
+        -c "Set :CFBundleDisplayName $BUNDLE_NAME" -c "Add :WhiskuDevBuild bool true" "$PLIST"
+fi
 
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
@@ -100,6 +114,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/ClaudeCodeAlerts.swift"
     "$ROOT/Sources/BreakReminder.swift"
     "$ROOT/Sources/KuroCatMigration.swift"
+    "$ROOT/Sources/DevBuild.swift"
     "$ROOT/Sources/main.swift"
 )
 
@@ -151,12 +166,12 @@ fi
 
 if [ -n "$SIGN_IDENTITY" ]; then
     echo "==> Signing with stable certificate: $SIGN_IDENTITY"
-    codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "app.whisku" "$APP_BUNDLE"
+    codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 else
     echo "==> WARNING: no stable signing certificate found — signing ad-hoc." >&2
     echo "    Input Monitoring must be re-enabled after EVERY rebuild." >&2
     echo "    Run scripts/create-macos-signing-cert.sh once to fix this." >&2
-    codesign --force --deep --sign - --identifier "app.whisku" "$APP_BUNDLE"
+    codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 fi
 echo "==> Designated requirement (what macOS uses to recognise Whisku across rebuilds):"
 codesign -d -r- "$APP_BUNDLE" 2>&1 | grep -i designated || true
