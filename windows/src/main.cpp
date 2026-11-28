@@ -154,6 +154,7 @@ struct AppState {
     CatPhysics physics;
 
     bool isVisible = true;
+    bool hiddenForFullScreen = false;   // a full-screen app is in front (see updateFullScreenHiding)
     bool isDragging = false;
     POINT dragStartCursor = {};
     POINT dragStartWinOrigin = {};
@@ -822,12 +823,33 @@ void recoverAfterSystemEvent(AppState& app) {
     app.lastRenderTime = now;
     KillTimer(app.hwnd, TIMER_RENDER);
     SetTimer(app.hwnd, TIMER_RENDER, 16, nullptr);
-    if (app.isVisible) ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
+    if (app.isVisible && !app.hiddenForFullScreen) ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
     applyWindowScaleAndPosition(app, false, false);
     app.pendingTopmostTime = now + 1.5; // some games re-assert topmost shortly after a mode switch
 }
 
 /// Once per second: watchdog + game helpers.
+/// Should the cats step aside? Only while "Show over full-screen games and apps" is off and a full-screen
+/// window (a video, a game, a presentation) of another app fills the cat's monitor.
+bool shouldHideForFullScreen(bool showOverFullScreen, bool foregroundFullscreen, bool sameMonitor, bool ownWindow) {
+    return !showOverFullScreen && foregroundFullscreen && sameMonitor && !ownWindow;
+}
+
+void showFriendWindow(AppState& app, bool show);
+
+/// Hides the cats while a full-screen app is in front (unless that's allowed), and shows them again after.
+void updateFullScreenHiding(AppState& app, bool foregroundFullscreen) {
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    bool sameMonitor = fg && app.hwnd && MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(app.hwnd, MONITOR_DEFAULTTONEAREST);
+    bool hide = shouldHideForFullScreen(app.settings.fullScreenOverlay, foregroundFullscreen, sameMonitor, pid == GetCurrentProcessId());
+    if (hide == app.hiddenForFullScreen) return;
+    app.hiddenForFullScreen = hide;
+    if (app.isVisible && app.hwnd) ShowWindow(app.hwnd, hide ? SW_HIDE : SW_SHOWNOACTIVATE);
+    if (app.friendCat.hwnd) ShowWindow(app.friendCat.hwnd, app.friendCat.shown && !hide ? SW_SHOWNOACTIVATE : SW_HIDE);
+}
+
 void housekeeping(AppState& app) {
     double now = nowSeconds();
     if (now < app.nextHousekeepingTime) return;
@@ -839,7 +861,7 @@ void housekeeping(AppState& app) {
         recoverAfterSystemEvent(app);
         return;
     }
-    if (app.isVisible && !IsWindowVisible(app.hwnd)) ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
+    if (app.isVisible && !app.hiddenForFullScreen && !IsWindowVisible(app.hwnd)) ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
 
     // Check this fork's releases again every few hours (the first check runs shortly after launch).
     if (UPDATE_CHECKS_ENABLED && app.menuOwnerHwnd && !app.isUpdating) {
@@ -851,6 +873,7 @@ void housekeeping(AppState& app) {
     }
 
     bool fullscreenFg = isForegroundFullscreen();
+    updateFullScreenHiding(app, fullscreenFg);
     if (app.pendingTopmostTime > 0.0 && now >= app.pendingTopmostTime) {
         app.pendingTopmostTime = 0.0;
         assertTopmost(app);
@@ -1174,7 +1197,7 @@ void showFriendWindow(AppState& app, bool show) {
     bool want = show && app.showFriendCat;
     if (want == f.shown) return;
     f.shown = want;
-    ShowWindow(f.hwnd, want ? SW_SHOWNOACTIVATE : SW_HIDE);
+    ShowWindow(f.hwnd, want && !app.hiddenForFullScreen ? SW_SHOWNOACTIVATE : SW_HIDE);
 }
 
 void ensureFriendCat(AppState& app) {
@@ -1549,13 +1572,13 @@ void showContextMenu(AppState& app, POINT screenPt) {
     switch (cmd) {
         case CMD_TOGGLE_VISIBLE:
             app.isVisible = !app.isVisible;
-            ShowWindow(app.hwnd, app.isVisible ? SW_SHOWNOACTIVATE : SW_HIDE);
+            ShowWindow(app.hwnd, app.isVisible && !app.hiddenForFullScreen ? SW_SHOWNOACTIVATE : SW_HIDE);
             break;
         case CMD_SHOW_ALL:
         case CMD_HIDE_ALL: {
             bool show = cmd == CMD_SHOW_ALL;
             app.isVisible = show;
-            ShowWindow(app.hwnd, show ? SW_SHOWNOACTIVATE : SW_HIDE);
+            ShowWindow(app.hwnd, show && !app.hiddenForFullScreen ? SW_SHOWNOACTIVATE : SW_HIDE);
             app.showFriendCat = show;
             regWrite(L"LinkShowFriend", nullptr, show ? 1 : 0);
             showFriendWindow(app, show && (app.link.status() != catlink::Status::Off || nowSeconds() < app.demoUntil));
@@ -1705,7 +1728,7 @@ void tickAndRender(AppState& app) {
     app.lastTickTime = now;
     if (dt <= 0.0f || dt > 0.2f) dt = 1.0f / 60.0f;
 
-    if (!app.isVisible) {
+    if (!app.isVisible || app.hiddenForFullScreen) {
         // Our cat is hidden: still track mouse speed (Cat Link sends it) and draw the friend's cat.
         app.input.pollMouse((float)std::clamp(elapsed, 0.001, 0.5));
         renderFriendCat(app, dt);
@@ -2064,7 +2087,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 if (!app->isVisible) {
                     app->isVisible = true;
-                    ShowWindow(app->hwnd, SW_SHOWNOACTIVATE);
+                    if (!app->hiddenForFullScreen) ShowWindow(app->hwnd, SW_SHOWNOACTIVATE);
                 }
                 POINT pt = {};
                 GetCursorPos(&pt);
@@ -3172,6 +3195,17 @@ int runSettingsSelfTest() {
         bool bubbles = app.settings.showKeyBadges;
         SendMessageW(GetDlgItem(w, ui::IdKeyBubbles), BM_CLICK, 0, 0);
         check(app.settings.showKeyBadges != bubbles, "Fun: clicking 'Show key bubbles' changes it at once");
+        check(!CatSettings().fullScreenOverlay, "General: 'Show over full-screen games and apps' is off by default");
+        check(shouldHideForFullScreen(false, true, true, false) && !shouldHideForFullScreen(true, true, true, false)
+              && !shouldHideForFullScreen(false, false, true, false) && !shouldHideForFullScreen(false, true, false, false)
+              && !shouldHideForFullScreen(false, true, true, true),
+              "full screen: hide only when the switch is off and another app fills the cat's monitor");
+        ui::showTab(ui::General);
+        bool over = app.settings.fullScreenOverlay;
+        SendMessageW(GetDlgItem(w, ui::IdFullScreenOverlay), BM_CLICK, 0, 0);
+        check(app.settings.fullScreenOverlay != over, "General: clicking 'Show over full-screen games and apps' changes it at once");
+        SendMessageW(GetDlgItem(w, ui::IdFullScreenOverlay), BM_CLICK, 0, 0);
+        ui::showTab(ui::Fun);
         SendMessageW(GetDlgItem(w, ui::IdKeyBubbles), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoFoot), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoPet), BM_CLICK, 0, 0);

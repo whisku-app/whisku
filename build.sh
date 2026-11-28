@@ -116,6 +116,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/KuroCatMigration.swift"
     "$ROOT/Sources/DevBuild.swift"
     "$ROOT/Sources/SettingsWindow.swift"
+    "$ROOT/Sources/FullScreenWatcher.swift"
     "$ROOT/Sources/main.swift"
 )
 

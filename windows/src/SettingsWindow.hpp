@@ -25,7 +25,7 @@ inline const wchar_t* tabTitle(int tab) {
 // Control IDs (WM_COMMAND). Labels and notes have none.
 enum Id : int {
     IdTabs = 5000,
-    IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdClickThrough, IdMoveToCorner,
+    IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
     IdCoat, IdEye, IdKeyboard, IdSize,
     IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
@@ -300,6 +300,7 @@ inline void buildGeneral(AppState& app, Builder& b) {
         b.choice(L"语言 / Language", IdLanguage, { L"跟随系统 / System", L"中文", L"English" }, lang);
         b.check(tr(L"开机自动启动", L"Start with Windows"), IdStartWithWindows, isAutoStartEnabled());
         b.check(tr(L"窗口置顶显示", L"Always on top"), IdAlwaysOnTop, app.settings.alwaysOnTop);
+        b.check(tr(L"在全屏游戏和应用上方显示", L"Show over full-screen games and apps"), IdFullScreenOverlay, app.settings.fullScreenOverlay);
         b.check(tr(L"完全鼠标穿透", L"Full click-through"), IdClickThrough, app.settings.fullClickThrough);
         b.note(tr(L"点击会穿过小猫。按 Ctrl+Alt+Shift+P 开关它；按住 Alt 仍可右键或拖动小猫。",
                   L"Clicks go through the cat. Ctrl+Alt+Shift+P turns it on or off; hold Alt to right-click or drag the cat anyway."));
@@ -554,6 +555,7 @@ inline void refresh(AppState& app) {
     setCheck(IdRunAsAdmin, app.settings.runAsAdmin);
     setCheck(IdStartWithWindows, isAutoStartEnabled());
     setCheck(IdAlwaysOnTop, app.settings.alwaysOnTop);
+    setCheck(IdFullScreenOverlay, app.settings.fullScreenOverlay);
     setCheck(IdClickThrough, app.settings.fullClickThrough);
     setChoice(IdCoat, (int)app.settings.coatTheme);
     setChoice(IdEye, (int)app.settings.eyeTheme);
@@ -626,6 +628,11 @@ inline void onCommand(AppState& app, int id, int notification) {
         case IdAlwaysOnTop:
             app.settings.alwaysOnTop = checked(id);
             applyWindowScaleAndPosition(app, false);
+            break;
+        case IdFullScreenOverlay:
+            app.settings.fullScreenOverlay = checked(id);
+            app.settings.saveToRegistry();
+            updateFullScreenHiding(app, isForegroundFullscreen());   // takes effect at once
             break;
         case IdClickThrough:
             app.settings.fullClickThrough = checked(id);

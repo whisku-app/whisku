@@ -11,6 +11,7 @@ macOS and Windows.
 - **Codex alerts**: besides Claude Code, the cat now shows a bubble when a Codex session (in the ChatGPT app or the Codex CLI) finishes or needs your OK, such as "Codex · project needs you". A "needs you" bubble closes once you approve, decline or stop.
 - **Set up for you**: if Codex is on your computer, Whisku adds its hooks to `~/.codex/hooks.json` the first time it starts (the old file is kept as `hooks.json.before-whisku-hooks`). **Codex runs a new hook only after you trust it once**: **Settings → Hooks** in the ChatGPT app, or `/hooks` in the Codex CLI.
 - **Settings → Alerts**: "Claude Code alerts" is now "AI agent alerts", with **Set up hooks** and **Copy hook settings** for each agent.
+- **Full screen**: the cats now step aside while a full-screen app is in front (a YouTube video, IINA, VLC, a game, a presentation) and come back afterwards. To keep them on top, for example in games, turn on **Settings → General → Show over full-screen games and apps** (new on Windows; off by default on both). On Mac, turning that switch off didn't keep the cat out of full-screen apps before.
 
 ## v1.4.0 — 2026-11-28
 

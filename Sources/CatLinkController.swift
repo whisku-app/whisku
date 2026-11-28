@@ -126,7 +126,15 @@ final class CatLinkController: NSObject {
     }
 
     private var shouldShowRemote: Bool {
-        showFriendCat && (isDemo || (link.status != .off && link.status != .friendPaused)) && driver?.hasProfile == true
+        showFriendCat && !hiddenForFullScreen && (isDemo || (link.status != .off && link.status != .friendPaused)) && driver?.hasProfile == true
+    }
+
+    /// A full-screen app is in front (and Whisku shouldn't show over it): keep the friend's cat off screen.
+    var hiddenForFullScreen = false {
+        didSet {
+            guard hiddenForFullScreen != oldValue else { return }
+            if shouldShowRemote { remoteWindow?.orderFrontRegardless() } else { remoteWindow?.orderOut(nil) }
+        }
     }
 
     private func ensureRemoteWindow() {
@@ -144,7 +152,7 @@ final class CatLinkController: NSObject {
             remoteWindow = window
             driver = RemoteCatDriver(physics: window.catView.physics)
         }
-        if let window = remoteWindow, !window.isVisible, showFriendCat {
+        if let window = remoteWindow, !window.isVisible, showFriendCat, !hiddenForFullScreen {
             window.orderFrontRegardless()
         }
     }

@@ -11,6 +11,7 @@ macOS 和 Windows。
 - **Codex 提醒**：除了 Claude Code，现在 Codex（ChatGPT 应用里的 Codex 和 Codex 命令行）的会话完成或等你确认时，小猫也会弹出气泡，比如「Codex · 项目名 等你确认」。你批准、拒绝或停止后，「等你确认」的气泡就会消失。
 - **自动设置**：电脑上装了 Codex 的话，Whisku 第一次启动时会把钩子加进 `~/.codex/hooks.json`（原文件保留为 `hooks.json.before-whisku-hooks`）。**Codex 要你先信任一次新钩子才会运行**：ChatGPT 应用的「设置 → Hooks」，或 Codex 命令行的 `/hooks`。
 - 「设置 → 提醒」里的「Claude Code 提醒」改名为「AI 助手提醒」，每个助手都有「设置钩子」和「复制钩子设置」。
+- **全屏**：全屏应用在最前面时（YouTube 视频、IINA、VLC、游戏、演示文稿），小猫会自动让开，退出全屏后再回来。想让小猫留在上面（比如玩游戏时），打开「设置 → 通用 → 在全屏游戏和应用上方显示」（Windows 版新增；两边默认都关）。之前 Mac 上关掉这个开关，小猫仍会出现在全屏应用上。
 
 ## v1.4.0 — 2026-11-28
 

@@ -40,6 +40,7 @@ struct CatSettings {
     bool petInteraction = true;
     bool fullClickThrough = false;
     bool alwaysOnTop = true;
+    bool fullScreenOverlay = false; // show over full-screen apps (videos, games); off: hide while one is in front
     bool runAsAdmin = false; // relaunch elevated so keys typed into admin-level games are visible (UIPI)
     bool earbudAnimation = true; // put on AirPods when the sound output switches to headphones
     bool mosquitoVisits = true;  // a mosquito now and then bothers the sleeping cat
@@ -66,6 +67,7 @@ struct CatSettings {
         petInteraction   = true;
         fullClickThrough = readDword(L"FullClickThrough", 0) != 0;
         alwaysOnTop      = readDword(L"AlwaysOnTop", 1) != 0;
+        fullScreenOverlay = readDword(L"FullScreenOverlay", 0) != 0;
         runAsAdmin       = readDword(L"RunAsAdmin", 0) != 0;
         earbudAnimation  = true;
         mosquitoVisits   = true;
@@ -94,6 +96,7 @@ struct CatSettings {
         writeDword(L"PetInteraction", petInteraction ? 1 : 0);
         writeDword(L"FullClickThrough", fullClickThrough ? 1 : 0);
         writeDword(L"AlwaysOnTop", alwaysOnTop ? 1 : 0);
+        writeDword(L"FullScreenOverlay", fullScreenOverlay ? 1 : 0);
         writeDword(L"RunAsAdmin", runAsAdmin ? 1 : 0);
         writeDword(L"EarbudAnimation", earbudAnimation ? 1 : 0);
         writeDword(L"MosquitoVisits", mosquitoVisits ? 1 : 0);

@@ -135,7 +135,8 @@ final class CatSettings {
         earbudAnimation = true
         mosquitoVisits = true
         fullClickThrough = d.object(forKey: "Whisku.FullClickThrough") as? Bool ?? false
-        fullScreenOverlay = d.object(forKey: "Whisku.FullScreenOverlay") as? Bool ?? true
+        // Off unless chosen: the cats stay out of full-screen videos and apps (since 1.4.1).
+        fullScreenOverlay = d.object(forKey: "Whisku.FullScreenOverlay") as? Bool ?? false
         let savedScale = d.double(forKey: "Whisku.Scale")
         scale = savedScale > 0.3 ? CGFloat(savedScale) : 1.0
         coatTheme = CatCoatTheme(rawValue: d.string(forKey: "Whisku.CoatTheme") ?? "") ?? .classicBlack

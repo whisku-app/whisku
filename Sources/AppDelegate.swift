@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var isUpdating = false
     private var isHandingOverToNewerCopy = false
     let catLink = CatLinkController()
+    /// Hides the cats while a full-screen app is in front (unless "Show over full-screen games and apps" is on).
+    private let fullScreen = FullScreenWatcher()
 
     /// Whisku's version, e.g. "1.0.0" (Info.plist CFBundleShortVersionString); release tags are "v" + it.
     var currentAppVersion: String {
@@ -113,6 +115,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             _ = setAutoStartEnabled(true)
         }
         startRenderLoop()
+
+        fullScreen.screen = { [weak self] in
+            guard let frame = self?.overlayWindow.frame else { return NSScreen.main }
+            return NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main
+        }
+        fullScreen.onChange = { [weak self] hide in
+            guard let self else { return }
+            if hide { self.overlayWindow.orderOut(nil) } else if self.isPetVisible { self.overlayWindow.orderFrontRegardless() }
+            self.catLink.hiddenForFullScreen = hide
+        }
+        fullScreen.start()
 
         // Check this fork's GitHub Releases shortly after launch, then every few hours
         startUpdateChecks()
@@ -349,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleVisibility() {
         isPetVisible.toggle()
         if isPetVisible {
-            overlayWindow.orderFrontRegardless()
+            if !fullScreen.isHiding { overlayWindow.orderFrontRegardless() }   // else: once the full-screen app is gone
         } else {
             overlayWindow.orderOut(nil)
         }
@@ -373,6 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CatSettings.shared.fullScreenOverlay = on
         overlayWindow.applyWindowLevelAndBehavior()
         catLink.applyWindowLevel()
+        fullScreen.check()   // takes effect at once, not only after a restart
     }
 
     @objc private func toggleSharingPaused() { catLink.togglePause() }
