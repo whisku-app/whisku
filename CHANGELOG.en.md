@@ -4,6 +4,14 @@ English | [中文](CHANGELOG.md)
 
 What changed in each version of Whisku, newest first. Whisku was called Whiskerkey until v1.0.2. It started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17 and was called KuroCat until v1.3.3-mmccqq.8: those versions are listed below Whiskerkey 1.0, with version numbers like `v1.3.3-mmccqq.5` (the upstream version, then this project's release number).
 
+## v1.4.1 — unreleased
+
+macOS and Windows.
+
+- **Codex alerts**: besides Claude Code, the cat now shows a bubble when a Codex session (in the ChatGPT app or the Codex CLI) finishes or needs your OK, such as "Codex · project needs you". A "needs you" bubble closes once you approve, decline or stop.
+- **Set up for you**: if Codex is on your computer, Whisku adds its hooks to `~/.codex/hooks.json` the first time it starts (the old file is kept as `hooks.json.before-whisku-hooks`). **Codex runs a new hook only after you trust it once**: **Settings → Hooks** in the ChatGPT app, or `/hooks` in the Codex CLI.
+- **Settings → Alerts**: "Claude Code alerts" is now "AI agent alerts", with **Set up hooks** and **Copy hook settings** for each agent.
+
 ## v1.4.0 — 2026-11-28
 
 macOS and Windows.

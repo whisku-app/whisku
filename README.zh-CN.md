@@ -30,7 +30,7 @@
 - **陪你打字**：Whisku 坐在小键盘前，你按哪一侧的键，它就按同一侧；你动鼠标它也动，你滚动时它的爪子拨滚轮。玩游戏也跟得上，长按 WASD 这样的按键也没问题。
 - **猫咪连线**：在你的屏幕上看到异地朋友的猫，跟着朋友一起打字，还能隔空互相摸猫。Mac 和 Windows 可以互连。内容加密，从不发送按了哪个键。
 - **休息提醒**：连续工作 1 小时（可选 30 分钟到 3 小时）后，Whisku 招手提醒你休息一下。
-- **Claude Code 提醒**：[Claude Code](https://claude.com/claude-code) 的会话完成或等你确认时，小猫头上弹出气泡。
+- **AI 助手提醒**：[Claude Code](https://claude.com/claude-code) 或 [Codex](https://openai.com/codex/) 的会话完成或等你确认时，小猫头上弹出气泡。
 - **小细节**：摸它会闭眼；快速晃鼠标会出现捕猎大圆眼；切到耳机时会戴上 AirPods；你离开时它会打盹（有时会有蚊子来吵醒它）。
 - **按你的喜好**：4 款猫咪皮肤、3 种键盘配色、6 种瞳色、5 档大小，中文或英文界面。
 - **小巧原生**：大约 1 MB，不用 Electron：Mac 版用 Swift，Windows 版用 C++。从本仓库的发布页自动更新。
@@ -72,7 +72,7 @@
 
 - **猫咪连线**：在「设置 → 猫咪连线」里点「创建配对码，邀请朋友…」，把配对码发给朋友。朋友在同一个地方把配对码粘贴进输入框，点「连线」。「暂停分享我的猫」（连线时菜单里也有）可以不断开连线，只让朋友看不到你的猫。「演示：模拟一位朋友」可以先看看效果，不会发送任何内容。
 - **休息提醒**：「设置 → 提醒 → 工作多久后提醒」选择工作多久后提醒，「预览提醒」可以立刻看效果。点「好的」后离开 2 分钟就算休息（先给你 30 秒保存工作），点「等会儿」30 分钟后再提醒。15 分钟没碰鼠标和键盘，或者锁屏、电脑睡眠 2 分钟，也算休息。
-- **Claude Code 提醒**：装了 Claude Code 的话，Whisku 第一次启动时会自己设置好。否则，或者想重新设置，选「设置 → 提醒 → 设置 Claude Code 钩子」，然后重新打开 Claude Code。它会把 Whisku 的钩子加进 `~/.claude/settings.json`（Windows：`%USERPROFILE%\.claude\settings.json`），原文件保留为 `settings.json.before-whisku-hooks`。想自己添加的话，用「复制钩子设置」。你回应后，「等你确认」的气泡就会消失。
+- **AI 助手提醒**（Claude Code 和 Codex）：装了的话，Whisku 第一次启动时会自己把钩子加进去，原文件保留为 `<文件名>.before-whisku-hooks`：Claude Code 是 `~/.claude/settings.json`，Codex 是 `~/.codex/hooks.json`（Windows：在 `%USERPROFILE%` 下）。否则，或者想重新设置，在「设置 → 提醒」里点对应助手的「设置钩子」，或者用「复制钩子设置」自己添加。之后重新打开 Claude Code。**Codex 要你先信任一次新钩子才会运行**：ChatGPT 应用里是「设置 → Hooks」，Codex 命令行里是 `/hooks`。你回应后，「等你确认」的气泡就会消失。
 - **小猫的小动作**：「设置 → 趣味」里每个小动作都有「演示」按钮：跟着打字、用脚按键、被摸时闭眼、戴 AirPods、蚊子来捣乱。
 - **更新**：Whisku 启动时和之后每 6 小时检查一次，安装前会先问你。「设置 → 关于 → 检查更新」可以立刻检查。
 - **语言**：默认跟随系统语言，可以在「设置 → 通用 → 语言 / Language」里切换。
@@ -92,12 +92,13 @@ Whisku 能看到你按的每一个键，所以这里写清楚它怎么处理这�
     - 小猫的昵称和配色，以及是否戴着耳机
 
     所有内容都用配对码加密，中转服务器只能看到加密后的数据，以及你的 IP 地址和发送时间。正在输入密码时，完全不发送打字动作。「暂停分享我的猫」期间只发送一个「已暂停」信号，关掉猫咪连线后什么都不发送。细节见 [docs/cat-link-protocol.md](docs/cat-link-protocol.md)。
-  - **Claude Code 提醒和休息提醒**从不离开你的电脑。
+  - **AI 助手提醒和休息提醒**从不离开你的电脑。
 - **需要的权限**：Mac 上需要「输入监控」，这样你在其他程序里打字时小猫也能看到键盘。Windows 上用系统标准的方式读取键盘和鼠标的原始输入，不需要管理员权限；只有当游戏本身以管理员身份运行时，才需要管理员权限才能看到它的按键。为了在输入密码时停止发送打字动作，Windows 版会检查当前的输入框是不是密码框，但从不读取里面的内容。
 - **彻底删除**：先在「设置 → 通用」里关掉「开机自动启动」，再退出 Whisku。
   - **Mac**：删除程序，然后在「终端」里运行 `defaults delete app.whisku`。
   - **Windows**：删除 exe，然后在「命令提示符」里运行 `reg delete HKCU\Software\Whisku /f`。
   - **Claude Code**：在 `~/.claude/settings.json`（Windows：`%USERPROFILE%\.claude\settings.json`）的 `"hooks"` 里，删掉含有 `--claude-hook` 的条目。
+  - **Codex**：在 `~/.codex/hooks.json`（Windows：`%USERPROFILE%\.codex\hooks.json`）里，删掉含有 `--agent-hook codex` 的条目；如果这个文件是 Whisku 建的，直接删掉整个文件。
 - **自己检查**：全部代码都在这个仓库里。
 
 ## 常见问题

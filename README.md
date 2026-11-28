@@ -30,7 +30,7 @@
 - **Types with you.** Whisku sits at a little keyboard and presses keys on the same side you do, moves the mouse when you do, and strokes the scroll wheel while you scroll. It keeps up in games too, including held keys like WASD.
 - **Cat Link.** See a faraway friend's cat on your screen, typing along with them, and pet each other's cats. Macs and Windows PCs can link. It's encrypted, and it never sends which keys you press.
 - **Break reminder.** After an hour of work (or 30 minutes to 3 hours, your choice), Whisku waves and suggests a break.
-- **Claude Code alerts.** A bubble over the cat when a [Claude Code](https://claude.com/claude-code) session finishes or needs your OK.
+- **AI agent alerts.** A bubble over the cat when a [Claude Code](https://claude.com/claude-code) or [Codex](https://openai.com/codex/) session finishes or needs your OK.
 - **Little details.** Petting makes Whisku close its eyes, fast mouse movements turn on big "hunting" eyes, it puts on AirPods when you switch to headphones, and it naps when you're away (sometimes a mosquito wakes it).
 - **Make it yours.** Four coats, three keyboard themes, six eye colors and five sizes. English or Chinese.
 - **Small and native.** About 1 MB, no Electron: Swift on Mac, C++ on Windows. It updates itself from this repository's releases.
@@ -72,7 +72,7 @@ Right-click the cat, or click its icon in the menu bar or the tray, for a short 
 
 - **Cat Link**: in **Settings → Cat Link**, click **Create a pairing code to invite a friend…** and send the code to your friend. They paste it into the pairing code box in the same place and click **Link**. **Pause sharing my cat** (also in the menu while you're linked) hides your cat from your friend without disconnecting. **Demo: pretend friend** shows what it looks like, without sending anything.
 - **Break reminder**: **Settings → Alerts → Remind me after working** sets how long you work before Whisku reminds you, and **Preview the reminder** shows it right away. Click **OK** and step away for 2 minutes (you get 30 seconds to save your work first), or **Later** to be reminded again in 30 minutes. 15 minutes without the mouse or keyboard, or 2 minutes with the screen locked or the computer asleep, also counts as a break.
-- **Claude Code alerts**: if Claude Code is installed, Whisku sets this up by itself the first time it starts. Otherwise, or to set it up again, choose **Settings → Alerts → Set up Claude Code hooks**, then reopen Claude Code. It adds Whisku's hooks to `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`) and keeps the old file as `settings.json.before-whisku-hooks`. To add them yourself instead, use **Copy hook settings**. A "needs you" bubble closes once you answer.
+- **AI agent alerts** (Claude Code and Codex): if an agent is installed, Whisku adds its hooks to it the first time it starts, and keeps the old file as `<name>.before-whisku-hooks`: `~/.claude/settings.json` for Claude Code, `~/.codex/hooks.json` for Codex (Windows: under `%USERPROFILE%`). Otherwise, or to set them up again, use **Settings → Alerts → Set up hooks** next to the agent, or **Copy hook settings** to add them yourself. Reopen Claude Code afterwards. **Codex runs a new hook only after you trust it once**: in the ChatGPT app, **Settings → Hooks**; in the Codex CLI, `/hooks`. A "needs you" bubble closes once you answer.
 - **The cat's habits**: **Settings → Fun** has a **Demo** button for each one: typing along, pressing a key with a foot, closing its eyes when petted, AirPods and the mosquito.
 - **Updates**: Whisku checks at launch and every 6 hours, and asks before installing. **Settings → About → Check for updates** checks right away.
 - **Language**: Whisku follows your system language. **Settings → General → 语言 / Language** changes it.
@@ -92,12 +92,13 @@ Whisku sees every key you press, so here is exactly what it does with that.
     - your cat's nickname and colors, and whether headphones are on
 
     Everything is encrypted with your pairing code, so the relay only sees scrambled data, plus your IP address and the times you send. While a password field is active, no typing activity is sent at all. **Pause sharing my cat** sends nothing but a "paused" signal, and turning Cat Link off stops everything. The details are in [docs/cat-link-protocol.md](docs/cat-link-protocol.md).
-  - **Claude Code alerts and the break reminder** never leave your computer.
+  - **AI agent alerts and the break reminder** never leave your computer.
 - **Permissions.** On Mac, Input Monitoring, so the cat can see the keyboard while you work in other apps. On Windows, the standard way to read raw keyboard and mouse input. It doesn't need administrator rights, except to see keys in games that themselves run as administrator. To stop sending typing activity during passwords, the Windows version checks whether the active text box is a password field, but never reads what's in it.
 - **Removing everything.** First turn off **Start at login** (Mac) or **Start with Windows** in **Settings → General**, and quit Whisku.
   - **Mac:** delete the app, then run `defaults delete app.whisku` in Terminal.
   - **Windows:** delete the exe, then run `reg delete HKCU\Software\Whisku /f` in Command Prompt.
   - **Claude Code:** in the `"hooks"` section of `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`), delete the entries that contain `--claude-hook`.
+  - **Codex:** in `~/.codex/hooks.json` (Windows: `%USERPROFILE%\.codex\hooks.json`), delete the entries that contain `--agent-hook codex`, or the whole file if Whisku created it.
 - **Check it yourself.** All the code is in this repository.
 
 ## Troubleshooting

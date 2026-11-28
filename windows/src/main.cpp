@@ -46,7 +46,7 @@ void setUpHooksOnFirstRun(HWND owner);
 namespace {
 
 // Whisku's version; release tags are "v" + it (keep in step with Resources/Info.plist CFBundleShortVersionString).
-constexpr const wchar_t* APP_VERSION = L"1.4.0";
+constexpr const wchar_t* APP_VERSION = L"1.4.1";
 constexpr const wchar_t* VERSION_PROP = L"WhiskuVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"WhiskuTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"WhiskuOverlayWindowClass";

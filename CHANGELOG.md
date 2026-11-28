@@ -4,6 +4,14 @@
 
 Whisku 每个版本的改动，最新的在最上面。Whisku 在 v1.0.2 之前叫 Whiskerkey，基于 chanke17 的 [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3，v1.3.3-mmccqq.8 之前叫 KuroCat：那些版本列在 Whiskerkey 1.0 下面，版本号形如 `v1.3.3-mmccqq.5`（前面是上游版本，最后的数字是本项目的第几个版本）。
 
+## v1.4.1 — 未发布
+
+macOS 和 Windows。
+
+- **Codex 提醒**：除了 Claude Code，现在 Codex（ChatGPT 应用里的 Codex 和 Codex 命令行）的会话完成或等你确认时，小猫也会弹出气泡，比如「Codex · 项目名 等你确认」。你批准、拒绝或停止后，「等你确认」的气泡就会消失。
+- **自动设置**：电脑上装了 Codex 的话，Whisku 第一次启动时会把钩子加进 `~/.codex/hooks.json`（原文件保留为 `hooks.json.before-whisku-hooks`）。**Codex 要你先信任一次新钩子才会运行**：ChatGPT 应用的「设置 → Hooks」，或 Codex 命令行的 `/hooks`。
+- 「设置 → 提醒」里的「Claude Code 提醒」改名为「AI 助手提醒」，每个助手都有「设置钩子」和「复制钩子设置」。
+
 ## v1.4.0 — 2026-11-28
 
 macOS 和 Windows。
