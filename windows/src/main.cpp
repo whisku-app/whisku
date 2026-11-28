@@ -37,8 +37,10 @@
 #pragma comment(lib, "oleaut32.lib")
 
 // Claude Code hook setup, defined after this anonymous namespace (so declared outside it).
-claude::HookSetup installClaudeHooks();
-void reportHookSetup(HWND owner, const claude::HookSetup& setup);
+claude::HookSetup installAgentHooks(claude::Agent agent);
+const wchar_t* agentHooksShownPath(claude::Agent agent);
+std::wstring afterHookSetupNote(claude::Agent agent);
+void reportHookSetup(HWND owner, const claude::HookSetup& setup, claude::Agent agent);
 void setUpHooksOnFirstRun(HWND owner);
 
 namespace {
@@ -2810,6 +2812,39 @@ int runClaudeSelfTest() {
         check(claude::pointHooks("{}", "C:\\a\\Whiskerkey.exe", "C:\\a\\Whisku.exe") == "{}", "renamed exe: nothing to change -> unchanged");
     }
     check(catlink::JsonReader::parse(catlink::narrow(snippet)).has_value(), "settings snippet is valid JSON");
+    {   // Codex: the same events (plus Interrupt) in its own hooks.json, run through a shell; bubbles say "Codex ·".
+        using claude::Agent;
+        auto cperm = claude::parseHook(R"({"hook_event_name":"PermissionRequest","cwd":"C:\\a\\web","session_id":"thr_1","turn_id":"t1","tool_name":"shell","tool_input":{"command":"del x"}})", Agent::Codex);
+        auto cpost = claude::parseHook(R"({"hook_event_name":"PostToolUse","cwd":"C:\\a\\web","session_id":"thr_1","turn_id":"t1","tool_name":"shell","tool_use_id":"u1","tool_input":{"command":"del x"},"tool_response":"ok"})", Agent::Codex);
+        auto cint = claude::parseHook(R"({"hook_event_name":"Interrupt","cwd":"C:\\a\\web","session_id":"thr_1","turn_id":"t1"})", Agent::Codex);
+        check(cperm && cpost && cperm->agent == Agent::Codex && cperm->kind == Kind::NeedsYou && cpost->kind == Kind::ToolDone && cpost->tool == cperm->tool,
+              "Codex: PermissionRequest/PostToolUse map like Claude Code's, keys match");
+        check(cint && cint->kind == Kind::Resumed, "Codex: Interrupt (stopped or declined) closes the session's bubbles");
+        claude::Center c;
+        auto a = c.receivePayload(L"needs\nweb\nthr_1\n0\n" + cperm->tool + L"\ncodex", 3000.0);
+        check(a && a->agent == Agent::Codex && a->text().rfind(L"Codex \u00B7 web", 0) == 0, "Codex: payload -> bubble 'Codex \u00B7 web …'");
+        c.receivePayload(L"resumed\nweb\nthr_1\n0\n\ncodex", 3001.0);
+        check(c.alerts.empty(), "Codex: Interrupt payload closes it");
+        check(claude::codexCommand(L"C:\\Tools\\Whisku.exe") == L"C:\\Tools\\Whisku.exe --agent-hook codex", "Codex: command without spaces needs no quotes");
+        check(claude::codexCommand(L"C:\\No Such Dir\\Whisku.exe") == L"\"C:\\No Such Dir\\Whisku.exe\" --agent-hook codex", "Codex: a path with spaces (no short name) is quoted");
+        auto fresh = claude::addHooks("", L"C:\\Tools\\Whisku.exe", Agent::Codex);
+        check(fresh.result == claude::HookSetup::Added && fresh.added.size() == std::size(claude::CODEX_HOOK_EVENTS), "Codex: no hooks.json -> all 6 events");
+        check(fresh.text.find("\"matcher\": \"^request_permissions$\"") != std::string::npos, "Codex: PreToolUse is limited to request_permissions");
+        auto pre = claude::parseHook(R"({"hook_event_name":"PreToolUse","session_id":"thr_2","tool_name":"request_permissions","tool_input":{"permissions":"x","reason":"y"}})", Agent::Codex);
+        auto preOther = claude::parseHook(R"({"hook_event_name":"PreToolUse","session_id":"thr_2","tool_name":"shell","tool_input":{"command":"ls"}})", Agent::Codex);
+        auto postPerm = claude::parseHook(R"({"hook_event_name":"PostToolUse","session_id":"thr_2","tool_name":"request_permissions","tool_input":{"reason":"y","permissions":"x"},"tool_response":"ok"})", Agent::Codex);
+        check(pre && pre->kind == Kind::NeedsYou && !preOther && postPerm && postPerm->tool == pre->tool,
+              "Codex app: request_permissions -> needs you, closed by its PostToolUse; other tools ignored");
+        check(fresh.text.find("\"command\": \"C:\\\\Tools\\\\Whisku.exe --agent-hook codex\"") != std::string::npos && fresh.text.find("\"args\"") == std::string::npos,
+              "Codex: a shell command, no args");
+        check(claude::addHooks(fresh.text, L"C:\\Tools\\Whisku.exe", Agent::Codex).result == claude::HookSetup::AlreadySetUp, "Codex: second run -> already set up");
+        auto mixed = claude::addHooks(R"({"description":"mine","hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify.cmd"}]},{"hooks":[{"type":"command","command":"C:/x/Whisku.exe","args":["--claude-hook"]}]}]}})",
+                                      L"C:\\Tools\\Whisku.exe", Agent::Codex);
+        auto v = catlink::JsonReader::parse(mixed.text);
+        check(mixed.result == claude::HookSetup::Added && mixed.added.size() == 6 && v && v->get("description") && v->get("hooks")->get("Stop")->items.size() == 3,
+              "Codex: a Claude Code hook doesn't count; the user's own hooks and description are kept");
+        check(catlink::JsonReader::parse(catlink::narrow(claude::settingsSnippet(L"C:\\Tools\\Whisku.exe", Agent::Codex))).has_value(), "Codex: copied snippet is valid JSON");
+    }
     report += failures == 0 ? "RESULT: all passed\r\n" : "RESULT: " + std::to_string(failures) + " failed\r\n";
     save();
     Gdiplus::GdiplusShutdown(gdipToken);
@@ -3437,11 +3472,30 @@ void repointClaudeHooksAfterRename() {
     if (updated != *text) replaceFileKeepingBackup(settingsPath, updated, L".before-whisku");
 }
 
-/// Adds Whisku's missing hooks to Claude Code's settings.json (creating it if needed). The old file is kept
-/// as settings.json.before-whisku-hooks.
-claude::HookSetup installClaudeHooks() {
+/// Codex's hooks file: %CODEX_HOME%\hooks.json, else %USERPROFILE%\.codex\hooks.json ("" if unknown).
+std::wstring codexHooksPath() {
+    wchar_t home[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"CODEX_HOME", home, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) return std::wstring(home) + L"\\hooks.json";
+    n = GetEnvironmentVariableW(L"USERPROFILE", home, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"";
+    return std::wstring(home) + L"\\.codex\\hooks.json";
+}
+
+std::wstring agentHooksPath(claude::Agent agent) {
+    return agent == claude::Agent::Codex ? codexHooksPath() : claudeSettingsPath();
+}
+
+/// How the agent's file is shown to people.
+const wchar_t* agentHooksShownPath(claude::Agent agent) {
+    return agent == claude::Agent::Codex ? L"%USERPROFILE%\\.codex\\hooks.json" : L"%USERPROFILE%\\.claude\\settings.json";
+}
+
+/// Adds Whisku's missing hooks to the agent's file (creating it if needed). The old file is kept next to it
+/// as <name>.before-whisku-hooks.
+claude::HookSetup installAgentHooks(claude::Agent agent) {
     claude::HookSetup failed;
-    std::wstring path = claudeSettingsPath();
+    std::wstring path = agentHooksPath(agent);
     if (path.empty()) return failed;
     std::string text;
     if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -3449,68 +3503,88 @@ claude::HookSetup installClaudeHooks() {
         if (!read) return failed;
         text = *read;
     }
-    claude::HookSetup setup = claude::addHooks(text, currentExePath());
+    claude::HookSetup setup = claude::addHooks(text, currentExePath(), agent);
     if (setup.result != claude::HookSetup::Added) return setup;
     CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr);
     return replaceFileKeepingBackup(path, setup.text, L".before-whisku-hooks") ? setup : failed;
 }
 
-void reportHookSetup(HWND owner, const claude::HookSetup& setup) {
+/// What to do after the hooks were added: reopen Claude Code, or trust the hook once in Codex.
+std::wstring afterHookSetupNote(claude::Agent agent) {
+    if (agent == claude::Agent::Codex) {
+        return tr(L"Codex 要你先信任一次新的钩子才会运行：在 ChatGPT 应用里打开「设置 → Hooks」，在 Codex 命令行里输入 /hooks。原来的文件（如果有）保留为 hooks.json.before-whisku-hooks。只在本机，不会通过猫咪连线发给朋友。\n\n如果以后移动了 Whisku.exe，需要重新设置一次。",
+                  L"Codex runs a new hook only after you trust it once: in the ChatGPT app, open Settings \u2192 Hooks; in the Codex CLI, type /hooks. Your old file, if there was one, is kept as hooks.json.before-whisku-hooks. It stays on this computer and never goes over Cat Link.\n\nIf you move Whisku.exe later, set them up again.");
+    }
+    return tr(L"已经打开的 Claude Code 如果没有反应，重新打开一次。原来的 settings.json 保留为 settings.json.before-whisku-hooks。只在本机，不会通过猫咪连线发给朋友。\n\n如果以后移动了 Whisku.exe，需要重新设置一次。",
+              L"If a Claude Code session that's already open doesn't show them, reopen it. Your old settings.json is kept as settings.json.before-whisku-hooks. It stays on this computer and never goes over Cat Link.\n\nIf you move Whisku.exe later, set them up again.");
+}
+
+void reportHookSetup(HWND owner, const claude::HookSetup& setup, claude::Agent agent) {
+    std::wstring name = claude::agentName(agent);
+    std::wstring where = agentHooksShownPath(agent);
     switch (setup.result) {
         case claude::HookSetup::Added:
-            MessageBoxW(owner,
-                tr(L"重新打开 Claude Code 后生效：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。\n\n"
-                   L"原来的 settings.json 保留为 settings.json.before-whisku-hooks。只在本机，不会通过猫咪连线发给朋友。\n\n"
-                   L"如果以后移动了 Whisku.exe，需要重新设置一次。",
-                   L"Reopen Claude Code to start: the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.\n\n"
-                   L"Your old settings.json is kept as settings.json.before-whisku-hooks. It stays on this computer and never goes over Cat Link.\n\n"
-                   L"If you move Whisku.exe later, set them up again."),
-                tr(L"Claude Code 钩子设置好了", L"Claude Code hooks are set up"), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(owner, (std::wstring(tr(L"会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。\n\n",
+                                                L"The cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.\n\n"))
+                                + afterHookSetupNote(agent)).c_str(),
+                        (name + tr(L" 钩子设置好了", L" hooks are set up")).c_str(), MB_OK | MB_ICONINFORMATION);
             break;
         case claude::HookSetup::AlreadySetUp:
-            MessageBoxW(owner, tr(L"%USERPROFILE%\\.claude\\settings.json 里已经有 Whisku 需要的全部钩子。",
-                                  L"%USERPROFILE%\\.claude\\settings.json already has every hook Whisku needs."),
-                        tr(L"Claude Code 钩子已经设置好了", L"Claude Code hooks are already set up"), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(owner, (where + tr(L" 里已经有 Whisku 需要的全部钩子。", L" already has every hook Whisku needs.")
+                                + (agent == claude::Agent::Codex ? L"\n\n" + afterHookSetupNote(agent) : std::wstring())).c_str(),
+                        (name + tr(L" 钩子已经设置好了", L" hooks are already set up")).c_str(), MB_OK | MB_ICONINFORMATION);
             break;
         case claude::HookSetup::Unreadable:
             MessageBoxW(owner, tr(L"这个文件不是 Whisku 能读懂的 JSON（或者无法写入），所以没有改动它。可以用「复制钩子设置」，自己把钩子合并进去。",
                                   L"It isn't JSON that Whisku can read (or it can't be written), so it was left as it is. Use \u201CCopy hook settings\u201D to add the hooks yourself."),
-                        tr(L"没能修改 %USERPROFILE%\\.claude\\settings.json", L"Couldn't change %USERPROFILE%\\.claude\\settings.json"),
-                        MB_OK | MB_ICONWARNING);
+                        (tr(L"没能修改 ", L"Couldn't change ") + where).c_str(), MB_OK | MB_ICONWARNING);
             break;
     }
 }
 
-/// At launch, until it has happened once: if Claude Code is on this PC (%USERPROFILE%\.claude exists), add
-/// Whisku's missing hooks and say so. After that it never runs again, so hooks you remove on purpose stay
-/// removed. Without Claude Code it looks again at the next launch.
+/// At launch, until it has happened once per agent: if the agent is on this PC (its folder exists, e.g.
+/// %USERPROFILE%\.claude), add Whisku's missing hooks and say so. After that it never runs again, so hooks you
+/// remove on purpose stay removed. Without the agent it looks again at the next launch.
 void setUpHooksOnFirstRun(HWND owner) {
-    if (regReadDword(L"SetUpClaudeHooks", 0)) return;
-    std::wstring path = claudeSettingsPath();
-    if (path.empty()) return;
-    DWORD folder = GetFileAttributesW(path.substr(0, path.find_last_of(L'\\')).c_str());
-    if (folder == INVALID_FILE_ATTRIBUTES || !(folder & FILE_ATTRIBUTE_DIRECTORY)) return;
-    regWrite(L"SetUpClaudeHooks", nullptr, 1);
-    if (installClaudeHooks().result != claude::HookSetup::Added) return;
-    MessageBoxW(owner,
-        tr(L"Whisku 在 %USERPROFILE%\\.claude\\settings.json 里加了它的钩子：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。已经打开的 Claude Code 如果没有反应，重新打开一次。\n\n"
-           L"原文件保留为 settings.json.before-whisku-hooks。不想要提醒的话，在菜单「Claude Code 提醒 \U0001F916」里关掉。如果以后移动了 Whisku.exe，在那里重新设置一次钩子。",
-           L"Whisku added its hooks to %USERPROFILE%\\.claude\\settings.json: the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer. If a Claude Code session that's already open doesn't show them, reopen it.\n\n"
-           L"Your old file is kept as settings.json.before-whisku-hooks. To turn the alerts off, use Claude Code alerts \U0001F916 in the menu. If you move Whisku.exe later, set up the hooks again there."),
-        tr(L"Whisku 已连上 Claude Code", L"Whisku is now connected to Claude Code"), MB_OK | MB_ICONINFORMATION);
+    for (claude::Agent agent : { claude::Agent::Claude, claude::Agent::Codex }) {
+        const wchar_t* flag = agent == claude::Agent::Codex ? L"SetUpCodexHooks" : L"SetUpClaudeHooks";
+        if (regReadDword(flag, 0)) continue;
+        std::wstring path = agentHooksPath(agent);
+        if (path.empty()) continue;
+        DWORD folder = GetFileAttributesW(path.substr(0, path.find_last_of(L'\\')).c_str());
+        if (folder == INVALID_FILE_ATTRIBUTES || !(folder & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        regWrite(flag, nullptr, 1);
+        if (installAgentHooks(agent).result != claude::HookSetup::Added) continue;
+        std::wstring name = claude::agentName(agent);
+        MessageBoxW(owner,
+            (tr(L"Whisku 在 ", L"Whisku added its hooks to ") + std::wstring(agentHooksShownPath(agent))
+             + tr(L" 里加了它的钩子：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。\n\n",
+                  L": the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.\n\n")
+             + afterHookSetupNote(agent)
+             + tr(L"\n\n不想要提醒的话，在「设置 → 提醒」里关掉。", L"\n\nTo turn the alerts off, use Settings \u2192 Alerts.")).c_str(),
+            (tr(L"Whisku 已连上 ", L"Whisku is now connected to ") + name).c_str(), MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     // Enable crisp Per-Monitor V2 DPI awareness on Windows 10/11
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    if (commandLineHasFlag(L"--claude-hook")) {
+    // Coding agent hooks: `--claude-hook` (Claude Code) or `--agent-hook codex`, plus an optional test kind.
+    if (commandLineHasFlag(L"--claude-hook") || commandLineHasFlag(L"--agent-hook")) {
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
         std::wstring manual;
-        for (int i = 1; argv && i + 1 < argc; ++i) if (wcscmp(argv[i], L"--claude-hook") == 0) manual = argv[i + 1];
+        claude::Agent agent = claude::Agent::Claude;
+        for (int i = 1; argv && i < argc; ++i) {
+            if (wcscmp(argv[i], L"--claude-hook") == 0 && i + 1 < argc) manual = argv[i + 1];
+            if (wcscmp(argv[i], L"--agent-hook") == 0 && i + 1 < argc) {
+                if (_wcsicmp(argv[i + 1], L"codex") == 0) agent = claude::Agent::Codex;
+                if (i + 2 < argc) manual = argv[i + 2];
+            }
+        }
         if (argv) LocalFree(argv);
-        return claude::runHook(TRAY_OWNER_CLASS, manual);
+        return claude::runHook(TRAY_OWNER_CLASS, manual, agent);
     }
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();

@@ -120,7 +120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         KuroCatMigration.repointRenamedClaudeHooks()
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
             KuroCatMigration.offerCleanup()
-            ClaudeHook.setUpHooksOnFirstRun()   // after the cleanup question, never on top of it
+            // After the cleanup question, never on top of it; one agent at a time.
+            for agent in CodingAgent.allCases { ClaudeHook.setUpHooksOnFirstRun(agent: agent) }
         }
     }
 

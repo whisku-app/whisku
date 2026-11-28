@@ -1,7 +1,8 @@
 import Foundation
 import AppKit
 
-// Claude Code alerts: Claude Code hooks run `Whisku --claude-hook`, which reads the hook's JSON
+// Coding agent alerts (Claude Code, Codex): the agent's hooks run `Whisku --claude-hook` (Claude Code) or
+// `Whisku --agent-hook codex`, which reads the hook's JSON
 // from stdin and tells the running Whisku through a local distributed notification. The cat then
 // shows a bubble: "done" when a session finishes (Stop), "needs you" when Claude waits for an
 // approval (Notification / PermissionRequest). Later events of that session tell it you answered,
@@ -12,60 +13,111 @@ import AppKit
 
 enum ClaudeAlertKind: String { case done, needsYou }
 
+/// A coding agent whose hooks can tell Whisku when a session is done or needs you. Claude Code and Codex
+/// share the same hook events and JSON (hook_event_name, session_id, cwd, tool_name, tool_input).
+enum CodingAgent: String, CaseIterable {
+    case claude, codex
+
+    var name: String { self == .claude ? "Claude Code" : "Codex" }
+    /// Shown before the project on bubbles ("Codex · Whisku done"); Claude Code's bubbles have none.
+    var bubblePrefix: String { self == .claude ? "" : "Codex · " }
+
+    /// The events Whisku's hook runs for. The first ones show bubbles; the rest only close them.
+    var hookEvents: [String] {
+        switch self {
+        case .claude: return ["Stop", "Notification", "PermissionRequest", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionEnd"]
+        // PreToolUse only for request_permissions: that's how the ChatGPT app's Codex asks for approval
+        // (checked on 2026-11-28: it sends no PermissionRequest; the CLI does).
+        case .codex: return ["Stop", "PermissionRequest", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Interrupt"]
+        }
+    }
+
+    /// The file Whisku adds its hooks to: ~/.claude/settings.json, or Codex's hooks.json (in $CODEX_HOME,
+    /// else ~/.codex).
+    var settingsURL: URL {
+        switch self {
+        case .claude:
+            return KuroCatMigration.claudeSettingsURL
+        case .codex:
+            let home = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+            return home.appendingPathComponent("hooks.json")
+        }
+    }
+
+    /// How the file is shown to people ("~/.codex/hooks.json").
+    var settingsPath: String { self == .claude ? "~/.claude/settings.json" : "~/.codex/hooks.json" }
+
+    /// What follows Whisku's path in the hook command.
+    var hookArguments: String { self == .claude ? "--claude-hook" : "--agent-hook codex" }
+
+    /// The hook command (shell form: both agents run it with a shell).
+    var hookCommand: String {
+        let exe = Bundle.main.executableURL?.path ?? "/Applications/Whisku.app/Contents/MacOS/Whisku"
+        return "'\(exe.replacingOccurrences(of: "'", with: "'\\''"))' \(hookArguments)"
+    }
+
+    var firstRunKey: String { self == .claude ? "Whisku.SetUpClaudeHooks" : "Whisku.SetUpCodexHooks" }
+
+    /// The tool an event's hook is limited to (a regex on the tool name), if any.
+    func matcher(for event: String) -> String? { self == .codex && event == "PreToolUse" ? "^request_permissions$" : nil }
+}
+
 enum ClaudeHook {
     static let notificationName = Notification.Name("app.whisku.ClaudeCodeEvent")
     static let whiskerkeyNotificationName = Notification.Name("com.whiskerkey.ClaudeCodeEvent")
     /// Sent by KuroCat's hook, in case Claude Code still starts the old app.
     static let kuroCatNotificationName = Notification.Name("com.kurocat.ClaudeCodeEvent")
 
-    /// Every event Whisku's hook runs for. The first three show bubbles; the rest only close them.
-    /// (Before 1.3.0 only the first three were set up.)
-    static let hookEvents = ["Stop", "Notification", "PermissionRequest",
-                             "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionEnd"]
+    /// Claude Code's events (the defaults below are Claude Code's; Codex passes `agent: .codex`).
+    static var hookEvents: [String] { CodingAgent.claude.hookEvents }
     /// Event kinds that close bubbles instead of showing one.
     static let toolDoneKind = "toolDone", resumedKind = "resumed"
 
-    /// The command Claude Code runs (shell form, works with every Claude Code version).
-    static var hookCommand: String {
-        let exe = Bundle.main.executableURL?.path ?? "/Applications/Whisku.app/Contents/MacOS/Whisku"
-        return "'\(exe.replacingOccurrences(of: "'", with: "'\\''"))' --claude-hook"
-    }
+    static var hookCommand: String { CodingAgent.claude.hookCommand }
 
-    /// The `hooks` block to merge into ~/.claude/settings.json.
-    static var settingsSnippet: String {
-        let cmd = hookCommand.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    /// The `hooks` block to merge into the agent's file by hand.
+    static func snippet(for agent: CodingAgent) -> String {
+        let cmd = agent.hookCommand.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let entry = "[{ \"hooks\": [{ \"type\": \"command\", \"command\": \"\(cmd)\", \"async\": true, \"timeout\": 5 }] }]"
-        let lines = hookEvents.map { "    \"\($0)\": \(entry)" }.joined(separator: ",\n")
+        let lines = agent.hookEvents.map { event -> String in
+            guard let matcher = agent.matcher(for: event) else { return "    \"\(event)\": \(entry)" }
+            return "    \"\(event)\": " + entry.replacingOccurrences(of: "[{ \"hooks\"", with: "[{ \"matcher\": \"\(matcher)\", \"hooks\"")
+        }.joined(separator: ",\n")
         return "{\n  \"hooks\": {\n\(lines)\n  }\n}"
     }
+    static var settingsSnippet: String { snippet(for: .claude) }
 
-    // MARK: Setting up the hooks in ~/.claude/settings.json
+    // MARK: Setting up the hooks in the agent's file
 
-    /// True for a hook entry that runs Whisku (or Whiskerkey/KuroCat before it).
-    static func isWhiskuHook(_ hook: [String: Any]) -> Bool {
-        (hook["command"] as? String ?? "").contains("--claude-hook") || (hook["args"] as? [String] ?? []).contains("--claude-hook")
+    /// True for a hook entry that runs Whisku for this agent (or Whiskerkey/KuroCat before it).
+    static func isWhiskuHook(_ hook: [String: Any], agent: CodingAgent = .claude) -> Bool {
+        let flag = agent.hookArguments
+        return (hook["command"] as? String ?? "").contains(flag) || (hook["args"] as? [String] ?? []).joined(separator: " ").contains(flag)
     }
 
-    /// The events in `settings` (Claude Code's settings.json) that don't run Whisku's hook yet, or nil if
-    /// the hooks section isn't shaped the way Claude Code writes it.
-    static func missingHookEvents(_ settings: [String: Any]) -> [String]? {
+    /// The events in `settings` (the agent's hooks file) that don't run Whisku's hook yet, or nil if the
+    /// hooks section isn't shaped the way the agent writes it.
+    static func missingHookEvents(_ settings: [String: Any], agent: CodingAgent = .claude) -> [String]? {
         guard let hooks = settings["hooks"].map({ $0 as? [String: Any] }) ?? [:] else { return nil }
         var missing: [String] = []
-        for event in hookEvents {
+        for event in agent.hookEvents {
             guard let groups = hooks[event].map({ $0 as? [[String: Any]] }) ?? [] else { return nil }
-            let ours = groups.contains { ($0["hooks"] as? [[String: Any]] ?? []).contains(where: isWhiskuHook) }
+            let ours = groups.contains { ($0["hooks"] as? [[String: Any]] ?? []).contains { isWhiskuHook($0, agent: agent) } }
             if !ours { missing.append(event) }
         }
         return missing
     }
 
     /// `settings` with Whisku's hook added to each of `events`; everything else is kept.
-    static func addingHooks(_ events: [String], to settings: [String: Any]) -> [String: Any] {
+    static func addingHooks(_ events: [String], to settings: [String: Any], agent: CodingAgent = .claude) -> [String: Any] {
         var settings = settings
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
-        let entry: [String: Any] = ["type": "command", "command": hookCommand, "async": true, "timeout": 5]
+        let entry: [String: Any] = ["type": "command", "command": agent.hookCommand, "async": true, "timeout": 5]
         for event in events {
-            hooks[event] = (hooks[event] as? [[String: Any]] ?? []) + [["hooks": [entry]]]
+            var group: [String: Any] = ["hooks": [entry]]
+            if let matcher = agent.matcher(for: event) { group["matcher"] = matcher }
+            hooks[event] = (hooks[event] as? [[String: Any]] ?? []) + [group]
         }
         settings["hooks"] = hooks
         return settings
@@ -73,9 +125,10 @@ enum ClaudeHook {
 
     enum SetupResult: Equatable { case added([String]), alreadySetUp, unreadable }
 
-    /// Adds Whisku's missing hooks to Claude Code's settings.json (creating it if needed). The old file is
-    /// kept as settings.json.before-whisku-hooks.
-    static func installHooks(settingsURL: URL = KuroCatMigration.claudeSettingsURL) -> SetupResult {
+    /// Adds Whisku's missing hooks to the agent's file (creating it if needed). The old file is kept next to it
+    /// as <name>.before-whisku-hooks.
+    static func installHooks(agent: CodingAgent = .claude, settingsURL: URL? = nil) -> SetupResult {
+        let settingsURL = settingsURL ?? agent.settingsURL
         let fm = FileManager.default
         var settings: [String: Any] = [:]
         if fm.fileExists(atPath: settingsURL.path) {
@@ -84,15 +137,15 @@ enum ClaudeHook {
             else { return .unreadable }
             settings = object
         }
-        guard let missing = missingHookEvents(settings) else { return .unreadable }
+        guard let missing = missingHookEvents(settings, agent: agent) else { return .unreadable }
         if missing.isEmpty { return .alreadySetUp }
-        guard let data = try? JSONSerialization.data(withJSONObject: addingHooks(missing, to: settings),
+        guard let data = try? JSONSerialization.data(withJSONObject: addingHooks(missing, to: settings, agent: agent),
                                                      options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         else { return .unreadable }
         do {
             try fm.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             if fm.fileExists(atPath: settingsURL.path) {
-                let backup = settingsURL.deletingLastPathComponent().appendingPathComponent("settings.json.before-whisku-hooks")
+                let backup = settingsURL.deletingLastPathComponent().appendingPathComponent(settingsURL.lastPathComponent + ".before-whisku-hooks")
                 if fm.fileExists(atPath: backup.path) { try fm.removeItem(at: backup) }
                 try fm.copyItem(at: settingsURL, to: backup)
             }
@@ -101,44 +154,52 @@ enum ClaudeHook {
         } catch { return .unreadable }
     }
 
-    private static let setUpOnFirstRunKey = "Whisku.SetUpClaudeHooks"
-
-    /// At launch, until it has happened once: if Claude Code is on this Mac (~/.claude exists), add
-    /// Whisku's missing hooks and say so. After that it never runs again, so hooks you remove on purpose
-    /// stay removed. Without Claude Code it looks again at the next launch. nil if it didn't run.
+    /// At launch, until it has happened once per agent: if the agent is on this Mac (its folder exists, e.g.
+    /// ~/.claude), add Whisku's missing hooks and say so. After that it never runs again, so hooks you remove
+    /// on purpose stay removed. Without the agent it looks again at the next launch. nil if it didn't run.
     @discardableResult
-    static func setUpHooksOnFirstRun(settingsURL: URL = KuroCatMigration.claudeSettingsURL, showNote: Bool = true) -> SetupResult? {
+    static func setUpHooksOnFirstRun(agent: CodingAgent = .claude, settingsURL: URL? = nil, showNote: Bool = true) -> SetupResult? {
+        let settingsURL = settingsURL ?? agent.settingsURL
         let defaults = UserDefaults.standard
         var isFolder: ObjCBool = false
-        guard !defaults.bool(forKey: setUpOnFirstRunKey),
+        guard !defaults.bool(forKey: agent.firstRunKey),
               FileManager.default.fileExists(atPath: settingsURL.deletingLastPathComponent().path, isDirectory: &isFolder),
               isFolder.boolValue else { return nil }
-        defaults.set(true, forKey: setUpOnFirstRunKey)
-        let result = installHooks(settingsURL: settingsURL)
+        defaults.set(true, forKey: agent.firstRunKey)
+        let result = installHooks(agent: agent, settingsURL: settingsURL)
         guard showNote, case .added = result else { return result }
         let alert = NSAlert()
-        alert.messageText = tr("Whisku 已连上 Claude Code", "Whisku is now connected to Claude Code")
-        alert.informativeText = tr("Whisku 在 ~/.claude/settings.json 里加了它的钩子：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。已经打开的 Claude Code 如果没有反应，重新打开一次。\n\n原文件保留为 settings.json.before-whisku-hooks。不想要提醒的话，在菜单「Claude Code 提醒 🤖」里关掉。",
-                                   "Whisku added its hooks to ~/.claude/settings.json: the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer. If a Claude Code session that's already open doesn't show them, reopen it.\n\nYour old file is kept as settings.json.before-whisku-hooks. To turn the alerts off, use Claude Code alerts 🤖 in the menu.")
+        alert.messageText = tr("Whisku 已连上 \(agent.name)", "Whisku is now connected to \(agent.name)")
+        alert.informativeText = tr("Whisku 在 \(agent.settingsPath) 里加了它的钩子：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。",
+                                   "Whisku added its hooks to \(agent.settingsPath): the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.")
+            + "\n\n" + ClaudeAlertMenuActions.afterSetupNote(agent)
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
         return result
     }
 
-    /// Hook mode: read the hook input, post it to the running Whisku, exit 0 (never block Claude Code).
+    /// Hook mode: read the hook input, post it to the running Whisku, exit 0 (never block the agent).
+    /// `--claude-hook` (Claude Code) or `--agent-hook codex`.
     static func runFromCommandLine(arguments: [String]) -> Never {
+        var agent = CodingAgent.claude
+        var flagIndex = arguments.firstIndex(of: "--claude-hook")
+        if let i = arguments.firstIndex(of: "--agent-hook"), i + 1 < arguments.count, let named = CodingAgent(rawValue: arguments[i + 1]) {
+            agent = named
+            flagIndex = i + 1
+        }
         var input = Data()
         if isatty(STDIN_FILENO) == 0 {
             input = FileHandle.standardInput.readDataToEndOfFile()
-        } else if let i = arguments.firstIndex(of: "--claude-hook"), i + 1 < arguments.count {
-            // Manual test from a terminal: `Whisku --claude-hook done`, `needs` or `answered`
+        } else if let i = flagIndex, i + 1 < arguments.count {
+            // Manual test from a terminal: `Whisku --claude-hook done` (or `--agent-hook codex done`); also `needs`, `answered`
             let event = ["needs": "PermissionRequest", "answered": "UserPromptSubmit"][arguments[i + 1]] ?? "Stop"
             input = (try? JSONSerialization.data(withJSONObject: ["hook_event_name": event,
                                                                  "cwd": FileManager.default.currentDirectoryPath,
                                                                  "session_id": "manual-test"])) ?? Data()
         }
         let env = ProcessInfo.processInfo.environment
-        if var info = parse(input) {
+        if DevBuild.isDev { devLogFields(input, agent: agent) }
+        if var info = parse(input, agent: agent) {
             if let app = env["__CFBundleIdentifier"] ?? terminalBundleID(env["TERM_PROGRAM"]) { info["app"] = app }
             DistributedNotificationCenter.default().postNotificationName(notificationName, object: nil,
                                                                          userInfo: info, deliverImmediately: true)
@@ -147,9 +208,10 @@ enum ClaudeHook {
         exit(0)
     }
 
-    /// Hook JSON -> ["kind", "project", "session", "tool"], or nil for events the cat ignores. "kind" is a
-    /// ClaudeAlertKind, or toolDoneKind / resumedKind.
-    static func parse(_ data: Data) -> [String: String]? {
+    /// Hook JSON -> ["kind", "project", "session", "tool", "agent"], or nil for events the cat ignores. "kind"
+    /// is a ClaudeAlertKind, or toolDoneKind / resumedKind. Claude Code and Codex use the same events; Codex
+    /// also has Interrupt (you stopped the turn, for example by declining a request).
+    static func parse(_ data: Data, agent: CodingAgent = .claude) -> [String: String]? {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let event = obj["hook_event_name"] as? String else { return nil }
         let kind: String
@@ -157,6 +219,10 @@ enum ClaudeHook {
         case "Stop":
             kind = ClaudeAlertKind.done.rawValue
         case "PermissionRequest":
+            kind = ClaudeAlertKind.needsYou.rawValue
+        case "PreToolUse":
+            // Only Codex's request_permissions (its approval prompt in the ChatGPT app) needs you.
+            guard obj["tool_name"] as? String == "request_permissions" else { return nil }
             kind = ClaudeAlertKind.needsYou.rawValue
         case "Notification":
             let type = obj["notification_type"] as? String ?? ""
@@ -166,7 +232,7 @@ enum ClaudeHook {
             kind = ClaudeAlertKind.needsYou.rawValue
         case "PostToolUse", "PostToolUseFailure":
             kind = toolDoneKind
-        case "UserPromptSubmit", "SessionEnd":
+        case "UserPromptSubmit", "SessionEnd", "Interrupt":
             kind = resumedKind
         default:
             return nil
@@ -174,9 +240,26 @@ enum ClaudeHook {
         let cwd = obj["cwd"] as? String ?? ""
         let folder = URL(fileURLWithPath: cwd).lastPathComponent
         return ["kind": kind,
-                "project": folder.isEmpty || folder == "/" ? "Claude Code" : folder,
+                "project": folder.isEmpty || folder == "/" ? agent.name : folder,
                 "session": obj["session_id"] as? String ?? "",
-                "tool": toolKey(obj)]
+                "tool": toolKey(obj),
+                "agent": agent.rawValue]
+    }
+
+    /// Whisku Dev only: the event's name and its field names (never their values) in
+    /// ~/Library/Logs/Whisku Dev hooks.log, to check what an agent really sends.
+    private static func devLogFields(_ data: Data, agent: CodingAgent) {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        var line = "\(Date()) \(agent.rawValue) \(obj["hook_event_name"] as? String ?? "?"): \(obj.keys.sorted().joined(separator: ", "))"
+        if let input = obj["tool_input"] as? [String: Any] { line += " | tool_input: \(input.keys.sorted().joined(separator: ", "))" }
+        if let tool = obj["tool_name"] as? String { line += " | tool_name=\(tool)" }
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Whisku Dev hooks.log")
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data((line + "\n").utf8))
+            try? handle.close()
+        }
     }
 
     /// Which tool call an event is about: the tool's name and its text inputs, hashed (64-bit FNV-1a).
@@ -212,6 +295,7 @@ struct ClaudeAlert {
     let session: String
     let app: String?
     let start: CFTimeInterval
+    var agent = CodingAgent.claude
     /// ClaudeHook.toolKey of the tool call waiting for approval ("" if unknown).
     var tool = ""
     /// Shown top edge (canvas y). It slides toward its slot when bubbles are added or closed.
@@ -220,7 +304,7 @@ struct ClaudeAlert {
     var lifetime: CFTimeInterval { kind == .done ? 45 : 600 }
 
     var text: String {
-        let name = project.count > 18 ? String(project.prefix(17)) + "…" : project
+        let name = agent.bubblePrefix + (project.count > 18 ? String(project.prefix(17)) + "…" : project)
         return kind == .done ? tr("✓ \(name) 完成了", "✓ \(name) done") : tr("\(name) 等你确认", "\(name) needs you")
     }
 }
@@ -281,7 +365,8 @@ final class ClaudeAlertCenter {
         }
         guard let kind = ClaudeAlertKind(rawValue: info["kind"] ?? "") else { return }
         let alert = ClaudeAlert(kind: kind, project: info["project"] ?? "Claude Code", session: session,
-                                app: info["app"], start: now, tool: kind == .needsYou ? tool : "")
+                                app: info["app"], start: now,
+                                agent: CodingAgent(rawValue: info["agent"] ?? "") ?? .claude, tool: kind == .needsYou ? tool : "")
         // Notification and PermissionRequest often both fire for one approval; keep the first bubble,
         // and learn its tool call from whichever of them names one.
         if kind == .needsYou, let i = alerts.lastIndex(where: { $0.session == session && $0.kind == .needsYou }),
@@ -415,20 +500,35 @@ final class ClaudeAlertCenter {
     @objc func toggleSound() { center.soundEnabled.toggle() }
     @objc func testDone() { center.receive(["kind": "done", "project": "Whisku", "session": "menu-test-done"]) }
     @objc func testNeeds() { center.receive(["kind": "needsYou", "project": "Whisku", "session": "menu-test-needs"]) }
-    @objc func setUpHooks() { reportSetup(ClaudeHook.installHooks()) }
+    @objc func setUpHooks() { setUpHooks(.claude) }
+    func setUpHooks(_ agent: CodingAgent) { reportSetup(ClaudeHook.installHooks(agent: agent), agent: agent) }
 
-    func reportSetup(_ result: ClaudeHook.SetupResult) {
+    /// What to do after the hooks were added: reopen Claude Code, or trust the hook once in Codex.
+    static func afterSetupNote(_ agent: CodingAgent) -> String {
+        let backup = agent.settingsURL.lastPathComponent + ".before-whisku-hooks"
+        switch agent {
+        case .claude:
+            return tr("已经打开的 Claude Code 如果没有反应，重新打开一次。原文件保留为 \(backup)。只在本机，不会通过猫咪连线发给朋友。",
+                      "If a Claude Code session that's already open doesn't show them, reopen it. Your old file is kept as \(backup). It stays on this computer and never goes over Cat Link.")
+        case .codex:
+            return tr("Codex 要你先信任一次新的钩子才会运行：在 ChatGPT 应用里打开「设置 → Hooks」（或在输入框上方点「Review hooks」），在 Codex 命令行里输入 /hooks。原来的文件（如果有）保留为 \(backup)。只在本机，不会通过猫咪连线发给朋友。",
+                      "Codex runs a new hook only after you trust it once: in the ChatGPT app, open Settings → Hooks (or Review hooks above the message box); in the Codex CLI, type /hooks. Your old file, if there was one, is kept as \(backup). It stays on this computer and never goes over Cat Link.")
+        }
+    }
+
+    func reportSetup(_ result: ClaudeHook.SetupResult, agent: CodingAgent = .claude) {
         let alert = NSAlert()
         switch result {
         case .added:
-            alert.messageText = tr("Claude Code 钩子设置好了", "Claude Code hooks are set up")
-            alert.informativeText = tr("重新打开 Claude Code 后生效：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。原来的 ~/.claude/settings.json 保留为 settings.json.before-whisku-hooks。只在本机，不会通过猫咪连线发给朋友。",
-                                       "Reopen Claude Code to start: the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer. Your old ~/.claude/settings.json is kept as settings.json.before-whisku-hooks. It stays on this computer and never goes over Cat Link.")
+            alert.messageText = tr("\(agent.name) 钩子设置好了", "\(agent.name) hooks are set up")
+            alert.informativeText = tr("会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。", "The cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.")
+                + "\n\n" + Self.afterSetupNote(agent)
         case .alreadySetUp:
-            alert.messageText = tr("Claude Code 钩子已经设置好了", "Claude Code hooks are already set up")
-            alert.informativeText = tr("~/.claude/settings.json 里已经有 Whisku 需要的全部钩子。", "~/.claude/settings.json already has every hook Whisku needs.")
+            alert.messageText = tr("\(agent.name) 钩子已经设置好了", "\(agent.name) hooks are already set up")
+            alert.informativeText = tr("\(agent.settingsPath) 里已经有 Whisku 需要的全部钩子。", "\(agent.settingsPath) already has every hook Whisku needs.")
+                + (agent == .codex ? "\n\n" + Self.afterSetupNote(agent) : "")
         case .unreadable:
-            alert.messageText = tr("没能修改 ~/.claude/settings.json", "Couldn't change ~/.claude/settings.json")
+            alert.messageText = tr("没能修改 \(agent.settingsPath)", "Couldn't change \(agent.settingsPath)")
             alert.informativeText = tr("这个文件不是 Whisku 能读懂的 JSON，所以没有改动它。可以用「复制钩子设置」，自己把钩子合并进去。",
                                        "It isn't JSON that Whisku can read, so it was left as it is. Use “Copy hook settings” to add the hooks yourself.")
         }
@@ -436,12 +536,16 @@ final class ClaudeAlertCenter {
         alert.runModal()
     }
 
-    @objc func copySettings() {
+    @objc func copySettings() { copySettings(.claude) }
+
+    func copySettings(_ agent: CodingAgent) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(ClaudeHook.settingsSnippet, forType: .string)
+        NSPasteboard.general.setString(ClaudeHook.snippet(for: agent), forType: .string)
         let alert = NSAlert()
-        alert.messageText = tr("已复制 Claude Code 钩子设置", "Claude Code hook settings copied")
-        alert.informativeText = tr("把它合并到 ~/.claude/settings.json 的 \"hooks\" 里，然后重新打开 Claude Code。之后每当一个会话完成，或者 Claude 等你确认时，小猫都会提醒你；你回应后，气泡就会消失。只在本机，不会通过猫咪连线发给朋友。", "Merge it into the \"hooks\" section of ~/.claude/settings.json, then reopen Claude Code. From then on, the cat tells you whenever a session finishes or Claude needs your OK, and closes the bubble once you answer. It stays on this computer and never goes over Cat Link.")
+        alert.messageText = tr("已复制 \(agent.name) 钩子设置", "\(agent.name) hook settings copied")
+        alert.informativeText = tr("把它合并到 \(agent.settingsPath) 的 \"hooks\" 里。之后每当一个会话完成，或者等你确认时，小猫都会提醒你；你回应后，气泡就会消失。",
+                                   "Merge it into the \"hooks\" section of \(agent.settingsPath). From then on, the cat tells you whenever a session finishes or needs your OK, and closes the bubble once you answer.")
+            + "\n\n" + Self.afterSetupNote(agent)
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }

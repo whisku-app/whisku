@@ -28,7 +28,8 @@ enum Id : int {
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdClickThrough, IdMoveToCorner,
     IdCoat, IdEye, IdKeyboard, IdSize,
     IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito,
-    IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdBreakMinutes, IdBreakPreview,
+    IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
+    IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
     IdServer, IdLinkDemo, IdLinkExplain,
     IdCheckUpdate, IdLinks,
@@ -142,6 +143,21 @@ public:
         HWND b = make(L"BUTTON", button, BS_PUSHBUTTON | WS_TABSTOP, left() + width() - bw, y_, bw, px(26), id);
         y_ += px(32);
         return b;
+    }
+
+    /// A label on the left and buttons on the right (an agent's Set up / Copy).
+    void labelButtons(const std::wstring& label, std::initializer_list<std::pair<std::wstring, int>> list) {
+        int total = 0;
+        for (auto& [text, id] : list) total += buttonWidth(text) + px(8);
+        total -= px(8);
+        make(L"STATIC", label, SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, left(), y_, width() - total - px(8), px(26));
+        int x = left() + width() - total;
+        for (auto& [text, id] : list) {
+            int bw = buttonWidth(text);
+            make(L"BUTTON", text, BS_PUSHBUTTON | WS_TABSTOP, x, y_, bw, px(26), id);
+            x += bw + px(8);
+        }
+        y_ += px(32);
     }
 
     /// Up to three buttons in a row.
@@ -333,12 +349,15 @@ inline void buildFun(AppState& app, Builder& b) {
 
 inline void buildAlerts(AppState& app, Builder& b) {
     State& st = state();
-    b.group(tr(L"Claude Code 提醒", L"Claude Code alerts"), [&] {
+    b.group(tr(L"AI 助手提醒", L"AI agent alerts"), [&] {
         b.check(tr(L"会话完成或等你确认时提醒", L"Alert when a session is done or needs you"), IdClaudeOn, app.claude.enabled);
         b.check(tr(L"提示音", L"Sound"), IdClaudeSound, app.claude.sound);
         b.buttons({ { tr(L"试一下「完成了」", L"Try “done”"), IdTryDone }, { tr(L"试一下「等你确认」", L"Try “needs you”"), IdTryNeeds } });
-        b.buttons({ { tr(L"设置 Claude Code 钩子", L"Set up Claude Code hooks"), IdSetUpHooks }, { tr(L"复制钩子设置", L"Copy hook settings"), IdCopyHooks } });
-        b.note(tr(L"气泡只在本机显示，不会通过猫咪连线发给朋友。", L"Bubbles stay on this computer and never go over Cat Link."));
+        b.labelButtons(L"Claude Code", { { tr(L"设置钩子", L"Set up hooks"), IdSetUpHooks }, { tr(L"复制钩子设置", L"Copy hook settings"), IdCopyHooks } });
+        b.labelButtons(L"Codex", { { tr(L"设置钩子", L"Set up hooks"), IdSetUpCodex }, { tr(L"复制钩子设置", L"Copy hook settings"), IdCopyCodex } });
+        b.note(tr(L"Codex 要你先信任一次新钩子才会运行：ChatGPT 应用的「设置 → Hooks」，或 Codex 命令行的 /hooks。",
+                  L"Codex runs a new hook only after you trust it once: Settings \u2192 Hooks in the ChatGPT app, or /hooks in the Codex CLI."));
+        b.note(tr(L"AI 助手提醒只在本机显示，不会通过猫咪连线发给朋友。", L"AI agent alerts stay on this computer and never go over Cat Link."));
     });
     b.group(tr(L"休息提醒", L"Break reminder"), [&] {
         std::vector<std::wstring> items;
@@ -663,17 +682,23 @@ inline void onCommand(AppState& app, int id, int notification) {
             break;
         case IdTryDone: onClaudeAlert(app, app.claude.receive(claude::Kind::Done, L"Whisku", L"menu-test-done", nullptr, nowSeconds())); break;
         case IdTryNeeds: onClaudeAlert(app, app.claude.receive(claude::Kind::NeedsYou, L"Whisku", L"menu-test-needs", nullptr, nowSeconds())); break;
-        case IdSetUpHooks: reportHookSetup(st.hwnd, installClaudeHooks()); break;
-        case IdCopyHooks: {
-            writeClipboardText(st.hwnd, claude::settingsSnippet(currentExePath()));
+        case IdSetUpHooks:
+        case IdSetUpCodex: {
+            claude::Agent agent = id == IdSetUpCodex ? claude::Agent::Codex : claude::Agent::Claude;
+            reportHookSetup(st.hwnd, installAgentHooks(agent), agent);
+            break;
+        }
+        case IdCopyHooks:
+        case IdCopyCodex: {
+            claude::Agent agent = id == IdCopyCodex ? claude::Agent::Codex : claude::Agent::Claude;
+            writeClipboardText(st.hwnd, claude::settingsSnippet(currentExePath(), agent));
+            std::wstring where = agentHooksShownPath(agent);
             MessageBoxW(st.hwnd,
-                tr(L"把它合并到 %USERPROFILE%\\.claude\\settings.json 的 \"hooks\" 里，然后重新打开 Claude Code。\n\n"
-                   L"之后每当一个会话完成，或者 Claude 等你确认时，小猫都会提醒你；你回应后，气泡就会消失。只在本机，不会通过猫咪连线发给朋友。\n\n"
-                   L"如果以后移动了 Whisku.exe，需要重新复制一次。",
-                   L"Merge it into the \"hooks\" section of %USERPROFILE%\\.claude\\settings.json, then reopen Claude Code.\n\n"
-                   L"From then on, the cat tells you whenever a session finishes or Claude needs your OK, and closes the bubble once you answer. It stays on this computer and never goes over Cat Link.\n\n"
-                   L"If you move Whisku.exe later, copy the settings again."),
-                tr(L"已复制 Claude Code 钩子设置", L"Claude Code hook settings copied"), MB_OK | MB_ICONINFORMATION);
+                (tr(L"把它合并到 ", L"Merge it into the \"hooks\" section of ") + where
+                 + tr(L" 的 \"hooks\" 里。之后每当一个会话完成，或者等你确认时，小猫都会提醒你；你回应后，气泡就会消失。\n\n",
+                      L". From then on, the cat tells you whenever a session finishes or needs your OK, and closes the bubble once you answer.\n\n")
+                 + afterHookSetupNote(agent)).c_str(),
+                (tr(L"已复制 ", L"") + std::wstring(claude::agentName(agent)) + tr(L" 钩子设置", L" hook settings copied")).c_str(), MB_OK | MB_ICONINFORMATION);
             break;
         }
         case IdBreakMinutes: {

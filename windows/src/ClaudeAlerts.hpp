@@ -37,7 +37,41 @@ enum class Kind { Done, NeedsYou, ToolDone, Resumed };
 constexpr const char* HOOK_EVENTS[] = { "Stop", "Notification", "PermissionRequest",
                                         "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionEnd" };
 
+/// The coding agents whose hooks can tell Whisku a session is done or needs you. Codex uses the same hook
+/// events and JSON as Claude Code (plus Interrupt), in its own hooks.json, run through a shell.
+enum class Agent { Claude, Codex };
+
+// PreToolUse only for request_permissions: that's how the ChatGPT app's Codex asks for approval (it sends no
+// PermissionRequest; the CLI does).
+constexpr const char* CODEX_HOOK_EVENTS[] = { "Stop", "PermissionRequest", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Interrupt" };
+
+/// The tool an event's hook is limited to (a regex on the tool name), or nullptr.
+inline const char* hookMatcher(Agent agent, const std::string& event) {
+    return agent == Agent::Codex && event == "PreToolUse" ? "^request_permissions$" : nullptr;
+}
+
+inline std::vector<const char*> hookEvents(Agent agent) {
+    if (agent == Agent::Codex) return { std::begin(CODEX_HOOK_EVENTS), std::end(CODEX_HOOK_EVENTS) };
+    return { std::begin(HOOK_EVENTS), std::end(HOOK_EVENTS) };
+}
+inline const wchar_t* agentName(Agent agent) { return agent == Agent::Codex ? L"Codex" : L"Claude Code"; }
+/// Shown before the project on bubbles ("Codex · web done"); Claude Code's have none.
+inline const wchar_t* bubblePrefix(Agent agent) { return agent == Agent::Codex ? L"Codex \u00B7 " : L""; }
+/// What marks Whisku's own hook in the agent's file.
+inline const char* hookMarker(Agent agent) { return agent == Agent::Codex ? "--agent-hook codex" : "--claude-hook"; }
+
+/// The command Codex runs (through a shell): the exe's short 8.3 path when it has one without spaces (no
+/// quoting to get wrong between shells), else the quoted path.
+inline std::wstring codexCommand(const std::wstring& exePath) {
+    std::wstring path = exePath;
+    wchar_t shortPath[MAX_PATH * 2] = {};
+    DWORD n = GetShortPathNameW(exePath.c_str(), shortPath, MAX_PATH * 2);
+    if (n > 0 && n < MAX_PATH * 2 && !wcschr(shortPath, L' ')) path = shortPath;
+    return (path.find(L' ') != std::wstring::npos ? L"\"" + path + L"\"" : path) + L" --agent-hook codex";
+}
+
 struct HookEvent {
+    Agent agent = Agent::Claude;
     Kind kind = Kind::Done;
     std::wstring project;
     std::wstring session;
@@ -69,7 +103,7 @@ inline std::wstring toolKey(const catlink::JsonReader::Value& v) {
 }
 
 /// Hook JSON -> event, or nothing for events the cat ignores.
-inline std::optional<HookEvent> parseHook(const std::string& json) {
+inline std::optional<HookEvent> parseHook(const std::string& json, Agent agent = Agent::Claude) {
     auto v = catlink::JsonReader::parse(json);
     if (!v || v->type != catlink::JsonReader::Value::Object) return std::nullopt;
     auto str = [&](const char* k) -> std::string {
@@ -82,6 +116,10 @@ inline std::optional<HookEvent> parseHook(const std::string& json) {
         e.kind = Kind::Done;
     } else if (event == "PermissionRequest") {
         e.kind = Kind::NeedsYou;
+    } else if (event == "PreToolUse") {
+        // Only Codex's request_permissions (its approval prompt in the ChatGPT app) needs you.
+        if (str("tool_name") != "request_permissions") return std::nullopt;
+        e.kind = Kind::NeedsYou;
     } else if (event == "Notification") {
         std::string type = str("notification_type"), msg = str("message");
         for (auto& c : msg) c = (char)tolower((unsigned char)c);
@@ -90,8 +128,8 @@ inline std::optional<HookEvent> parseHook(const std::string& json) {
         e.kind = Kind::NeedsYou;
     } else if (event == "PostToolUse" || event == "PostToolUseFailure") {
         e.kind = Kind::ToolDone;
-    } else if (event == "UserPromptSubmit" || event == "SessionEnd") {
-        e.kind = Kind::Resumed;
+    } else if (event == "UserPromptSubmit" || event == "SessionEnd" || event == "Interrupt") {
+        e.kind = Kind::Resumed;   // a new prompt, the session ended, or (Codex) you stopped the turn
     } else {
         return std::nullopt;
     }
@@ -100,8 +138,9 @@ inline std::optional<HookEvent> parseHook(const std::string& json) {
     while (!cwd.empty() && (cwd.back() == L'\\' || cwd.back() == L'/')) cwd.pop_back();
     size_t slash = cwd.find_last_of(L"\\/");
     std::wstring folder = slash == std::wstring::npos ? cwd : cwd.substr(slash + 1);
-    if (folder.empty() || (folder.size() == 2 && folder[1] == L':')) folder = L"Claude Code";
+    if (folder.empty() || (folder.size() == 2 && folder[1] == L':')) folder = agentName(agent);
     e.project = folder;
+    e.agent = agent;
     e.session = catlink::widen(str("session_id"));
     return e;
 }
@@ -141,7 +180,7 @@ inline HWND findSessionWindow() {
 
 /// `Whisku.exe --claude-hook`: read the hook input, tell the running Whisku, exit 0 (never block
 /// Claude Code). From a terminal, `--claude-hook done` / `needs` / `answered` sends a test event.
-inline int runHook(const wchar_t* ownerClass, const std::wstring& manualKind) {
+inline int runHook(const wchar_t* ownerClass, const std::wstring& manualKind, Agent agent = Agent::Claude) {
     std::string json;
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     if (in && in != INVALID_HANDLE_VALUE && GetFileType(in) != FILE_TYPE_CHAR && GetFileType(in) != FILE_TYPE_UNKNOWN) {
@@ -154,7 +193,7 @@ inline int runHook(const wchar_t* ownerClass, const std::wstring& manualKind) {
              : manualKind == L"answered" ? R"({"hook_event_name":"UserPromptSubmit","cwd":"manual-test","session_id":"manual-test"})"
                                          : R"({"hook_event_name":"Stop","cwd":"manual-test","session_id":"manual-test"})";
     }
-    auto e = parseHook(json);
+    auto e = parseHook(json, agent);
     if (!e) return 0;
     HWND owner = FindWindowW(ownerClass, nullptr);
     if (!owner) return 0;
@@ -164,7 +203,8 @@ inline int runHook(const wchar_t* ownerClass, const std::wstring& manualKind) {
     const wchar_t* kind = e->kind == Kind::Done ? L"done" : e->kind == Kind::NeedsYou ? L"needs"
                         : e->kind == Kind::ToolDone ? L"tooldone" : L"resumed";
     std::wstring payload = std::wstring(kind) + L"\n" + e->project + L"\n" + e->session
-                         + L"\n" + std::to_wstring((unsigned long long)(uintptr_t)target) + L"\n" + e->tool;
+                         + L"\n" + std::to_wstring((unsigned long long)(uintptr_t)target) + L"\n" + e->tool
+                         + L"\n" + (agent == Agent::Codex ? L"codex" : L"claude");
     COPYDATASTRUCT cds = {};
     cds.dwData = COPYDATA_ID;
     cds.cbData = (DWORD)((payload.size() + 1) * sizeof(wchar_t));
@@ -176,6 +216,7 @@ inline int runHook(const wchar_t* ownerClass, const std::wstring& manualKind) {
 
 struct Alert {
     int id = 0;
+    Agent agent = Agent::Claude;
     Kind kind = Kind::Done;
     std::wstring project, session;
     std::wstring tool;   // toolKey of the tool call waiting for approval ("" if unknown)
@@ -186,7 +227,7 @@ struct Alert {
 
     double lifetime() const { return kind == Kind::Done ? 45.0 : 600.0; }
     std::wstring text() const {
-        std::wstring name = project.size() > 18 ? project.substr(0, 17) + L"…" : project;
+        std::wstring name = bubblePrefix(agent) + (project.size() > 18 ? project.substr(0, 17) + L"…" : project);
         return kind == Kind::Done ? name + tr(L" 完成了", L" done") : name + tr(L" 等你确认", L" needs you");
     }
 };
@@ -209,7 +250,7 @@ public:
     /// Returns the new alert, or nullptr if none was shown (disabled, a duplicate, or an event that
     /// only closes bubbles).
     const Alert* receive(Kind kind, const std::wstring& project, const std::wstring& session, HWND app, double now,
-                         const std::wstring& tool = L"") {
+                         const std::wstring& tool = L"", Agent agent = Agent::Claude) {
         if (!enabled) return nullptr;
         if (kind == Kind::ToolDone) {
             // You answered: the tool call it was waiting for has run (or failed).
@@ -244,6 +285,7 @@ public:
         a.kind = kind;
         a.project = project.empty() ? L"Claude Code" : project;
         a.session = session;
+        a.agent = agent;
         if (kind == Kind::NeedsYou) a.tool = tool;
         a.app = app;
         a.start = now;
@@ -259,7 +301,7 @@ public:
     const Alert* receivePayload(const std::wstring& payload, double now) {
         std::vector<std::wstring> parts;
         size_t pos = 0;
-        while (parts.size() < 5) {
+        while (parts.size() < 6) {
             size_t nl = payload.find(L'\n', pos);
             parts.push_back(payload.substr(pos, nl == std::wstring::npos ? std::wstring::npos : nl - pos));
             if (nl == std::wstring::npos) break;
@@ -274,7 +316,8 @@ public:
         else return nullptr;
         HWND app = parts.size() > 3 ? (HWND)(uintptr_t)wcstoull(parts[3].c_str(), nullptr, 10) : nullptr;
         std::wstring tool = parts.size() > 4 ? parts[4].substr(0, 40) : L"";
-        return receive(kind, parts[1].substr(0, 200), parts[2].substr(0, 200), app, now, tool);
+        Agent agent = parts.size() > 5 && parts[5] == L"codex" ? Agent::Codex : Agent::Claude;
+        return receive(kind, parts[1].substr(0, 200), parts[2].substr(0, 200), app, now, tool, agent);
     }
 
     /// The newest bubble sits just above the ears; older ones stack upward (same as macOS).
@@ -422,18 +465,32 @@ private:
 };
 
 /// The `hooks` block for ~/.claude/settings.json (exec form: no shell quoting on Windows).
-inline std::wstring settingsSnippet(const std::wstring& exePath) {
-    std::wstring path;
-    for (wchar_t c : exePath) {
-        if (c == L'\\') path += L'/';
-        else if (c == L'"') path += L"\\\"";
-        else path += c;
+inline std::wstring settingsSnippet(const std::wstring& exePath, Agent agent = Agent::Claude) {
+    std::wstring entry;
+    if (agent == Agent::Codex) {
+        std::wstring cmd;
+        for (wchar_t c : codexCommand(exePath)) {
+            if (c == L'\\') cmd += L"\\\\";
+            else if (c == L'"') cmd += L"\\\"";
+            else cmd += c;
+        }
+        entry = L"[{ \"hooks\": [{ \"type\": \"command\", \"command\": \"" + cmd + L"\", \"async\": true, \"timeout\": 5 }] }]";
+    } else {
+        std::wstring path;
+        for (wchar_t c : exePath) {
+            if (c == L'\\') path += L'/';
+            else if (c == L'"') path += L"\\\"";
+            else path += c;
+        }
+        entry = L"[{ \"hooks\": [{ \"type\": \"command\", \"command\": \"" + path +
+                L"\", \"args\": [\"--claude-hook\"], \"async\": true, \"timeout\": 5 }] }]";
     }
-    std::wstring entry = L"[{ \"hooks\": [{ \"type\": \"command\", \"command\": \"" + path +
-                         L"\", \"args\": [\"--claude-hook\"], \"async\": true, \"timeout\": 5 }] }]";
     std::wstring out = L"{\r\n  \"hooks\": {";
-    for (size_t i = 0; i < std::size(HOOK_EVENTS); ++i) {
-        out += std::wstring(i ? L"," : L"") + L"\r\n    \"" + catlink::widen(HOOK_EVENTS[i]) + L"\": " + entry;
+    auto events = hookEvents(agent);
+    for (size_t i = 0; i < events.size(); ++i) {
+        std::wstring e = entry;
+        if (const char* m = hookMatcher(agent, events[i])) e = L"[{ \"matcher\": \"" + catlink::widen(m) + L"\", " + entry.substr(3);
+        out += std::wstring(i ? L"," : L"") + L"\r\n    \"" + catlink::widen(events[i]) + L"\": " + e;
     }
     return out + L"\r\n  }\r\n}\r\n";
 }
@@ -496,13 +553,13 @@ inline void writeJson(std::string& out, const JsonValue& v, int depth = 0) {
     }
 }
 
-/// True for a hook entry that runs Whisku (or Whiskerkey/KuroCat before it).
-inline bool isWhiskuHook(const JsonValue& hook) {
+/// True for a hook entry that runs Whisku for this agent (or Whiskerkey/KuroCat before it).
+inline bool isWhiskuHook(const JsonValue& hook, Agent agent = Agent::Claude) {
     if (hook.type != JsonValue::Object) return false;
     const JsonValue* command = hook.get("command");
-    if (command && command->type == JsonValue::String && command->str.find("--claude-hook") != std::string::npos) return true;
+    if (command && command->type == JsonValue::String && command->str.find(hookMarker(agent)) != std::string::npos) return true;
     const JsonValue* args = hook.get("args");
-    if (args && args->type == JsonValue::Array) {
+    if (agent == Agent::Claude && args && args->type == JsonValue::Array) {
         for (auto& a : args->items) if (a.type == JsonValue::String && a.str == "--claude-hook") return true;
     }
     return false;
@@ -510,18 +567,18 @@ inline bool isWhiskuHook(const JsonValue& hook) {
 
 /// The events in `settings` that don't run Whisku's hook yet, or nothing if the hooks section isn't
 /// shaped the way Claude Code writes it.
-inline std::optional<std::vector<std::string>> missingHookEvents(const JsonValue& settings) {
+inline std::optional<std::vector<std::string>> missingHookEvents(const JsonValue& settings, Agent agent = Agent::Claude) {
     if (settings.type != JsonValue::Object) return std::nullopt;
     const JsonValue* hooks = settings.get("hooks");
     if (hooks && hooks->type != JsonValue::Object) return std::nullopt;
     std::vector<std::string> missing;
-    for (const char* event : HOOK_EVENTS) {
+    for (const char* event : hookEvents(agent)) {
         const JsonValue* groups = hooks ? hooks->get(event) : nullptr;
         if (groups && groups->type != JsonValue::Array) return std::nullopt;
         bool ours = false;
         for (size_t i = 0; groups && i < groups->items.size() && !ours; ++i) {
             const JsonValue* list = groups->items[i].type == JsonValue::Object ? groups->items[i].get("hooks") : nullptr;
-            for (size_t j = 0; list && list->type == JsonValue::Array && j < list->items.size() && !ours; ++j) ours = isWhiskuHook(list->items[j]);
+            for (size_t j = 0; list && list->type == JsonValue::Array && j < list->items.size() && !ours; ++j) ours = isWhiskuHook(list->items[j], agent);
         }
         if (!ours) missing.push_back(event);
     }
@@ -536,14 +593,14 @@ struct HookSetup {
 
 /// `settings` (Claude Code's settings.json, UTF-8, "" if there's none yet) with Whisku's hook added to
 /// every event that lacks it; everything else is kept. `exePath` is this exe.
-inline HookSetup addHooks(std::string settings, const std::wstring& exePath) {
+inline HookSetup addHooks(std::string settings, const std::wstring& exePath, Agent agent = Agent::Claude) {
     if (settings.compare(0, 3, "\xEF\xBB\xBF") == 0) settings.erase(0, 3);   // UTF-8 byte order mark
     if (settings.find_first_not_of(" \t\r\n") == std::string::npos) settings = "{}";
     HookSetup setup;
     auto parsed = catlink::JsonReader::parse(settings);
     if (!parsed) return setup;
     JsonValue root = *parsed;
-    auto missing = missingHookEvents(root);
+    auto missing = missingHookEvents(root, agent);
     if (!missing) return setup;
     if (missing->empty()) { setup.result = HookSetup::AlreadySetUp; return setup; }
 
@@ -565,6 +622,10 @@ inline HookSetup addHooks(std::string settings, const std::wstring& exePath) {
     JsonValue yes; yes.type = JsonValue::Bool; yes.boolean = true;
     JsonValue five; five.type = JsonValue::Number; five.number = 5;
     entry.items = { str("command"), str(path), args, yes, five };
+    if (agent == Agent::Codex) {   // Codex: a shell command, no args
+        entry.keys = { "type", "command", "async", "timeout" };
+        entry.items = { str("command"), str(catlink::narrow(codexCommand(exePath))), yes, five };
+    }
     JsonValue group;
     group.type = JsonValue::Object;
     JsonValue list; list.type = JsonValue::Array; list.items = { entry };
@@ -572,7 +633,14 @@ inline HookSetup addHooks(std::string settings, const std::wstring& exePath) {
     group.items = { list };
 
     JsonValue& hooks = member(root, "hooks", JsonValue::Object);
-    for (auto& event : *missing) member(hooks, event, JsonValue::Array).items.push_back(group);
+    for (auto& event : *missing) {
+        JsonValue g = group;
+        if (const char* m = hookMatcher(agent, event)) {   // e.g. Codex's PreToolUse: request_permissions only
+            g.keys.insert(g.keys.begin(), "matcher");
+            g.items.insert(g.items.begin(), str(m));
+        }
+        member(hooks, event, JsonValue::Array).items.push_back(g);
+    }
     setup.result = HookSetup::Added;
     setup.added = *missing;
     writeJson(setup.text, root);

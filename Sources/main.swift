@@ -19,8 +19,9 @@ if let idx = CommandLine.arguments.firstIndex(of: "--render-settings"), idx + 1 
     exit(0)
 }
 
-// Claude Code hook: tell the running Whisku that a session finished or needs you, then exit.
-if CommandLine.arguments.contains("--claude-hook") {
+// Coding agent hook (`--claude-hook`, or `--agent-hook codex`): tell the running Whisku that a session
+// finished or needs you, then exit.
+if CommandLine.arguments.contains("--claude-hook") || CommandLine.arguments.contains("--agent-hook") {
     ClaudeHook.runFromCommandLine(arguments: CommandLine.arguments)
 }
 

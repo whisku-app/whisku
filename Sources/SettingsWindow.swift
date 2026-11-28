@@ -652,7 +652,7 @@ private struct AlertsTab: View {
 
     var body: some View {
         Form {
-            Section(tr("Claude Code 提醒 🤖", "Claude Code alerts 🤖")) {
+            Section(tr("AI 助手提醒 🤖", "AI agent alerts 🤖")) {
                 Toggle(tr("会话完成或等你确认时提醒", "Alert when a session is done or needs you"),
                        isOn: model.binding({ claude.enabled }, { claude.enabled = $0 }))
                 Toggle(tr("提示音", "Sound"), isOn: model.binding({ claude.soundEnabled }, { claude.soundEnabled = $0 }))
@@ -662,11 +662,21 @@ private struct AlertsTab: View {
                     Button(tr("试一下「等你确认」", "Try “needs you”")) { ClaudeAlertMenuActions.shared.testNeeds() }
                 }
                 .disabled(!claude.enabled)
-                HStack {
-                    Button(tr("设置 Claude Code 钩子", "Set up Claude Code hooks")) { ClaudeAlertMenuActions.shared.setUpHooks() }
-                    Button(tr("复制钩子设置", "Copy hook settings")) { ClaudeAlertMenuActions.shared.copySettings() }
+                ForEach(CodingAgent.allCases, id: \.self) { agent in
+                    VStack(alignment: .leading, spacing: 4) {
+                        LabeledContent(agent.name) {
+                            HStack {
+                                Button(tr("设置钩子", "Set up hooks")) { ClaudeAlertMenuActions.shared.setUpHooks(agent) }
+                                Button(tr("复制钩子设置", "Copy hook settings")) { ClaudeAlertMenuActions.shared.copySettings(agent) }
+                            }
+                        }
+                        if agent == .codex {
+                            Note(tr("Codex 要你先信任一次新钩子才会运行：ChatGPT 应用的「设置 → Hooks」，或 Codex 命令行的 /hooks。",
+                                    "Codex runs a new hook only after you trust it once: Settings → Hooks in the ChatGPT app, or /hooks in the Codex CLI."))
+                        }
+                    }
                 }
-                Note(tr("气泡只在本机显示，不会通过猫咪连线发给朋友。", "Bubbles stay on this computer and never go over Cat Link."))
+                Note(tr("AI 助手提醒只在本机显示，不会通过猫咪连线发给朋友。", "AI agent alerts stay on this computer and never go over Cat Link."))
             }
             Section(tr("休息提醒 ☕", "Break reminder ☕")) {
                 Picker(tr("工作多久后提醒", "Remind me after working"),
