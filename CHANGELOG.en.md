@@ -4,7 +4,7 @@ English | [中文](CHANGELOG.md)
 
 What changed in each version of Whisku, newest first. Whisku was called Whiskerkey until v1.0.2. It started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17 and was called KuroCat until v1.3.3-mmccqq.8: those versions are listed below Whiskerkey 1.0, with version numbers like `v1.3.3-mmccqq.5` (the upstream version, then this project's release number).
 
-## v1.3.0 — unreleased
+## v1.3.0 — 2026-11-28
 
 macOS and Windows.
 
