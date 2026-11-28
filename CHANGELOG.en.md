@@ -4,6 +4,17 @@ English | [中文](CHANGELOG.md)
 
 What changed in each version of Whisku, newest first. Whisku was called Whiskerkey until v1.0.2. It started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17 and was called KuroCat until v1.3.3-mmccqq.8: those versions are listed below Whiskerkey 1.0, with version numbers like `v1.3.3-mmccqq.5` (the upstream version, then this project's release number).
 
+## v1.3.1 — unreleased
+
+macOS and Windows.
+
+- **Settings window**: every setting now lives in **Settings**, in six tabs (General, Cat, Fun, Alerts, Cat Link and About), and changes apply at once. Open it with **Settings (Cat Link and more)…** in the menu.
+- **A short menu**: today's keys, how long you've worked and when your next break is due, Cat Link's status, **Show my cat** (**Cats to show** while linked), **Cat coat 🐱**, **Pause sharing my cat** (while linked), **Move to corner** and **Settings**. Full click-through, the coat, eye, keyboard and size lists, the demos, the language and update checks are in Settings.
+- **Demos for the cat's habits**: in **Settings → Fun**, each habit has a **Demo** button (new: pressing a key with a foot, closing its eyes when petted, AirPods). The habits are always on now.
+- **Cat Link**: new pairing codes use EMQX global (US) unless you choose China (Shanghai) in **Settings → Cat Link**. Existing codes keep their server. On Windows, paste a friend's code into the box in **Settings → Cat Link**; there's no clipboard step any more.
+- The menu no longer shows KPM or the petting count.
+- **Windows**: buttons, check boxes and tabs use the modern Windows 10/11 look.
+
 ## v1.3.0 — 2026-11-28
 
 macOS and Windows.

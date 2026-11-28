@@ -68,13 +68,14 @@
 
 ## How to use
 
-Right-click the cat, or click its icon in the menu bar or the tray, for the menu.
+Right-click the cat, or click its icon in the menu bar or the tray, for a short menu: today's keys, how long you've worked and when your next break is due, Cat Link's status, **Show my cat**, **Cat coat 🐱**, **Move to corner** (if the cat is out of sight) and **Settings (Cat Link and more)…**. Everything else is in **Settings**, in six tabs: General, Cat, Fun, Alerts, Cat Link and About. Changes apply at once.
 
-- **Cat Link**: choose **🔗 Cat Link → Create a pairing code to invite a friend…** and send the code to your friend. They choose **Enter a friend's pairing code…** in the same menu (on Windows: copy the code, then click **Paste a friend's pairing code and link**). **⏸ Pause sharing my cat** hides your cat from your friend without disconnecting. **🎬 Demo: pretend friend** shows what it looks like, without sending anything.
-- **Break reminder**: **Break reminder ☕** sets how long you work before Whisku reminds you, and **Preview the reminder** shows it right away. Click **OK** and step away for 2 minutes (you get 30 seconds to save your work first), or **Later** to be reminded again in 30 minutes. 15 minutes without the mouse or keyboard, or 2 minutes with the screen locked or the computer asleep, also counts as a break.
-- **Claude Code alerts**: if Claude Code is installed, Whisku sets this up by itself the first time it starts. Otherwise, or to set it up again, choose **Claude Code alerts 🤖 → Set up Claude Code hooks**, then reopen Claude Code. It adds Whisku's hooks to `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`) and keeps the old file as `settings.json.before-whisku-hooks`. To add them yourself instead, use **Copy hook settings**. A "needs you" bubble closes once you answer.
-- **Updates**: Whisku checks at launch and every 6 hours, and asks before installing. **Check for updates** in the menu checks right away.
-- **Language**: the menus follow your system language. **语言 / Language** in the menu changes it.
+- **Cat Link**: in **Settings → Cat Link**, click **Create a pairing code to invite a friend…** and send the code to your friend. They paste it into the pairing code box in the same place and click **Link**. **Pause sharing my cat** (also in the menu while you're linked) hides your cat from your friend without disconnecting. **Demo: pretend friend** shows what it looks like, without sending anything.
+- **Break reminder**: **Settings → Alerts → Remind me after working** sets how long you work before Whisku reminds you, and **Preview the reminder** shows it right away. Click **OK** and step away for 2 minutes (you get 30 seconds to save your work first), or **Later** to be reminded again in 30 minutes. 15 minutes without the mouse or keyboard, or 2 minutes with the screen locked or the computer asleep, also counts as a break.
+- **Claude Code alerts**: if Claude Code is installed, Whisku sets this up by itself the first time it starts. Otherwise, or to set it up again, choose **Settings → Alerts → Set up Claude Code hooks**, then reopen Claude Code. It adds Whisku's hooks to `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`) and keeps the old file as `settings.json.before-whisku-hooks`. To add them yourself instead, use **Copy hook settings**. A "needs you" bubble closes once you answer.
+- **The cat's habits**: **Settings → Fun** has a **Demo** button for each one: typing along, pressing a key with a foot, closing its eyes when petted, AirPods and the mosquito.
+- **Updates**: Whisku checks at launch and every 6 hours, and asks before installing. **Settings → About → Check for updates** checks right away.
+- **Language**: Whisku follows your system language. **Settings → General → 语言 / Language** changes it.
 
 ## Privacy
 
@@ -90,10 +91,10 @@ Whisku sees every key you press, so here is exactly what it does with that.
     - mouse position and speed, clicks, scrolling and petting
     - your cat's nickname and colors, and whether headphones are on
 
-    Everything is encrypted with your pairing code, so the relay only sees scrambled data, plus your IP address and the times you send. While a password field is active, no typing activity is sent at all. **⏸ Pause sharing my cat** sends nothing but a "paused" signal, and turning Cat Link off stops everything. The details are in [docs/cat-link-protocol.md](docs/cat-link-protocol.md).
+    Everything is encrypted with your pairing code, so the relay only sees scrambled data, plus your IP address and the times you send. While a password field is active, no typing activity is sent at all. **Pause sharing my cat** sends nothing but a "paused" signal, and turning Cat Link off stops everything. The details are in [docs/cat-link-protocol.md](docs/cat-link-protocol.md).
   - **Claude Code alerts and the break reminder** never leave your computer.
 - **Permissions.** On Mac, Input Monitoring, so the cat can see the keyboard while you work in other apps. On Windows, the standard way to read raw keyboard and mouse input. It doesn't need administrator rights, except to see keys in games that themselves run as administrator. To stop sending typing activity during passwords, the Windows version checks whether the active text box is a password field, but never reads what's in it.
-- **Removing everything.** First turn off **Start at login** (Mac) or **Start with Windows** in the menu, and quit Whisku.
+- **Removing everything.** First turn off **Start at login** (Mac) or **Start with Windows** in **Settings → General**, and quit Whisku.
   - **Mac:** delete the app, then run `defaults delete app.whisku` in Terminal.
   - **Windows:** delete the exe, then run `reg delete HKCU\Software\Whisku /f` in Command Prompt.
   - **Claude Code:** in the `"hooks"` section of `~/.claude/settings.json` (Windows: `%USERPROFILE%\.claude\settings.json`), delete the entries that contain `--claude-hook`.
