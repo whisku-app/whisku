@@ -405,30 +405,6 @@ final class ClaudeAlertCenter {
         layout(now: now).last { $0.rect.insetBy(dx: -3, dy: -3).contains(canvasPoint) }?.alert.id
     }
 
-    // MARK: Menu
-
-    func menuItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: tr("Claude Code 提醒 🤖", "Claude Code alerts 🤖"), action: nil, keyEquivalent: "")
-        let menu = NSMenu()
-        let items: [(String, Selector, Bool?)] = [
-            (tr("完成或等你确认时提醒", "Alert when a session is done or needs you"), #selector(ClaudeAlertMenuActions.toggleEnabled), enabled),
-            (tr("提示音", "Sound"), #selector(ClaudeAlertMenuActions.toggleSound), soundEnabled),
-            (tr("试一下「完成了」", "Try “done”"), #selector(ClaudeAlertMenuActions.testDone), nil),
-            (tr("试一下「等你确认」", "Try “needs you”"), #selector(ClaudeAlertMenuActions.testNeeds), nil),
-            (tr("设置 Claude Code 钩子", "Set up Claude Code hooks"), #selector(ClaudeAlertMenuActions.setUpHooks), nil),
-            (tr("复制钩子设置（自己添加）", "Copy hook settings (to add yourself)"), #selector(ClaudeAlertMenuActions.copySettings), nil),
-        ]
-        for (i, (title, action, state)) in items.enumerated() {
-            if i == 2 || i == 4 { menu.addItem(.separator()) }
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-            item.target = ClaudeAlertMenuActions.shared
-            if let state { item.state = state ? .on : .off }
-            if i >= 2 && i <= 3 { item.isEnabled = enabled }
-            menu.addItem(item)
-        }
-        parent.submenu = menu
-        return parent
-    }
 }
 
 @objc final class ClaudeAlertMenuActions: NSObject {

@@ -129,10 +129,11 @@ final class CatSettings {
         showKeyBadges = d.object(forKey: "Whisku.ShowKeyBadges") as? Bool ?? true
         showMouseBadges = d.object(forKey: "Whisku.ShowMouseBadges") as? Bool ?? true
         showKeyLegends = d.object(forKey: "Whisku.ShowKeyLegends") as? Bool ?? true
-        footEasterEgg = d.object(forKey: "Whisku.FootEasterEgg") as? Bool ?? true
-        petInteraction = d.object(forKey: "Whisku.PetInteraction") as? Bool ?? true
-        earbudAnimation = d.object(forKey: "Whisku.EarbudAnimation") as? Bool ?? true
-        mosquitoVisits = d.object(forKey: "Whisku.MosquitoVisits") as? Bool ?? true
+        // The cat's habits are always on: Settings › Fun shows each one with a Demo button, no switch.
+        footEasterEgg = true
+        petInteraction = true
+        earbudAnimation = true
+        mosquitoVisits = true
         fullClickThrough = d.object(forKey: "Whisku.FullClickThrough") as? Bool ?? false
         fullScreenOverlay = d.object(forKey: "Whisku.FullScreenOverlay") as? Bool ?? true
         let savedScale = d.double(forKey: "Whisku.Scale")
@@ -399,6 +400,41 @@ final class CatPhysics {
     /// Menu demo: the cat dozes off, a mosquito visits, the cat dozes off again, then wakes up.
     /// The nap ends once the cat has slept again for 2.5 s after the visit (60 s at most), so a slow
     /// frame rate can't end it mid-visit.
+    // MARK: Demos (Settings › Fun): show a habit on demand
+
+    private var demoKeys: [PhysicalKey] = []
+    private var demoKeysUntil: CFTimeInterval = 0
+
+    /// Three keys held at once for a moment: one under each paw, and the hind foot on the third.
+    func demoFoot() {
+        let keys: [PhysicalKey] = [.a, .d, .j]
+        for key in keys { triggerKeyDown(key) }
+        demoKeys = keys
+        demoKeysUntil = CACurrentMediaTime() + 1.6
+    }
+
+    /// About 2.5 seconds of stroking the cat's head, so it closes its eyes.
+    func demoPetting() {
+        for i in 0..<50 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.05) { [weak self] in
+                let x = 184 + 26 * sin(Double(i) * 0.45)
+                self?.registerPetStroke(canvasPoint: CGPoint(x: x, y: 118), delta: 14, isHead: true)
+            }
+        }
+    }
+
+    /// Headphones "connected" and music playing for a moment: the cat puts its AirPods in, wears them for
+    /// 3 seconds, then takes them out again (or keeps them, if real headphones are connected).
+    func demoEarbuds() {
+        let wasConnected = headphonesConnected, wasPlaying = headphonesPlaying
+        setHeadphonesConnected(true)
+        headphonesPlaying = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + CatPhysics.earbudPutOnDuration + 3) { [weak self] in
+            self?.setHeadphonesConnected(wasConnected)
+            self?.headphonesPlaying = wasPlaying
+        }
+    }
+
     func summonMosquito(now: CFTimeInterval = CACurrentMediaTime()) {
         mosquitoDemoSleepUntil = now + 60
         mosquitoDemoSpawnAt = now + 1.6
@@ -888,15 +924,16 @@ final class CatPhysics {
         }
 
         let now = scripted?.now ?? CACurrentMediaTime()
-        let activeKeys = scripted?.activeKeys ?? engine.activeKeys
-        let orderedKeys = scripted?.orderedKeys ?? engine.pressedOrder
+        let demoKeysHeld = scripted == nil && now < demoKeysUntil   // a Demo button is "holding" keys
+        let activeKeys = scripted?.activeKeys ?? (demoKeysHeld ? Set(demoKeys) : engine.activeKeys)
+        let orderedKeys = scripted?.orderedKeys ?? (demoKeysHeld ? demoKeys : engine.pressedOrder)
         let curMouseVel = scripted?.mouseVelocity ?? engine.mouseVelocity
         let curMouseLoc = scripted?.mouseScreenPos ?? engine.lastMouseLocation
         let curLeftMouse = scripted?.leftMouseDown ?? engine.leftMouseDown
         let curRightMouse = scripted?.rightMouseDown ?? engine.rightMouseDown
         let curLastMouseMove = scripted?.lastMouseMoveTime ?? engine.lastMouseMoveTime
         let curLastMouseClick = scripted?.lastMouseClickTime ?? engine.lastMouseClickTime
-        let curLastKeyTime = scripted?.lastKeyActivityTime ?? engine.lastKeyActivityTime
+        let curLastKeyTime = scripted?.lastKeyActivityTime ?? (demoKeysHeld ? now : engine.lastKeyActivityTime)
 
         // 1. Decay petting intensity gracefully when hand stops moving
         if now - lastPetTime > 0.28 {

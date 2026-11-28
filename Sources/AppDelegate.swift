@@ -5,25 +5,27 @@ import CryptoKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
-    private var overlayWindow: OverlayWindow!
+    private(set) var overlayWindow: OverlayWindow!
     private var renderTimer: Timer?
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
-    private var isPetVisible = true
-    private var availableUpdateVersion: String?
+    private(set) var isPetVisible = true
+    private(set) var availableUpdateVersion: String?
     private var availableUpdateURL: URL?
     private var availableAssetURL: URL?
-    private var isUpdating = false
+    private(set) var isUpdating = false
     private var isHandingOverToNewerCopy = false
-    private let catLink = CatLinkController()
+    let catLink = CatLinkController()
 
     /// Whisku's version, e.g. "1.0.0" (Info.plist CFBundleShortVersionString); release tags are "v" + it.
-    private var currentAppVersion: String {
+    var currentAppVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if resolveDuplicateRunningCopies() { return }
+        NSApp.mainMenu = SettingsWindow.makeMainMenu()   // never shown: ⌘C/⌘V/⌘W in the settings window
+        SettingsWindow.shared.startDevHooks(app: self)   // Whisku Dev only
         // Whisku replaces KuroCat and Whiskerkey (earlier app IDs): two cats would both react to the keyboard.
         // (Whisku Dev runs next to the real Whisku on purpose, so it leaves other apps alone.)
         if !DevBuild.isDev { KuroCatMigration.quitRunningKuroCat() }
@@ -262,239 +264,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func buildMenu() -> NSMenu {
+    /// The menu: the same from the cat (right-click), the friend's cat and the menu bar icon. Kept short:
+    /// everything else is in Settings. Lines that only matter sometimes appear only then.
+    func buildMenu() -> NSMenu {
         let menu = NSMenu()
         let engine = InputEngine.shared
-        let settings = CatSettings.shared
-        let physics = overlayWindow.catView.physics
 
-        if DevBuild.isDev {
-            let devItem = NSMenuItem(title: tr("🧪 Whisku Dev：测试版", "🧪 Whisku Dev: test build"), action: nil, keyEquivalent: "")
-            devItem.isEnabled = false
-            menu.addItem(devItem)
-        }
+        if DevBuild.isDev { menu.addItem(disabledItem(tr("🧪 Whisku Dev：测试版", "🧪 Whisku Dev: test build"))) }
 
-        // Status header
-        let statusPrefix = engine.status == .needsPermission ? "⚠️" : "🟢"
-        let statusItem = NSMenuItem(title: "\(statusPrefix) \(engine.status.displayName)", action: engine.status == .needsPermission ? #selector(openInputMonitoringSettings) : nil, keyEquivalent: "")
-        statusItem.target = self
-        menu.addItem(statusItem)
-
+        // Only while the keyboard permission is missing: how to fix it, then a restart to pick it up.
         if engine.status == .needsPermission {
-            let grantItem = NSMenuItem(title: tr("🔑 前往系统设置开启「输入监控」...", "🔑 Open System Settings to allow Input Monitoring..."), action: #selector(openInputMonitoringSettings), keyEquivalent: "")
-            grantItem.target = self
-            menu.addItem(grantItem)
+            menu.addItem(actionItem(tr("⚠️ 前往系统设置开启「输入监控」…", "⚠️ Open System Settings to allow Input Monitoring…"),
+                                    #selector(openInputMonitoringSettings)))
+            menu.addItem(actionItem(tr("重启 Whisku（允许之后点这里）", "Restart Whisku (after allowing it)"), #selector(relaunchApp)))
+            menu.addItem(.separator())
         }
 
-        // Live stats
-        let statsTitle = tr("⌨️ 今日击键 \(engine.totalKeystrokesToday)  ·  KPM \(engine.currentKPM)  ·  摸猫 \(physics.totalPetSessions) 次", "⌨️ Keys today \(engine.totalKeystrokesToday)  ·  KPM \(engine.currentKPM)  ·  Pets \(physics.totalPetSessions)")
-        let statsItem = NSMenuItem(title: statsTitle, action: nil, keyEquivalent: "")
-        statsItem.isEnabled = false
-        menu.addItem(statsItem)
-
+        let keys = NumberFormatter.localizedString(from: NSNumber(value: engine.totalKeystrokesToday), number: .decimal)
+        menu.addItem(disabledItem(tr("⌨️ 今日击键 \(keys)", "⌨️ Keys today \(keys)")))
+        if let text = BreakReminderCenter.shared.menuText {
+            // One item, two lines: the working time and, under it, the next break.
+            let item = actionItem("", #selector(openAlertsSettings))
+            item.attributedTitle = NSAttributedString(string: text, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+            menu.addItem(item)
+        }
+        if let line = catLink.menuStatusLine { menu.addItem(actionItem(line, #selector(openCatLinkSettings))) }
         menu.addItem(.separator())
 
-        // Visibility & Interactive modes
-        // Which cats to show: ours and the friend's (Cat Link) independently, or all at once.
-        let showParent = NSMenuItem(title: tr("显示的猫咪", "Cats to show"), action: nil, keyEquivalent: "")
-        let showMenu = NSMenu()
-        let mineItem = NSMenuItem(title: tr("我的猫", "My cat"), action: #selector(toggleVisibility), keyEquivalent: "")
-        mineItem.target = self
-        mineItem.state = isPetVisible ? .on : .off
-        showMenu.addItem(mineItem)
-        let friendItem = NSMenuItem(title: tr("朋友的猫", "Friend's cat"), action: #selector(toggleFriendVisibility), keyEquivalent: "")
-        friendItem.target = self
-        friendItem.state = catLink.showFriendCat ? .on : .off
-        showMenu.addItem(friendItem)
-        showMenu.addItem(.separator())
-        let showAll = NSMenuItem(title: tr("全部显示", "Show all"), action: #selector(showAllCats), keyEquivalent: "")
-        showAll.target = self
-        showMenu.addItem(showAll)
-        let hideAll = NSMenuItem(title: tr("全部隐藏", "Hide all"), action: #selector(hideAllCats), keyEquivalent: "")
-        hideAll.target = self
-        showMenu.addItem(hideAll)
-        showParent.submenu = showMenu
-        menu.addItem(showParent)
-
-        let clickThroughItem = NSMenuItem(title: tr("完全鼠标穿透 (按住 ⌥Option 可临时右键/拖动)", "Full click-through (hold ⌥ Option to right-click or drag)"), action: #selector(toggleClickThrough), keyEquivalent: "")
-        clickThroughItem.target = self
-        clickThroughItem.state = settings.fullClickThrough ? .on : .off
-        menu.addItem(clickThroughItem)
-
-        let fullscreenItem = NSMenuItem(title: tr("全屏游戏/应用置顶显示", "Show over full-screen games and apps"), action: #selector(toggleFullScreenOverlay), keyEquivalent: "")
-        fullscreenItem.target = self
-        fullscreenItem.state = settings.fullScreenOverlay ? .on : .off
-        menu.addItem(fullscreenItem)
-
-        let autoStartItem = NSMenuItem(title: tr("开机自动启动", "Start at login"), action: #selector(toggleAutoStart), keyEquivalent: "")
-        autoStartItem.target = self
-        autoStartItem.state = isAutoStartEnabled() ? .on : .off
-        menu.addItem(autoStartItem)
-
-        menu.addItem(.separator())
-
-        // Features
-        let badgesItem = NSMenuItem(title: tr("显示按键气泡 ([S] [W] [⇧])", "Show key bubbles ([S] [W] [⇧])"), action: #selector(toggleKeyBadges), keyEquivalent: "")
-        badgesItem.target = self
-        badgesItem.state = settings.showKeyBadges ? .on : .off
-        menu.addItem(badgesItem)
-
-        let mouseBadgesItem = NSMenuItem(title: tr("显示鼠标点击气泡 ([左键] [右键])", "Show mouse click bubbles ([Left] [Right])"), action: #selector(toggleMouseBadges), keyEquivalent: "")
-        mouseBadgesItem.target = self
-        mouseBadgesItem.state = settings.showMouseBadges ? .on : .off
-        menu.addItem(mouseBadgesItem)
-
-        let legendsItem = NSMenuItem(title: tr("显示键盘字符", "Show key labels"), action: #selector(toggleKeyLegends), keyEquivalent: "")
-        legendsItem.target = self
-        legendsItem.state = settings.showKeyLegends ? .on : .off
-        menu.addItem(legendsItem)
-
-        let footItem = NSMenuItem(title: tr("3键同时按「用脚按」彩蛋 🐾", "3 keys at once: press one with a foot 🐾"), action: #selector(toggleFootEgg), keyEquivalent: "")
-        footItem.target = self
-        footItem.state = settings.footEasterEgg ? .on : .off
-        menu.addItem(footItem)
-
-        let petItem = NSMenuItem(title: tr("摸头/摸背闭眼互动", "Close eyes when petted"), action: #selector(togglePetInteraction), keyEquivalent: "")
-        petItem.target = self
-        petItem.state = settings.petInteraction ? .on : .off
-        menu.addItem(petItem)
-
-        let earbudItem = NSMenuItem(title: tr("连接耳机时戴上 AirPods 🎧", "Wear AirPods with headphones 🎧"), action: #selector(toggleEarbudAnimation), keyEquivalent: "")
-        earbudItem.target = self
-        earbudItem.state = settings.earbudAnimation ? .on : .off
-        menu.addItem(earbudItem)
-
-        let mosquitoItem = NSMenuItem(title: tr("睡着时会有蚊子来捣乱 🦟", "Mosquito visits while asleep 🦟"), action: #selector(toggleMosquito), keyEquivalent: "")
-        mosquitoItem.target = self
-        mosquitoItem.state = settings.mosquitoVisits ? .on : .off
-        menu.addItem(mosquitoItem)
-        let mosquitoDemo = NSMenuItem(title: tr("🎬 演示：蚊子来了", "🎬 Demo: here comes a mosquito"), action: #selector(runMosquitoDemo), keyEquivalent: "")
-        mosquitoDemo.target = self
-        menu.addItem(mosquitoDemo)
-
-        menu.addItem(ClaudeAlertCenter.shared.menuItem())
-        menu.addItem(BreakReminderCenter.shared.menuItem())
-
-        menu.addItem(.separator())
-        menu.addItem(catLink.menuItem())
-        menu.addItem(.separator())
-
-        // Scale submenu
-        let scaleMenu = NSMenu()
-        let scales: [(String, CGFloat)] = [
-            (tr("迷你 (0.65x)", "Mini (0.65x)"), 0.65),
-            (tr("偏小 (0.85x)", "Small (0.85x)"), 0.85),
-            (tr("标准 (1.0x)", "Standard (1.0x)"), 1.0),
-            (tr("偏大 (1.25x)", "Large (1.25x)"), 1.25),
-            (tr("超大 (1.5x)", "Extra large (1.5x)"), 1.5)
-        ]
-        for (title, val) in scales {
-            let item = NSMenuItem(title: title, action: #selector(selectScale(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = NSNumber(value: Double(val))
-            item.state = abs(settings.scale - val) < 0.05 ? .on : .off
-            scaleMenu.addItem(item)
-        }
-        let scaleParent = NSMenuItem(title: tr("尺寸大小", "Size"), action: nil, keyEquivalent: "")
-        scaleParent.submenu = scaleMenu
-        menu.addItem(scaleParent)
-
-        // Cat coat submenu: original skins plus approved shorthair and orange-white.
-        let coatMenu = NSMenu()
-        for coat in CatCoatTheme.allCases {
-            let item = NSMenuItem(title: coat.displayName, action: #selector(selectCoatTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = coat.rawValue
-            item.state = settings.coatTheme == coat ? .on : .off
-            coatMenu.addItem(item)
-        }
-        let coatParent = NSMenuItem(title: tr("猫咪皮肤 🐱", "Cat coat 🐱"), action: nil, keyEquivalent: "")
-        coatParent.submenu = coatMenu
-        menu.addItem(coatParent)
-
-        // Keyboard Theme submenu
-        let kbMenu = NSMenu()
-        for theme in KeyboardTheme.allCases {
-            let item = NSMenuItem(title: theme.displayName, action: #selector(selectKeyboardTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = theme.rawValue
-            item.state = settings.keyboardTheme == theme ? .on : .off
-            kbMenu.addItem(item)
-        }
-        let kbParent = NSMenuItem(title: tr("键盘配色", "Keyboard colors"), action: nil, keyEquivalent: "")
-        kbParent.submenu = kbMenu
-        menu.addItem(kbParent)
-
-        // Eye Color submenu
-        let eyeMenu = NSMenu()
-        for eye in EyeColorTheme.allCases {
-            let item = NSMenuItem(title: eye.displayName, action: #selector(selectEyeTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = eye.rawValue
-            item.state = settings.eyeTheme == eye ? .on : .off
-            eyeMenu.addItem(item)
-        }
-        let eyeParent = NSMenuItem(title: tr("瞳色切换", "Eye color"), action: nil, keyEquivalent: "")
-        eyeParent.submenu = eyeMenu
-        menu.addItem(eyeParent)
-
-        menu.addItem(.separator())
-
-        let demoItem = NSMenuItem(title: tr("🎬 演示打字 + 摸猫动画", "🎬 Demo: typing + petting"), action: #selector(runDemoBurst), keyEquivalent: "")
-        demoItem.target = self
-        menu.addItem(demoItem)
-
-        let resetPosItem = NSMenuItem(title: tr("重置位置到右下角", "Move back to the bottom-right corner"), action: #selector(resetPosition), keyEquivalent: "")
-        resetPosItem.target = self
-        menu.addItem(resetPosItem)
-
-        let relaunchItem = NSMenuItem(title: tr("重启 Whisku (授权后刷新)", "Restart Whisku (after granting permission)"), action: #selector(relaunchApp), keyEquivalent: "")
-        relaunchItem.target = self
-        menu.addItem(relaunchItem)
-
-        // Language: the title is in both languages so it can be found whichever one is showing.
-        let languageMenu = NSMenu()
-        for (language, title) in [(AppLanguage.system, "跟随系统 / System"), (.chinese, "中文"), (.english, "English")] {
-            let item = NSMenuItem(title: title, action: #selector(selectLanguage(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = language.rawValue
-            item.state = L10n.setting == language ? .on : .off
-            languageMenu.addItem(item)
-        }
-        let languageParent = NSMenuItem(title: "语言 / Language", action: nil, keyEquivalent: "")
-        languageParent.submenu = languageMenu
-        menu.addItem(languageParent)
-
-        if !Self.updateChecksEnabled {
-            let versionItem = NSMenuItem(title: DevBuild.isDev
-                ? tr("🧪 Whisku Dev v\(currentAppVersion)（测试版，不检查更新）", "🧪 Whisku Dev v\(currentAppVersion) (test build, no updates)")
-                : tr("版本 v\(currentAppVersion) (分支版，已关闭更新检查)", "Version v\(currentAppVersion) (fork, update check off)"), action: nil, keyEquivalent: "")
-            versionItem.isEnabled = false
-            menu.addItem(versionItem)
-        } else if let ver = availableUpdateVersion {
-            let title = isUpdating ? tr("⏳ 正在下载更新 \(ver)...", "⏳ Downloading update \(ver)...") : tr("🆕 发现新版本 \(ver) — 点击自动更新", "🆕 New version \(ver) — click to update")
-            let updateItem = NSMenuItem(title: title, action: #selector(openUpdateDownload), keyEquivalent: "")
-            updateItem.target = self
-            updateItem.isEnabled = !isUpdating
-            menu.addItem(updateItem)
+        // Which cats to show. Without Cat Link there's only ours; with it, ours and the friend's
+        // independently, or both at once.
+        if catLink.isOn {
+            let showMenu = NSMenu()
+            showMenu.addItem(actionItem(tr("我的猫", "My cat"), #selector(toggleVisibility), on: isPetVisible))
+            showMenu.addItem(actionItem(tr("朋友的猫", "Friend's cat"), #selector(toggleFriendVisibility), on: catLink.showFriendCat))
+            showMenu.addItem(.separator())
+            showMenu.addItem(actionItem(tr("全部显示", "Show all"), #selector(showAllCats)))
+            showMenu.addItem(actionItem(tr("全部隐藏", "Hide all"), #selector(hideAllCats)))
+            let showParent = NSMenuItem(title: tr("显示的猫咪", "Cats to show"), action: nil, keyEquivalent: "")
+            showParent.submenu = showMenu
+            menu.addItem(showParent)
         } else {
-            let checkItem = NSMenuItem(title: tr("检查更新 (当前 v\(currentAppVersion))", "Check for updates (now v\(currentAppVersion))"), action: #selector(manualCheckForUpdates), keyEquivalent: "")
-            checkItem.target = self
-            menu.addItem(checkItem)
+            menu.addItem(actionItem(tr("显示我的猫", "Show my cat"), #selector(toggleVisibility), on: isPetVisible))
         }
-
+        menu.addItem(actionItem(tr("猫咪皮肤 🐱", "Cat coat 🐱"), #selector(openCatSettings)))   // coat, eyes, keyboard, size
+        if catLink.isOn {
+            menu.addItem(actionItem(tr("⏸ 暂停分享我的猫", "⏸ Pause sharing my cat"), #selector(toggleSharingPaused), on: catLink.isSharingPaused))
+        }
+        menu.addItem(actionItem(tr("移回右下角", "Move to corner"), #selector(resetPosition)))
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: tr("退出 Whisku", "Quit Whisku"), action: #selector(quitApp), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
-
+        if let ver = availableUpdateVersion {
+            let item = actionItem(isUpdating ? tr("⏳ 正在下载更新 \(ver)...", "⏳ Downloading update \(ver)...")
+                                             : tr("🆕 发现新版本 \(ver) — 点击自动更新", "🆕 New version \(ver) — click to update"),
+                                  #selector(openUpdateDownload))
+            item.isEnabled = !isUpdating
+            menu.addItem(item)
+        }
+        // No ⌘ shortcuts shown: they'd widen the menu, and a pop-up menu can't use them anyway.
+        menu.addItem(actionItem(tr("设置（猫咪连线等）…", "Settings (Cat Link and more)…"), #selector(openSettings)))
+        menu.addItem(actionItem(tr("退出 Whisku", "Quit Whisku"), #selector(quitApp)))
         return menu
+    }
+
+    private func actionItem(_ title: String, _ action: Selector, on: Bool? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        if let on { item.state = on ? .on : .off }
+        return item
+    }
+
+    private func disabledItem(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
     }
 
     // MARK: - Actions
 
-    @objc private func openInputMonitoringSettings() {
+    @objc func openInputMonitoringSettings() {
         InputEngine.shared.requestPermissionsAndOpenSettings()
     }
 
@@ -521,15 +368,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catLink.showFriendCat = false
     }
 
-    @objc private func toggleClickThrough() {
-        CatSettings.shared.fullClickThrough.toggle()
-    }
-
-    @objc private func toggleFullScreenOverlay() {
-        CatSettings.shared.fullScreenOverlay.toggle()
+    func setFullScreenOverlay(_ on: Bool) {
+        CatSettings.shared.fullScreenOverlay = on
         overlayWindow.applyWindowLevelAndBehavior()
         catLink.applyWindowLevel()
     }
+
+    @objc private func toggleSharingPaused() { catLink.togglePause() }
+
+    @objc func openSettings() { SettingsWindow.shared.show(app: self) }
+
+    @objc private func openCatLinkSettings() { SettingsWindow.shared.show(app: self, tab: .catLink) }
+
+    @objc private func openAlertsSettings() { SettingsWindow.shared.show(app: self, tab: .alerts) }
+
+    @objc private func openCatSettings() { SettingsWindow.shared.show(app: self, tab: .cat) }
 
     // MARK: - Launch at Login (macOS LaunchAgent — works reliably for signed & ad-hoc builds)
 
@@ -541,12 +394,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     static let launchAgentLabel = DevBuild.isDev ? "app.whisku.dev" : "app.whisku"
 
-    private func isAutoStartEnabled() -> Bool {
+    func isAutoStartEnabled() -> Bool {
         FileManager.default.fileExists(atPath: launchAgentURL.path)
     }
 
     @discardableResult
-    private func setAutoStartEnabled(_ enable: Bool) -> Bool {
+    func setAutoStartEnabled(_ enable: Bool) -> Bool {
         let fm = FileManager.default
         let url = launchAgentURL
         if enable {
@@ -577,60 +430,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func toggleAutoStart() {
-        _ = setAutoStartEnabled(!isAutoStartEnabled())
-    }
-
-    @objc private func toggleKeyBadges() {
-        CatSettings.shared.showKeyBadges.toggle()
-    }
-
-    @objc private func toggleMouseBadges() {
-        CatSettings.shared.showMouseBadges.toggle()
-    }
-
-    @objc private func toggleKeyLegends() {
-        CatSettings.shared.showKeyLegends.toggle()
-    }
-
-    @objc private func toggleFootEgg() {
-        CatSettings.shared.footEasterEgg.toggle()
-    }
-
-    @objc private func togglePetInteraction() {
-        CatSettings.shared.petInteraction.toggle()
-    }
-
-    @objc private func selectLanguage(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let language = AppLanguage(rawValue: raw) else { return }
+    func setLanguage(_ language: AppLanguage) {
         L10n.setting = language
         // Menus are rebuilt each time they open; refresh what is already on screen.
         updateLinkIndicator(catLink.isLinkIndicatorOn)
         catLink.languageChanged()
         overlayWindow.catView.needsDisplay = true
+        SettingsWindow.shared.languageChanged()
     }
 
-    @objc private func toggleMosquito() {
-        CatSettings.shared.mosquitoVisits.toggle()
-    }
-
-    @objc private func runMosquitoDemo() {
+    func runMosquitoDemo() {
         overlayWindow.catView.physics.summonMosquito()
     }
 
-    @objc private func toggleEarbudAnimation() {
-        CatSettings.shared.earbudAnimation.toggle()
+    func setScale(_ scale: CGFloat) {
+        overlayWindow.applyScale(scale)
+        catLink.applyScale(scale)
     }
 
-    @objc private func selectScale(_ sender: NSMenuItem) {
-        guard let num = sender.representedObject as? NSNumber else { return }
-        overlayWindow.applyScale(CGFloat(num.doubleValue))
-        catLink.applyScale(CGFloat(num.doubleValue))
-    }
-
-    @objc private func selectCoatTheme(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let coat = CatCoatTheme(rawValue: raw) else { return }
+    /// Picking a coat also picks its own eye color (which can still be changed afterwards).
+    func setCoat(_ coat: CatCoatTheme) {
         CatSettings.shared.coatTheme = coat
         // Auto-pair signature eye color (still freely overridable via 瞳色切换!)
         switch coat {
@@ -644,26 +463,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catLink.profileChanged()
     }
 
-    @objc private func selectKeyboardTheme(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let theme = KeyboardTheme(rawValue: raw) else { return }
+    func setKeyboardTheme(_ theme: KeyboardTheme) {
         CatSettings.shared.keyboardTheme = theme
         catLink.profileChanged()
     }
 
-    @objc private func selectEyeTheme(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let theme = EyeColorTheme(rawValue: raw) else { return }
+    func setEyeTheme(_ theme: EyeColorTheme) {
         CatSettings.shared.eyeTheme = theme
         catLink.profileChanged()
     }
 
-    @objc private func resetPosition() {
+    @objc func resetPosition() {
         overlayWindow.resetPosition()
         catLink.resetPosition()
     }
 
-    @objc private func runDemoBurst() {
+    func runDemoBurst() {
         let keys: [PhysicalKey] = [.w, .a, .s, .d, .f, .j, .o, .e, .space, .leftShift]
         for (idx, k) in keys.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.13) { [weak self] in
@@ -672,7 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func relaunchApp() {
+    @objc func relaunchApp() {
         let bundleURL = Bundle.main.bundleURL
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
@@ -722,11 +537,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let assetSize: Int?
     }
 
-    @objc private func manualCheckForUpdates() {
+    @objc func manualCheckForUpdates() {
         checkForUpdates(manual: true)
     }
 
-    @objc private func openUpdateDownload() {
+    @objc func openUpdateDownload() {
         performInAppUpdate()
     }
 

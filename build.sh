@@ -115,6 +115,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/BreakReminder.swift"
     "$ROOT/Sources/KuroCatMigration.swift"
     "$ROOT/Sources/DevBuild.swift"
+    "$ROOT/Sources/SettingsWindow.swift"
     "$ROOT/Sources/main.swift"
 )
 
@@ -122,6 +123,7 @@ COMMON_FLAGS=(
     -swift-version 5
     -O
     -framework AppKit
+    -framework SwiftUI
     -framework CoreGraphics
     -framework QuartzCore
     -framework IOKit

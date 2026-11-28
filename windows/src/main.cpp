@@ -188,7 +188,7 @@ struct AppState {
     // Cat Link: our cat on a friend's screen, theirs on ours
     catlink::Session link;
     catlink::Status lastLinkStatus = catlink::Status::Off;
-    char linkServer = 'C';
+    char linkServer = 'G';   // new codes: EMQX global (US) unless changed; existing codes keep theirs
     bool showFriendCat = true;
     std::wstring savedLinkCode;
     std::wstring nickname;
@@ -3628,7 +3628,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.settings.loadFromRegistry();
     app.isElevated = isCurrentProcessElevated();
     app.savedLinkCode = regReadString(L"LinkCode");
-    app.linkServer = regReadString(L"LinkServer") == L"G" ? 'G' : 'C';
+    app.linkServer = regReadString(L"LinkServer") == L"C" ? 'C' : 'G';
     app.showFriendCat = regReadDword(L"LinkShowFriend", 1) != 0;
     app.nickname = regReadString(L"LinkNickname");
     app.claude.enabled = regReadDword(L"ClaudeAlerts", 1) != 0;

@@ -28,8 +28,10 @@ final class CatLinkController: NSObject {
             if shouldShowRemote { remoteWindow?.orderFrontRegardless() } else { remoteWindow?.orderOut(nil) }
         }
     }
+    /// The server a new pairing code uses: EMQX global (US) unless changed in Settings › Cat Link.
+    /// (Codes say which server they use, so this never affects an existing code.)
     private var newCodeServer: CatLinkCode.Server {
-        CatLinkCode.Server(rawValue: defaults.string(forKey: "Whisku.LinkServer") ?? "") ?? .china
+        CatLinkCode.Server(rawValue: defaults.string(forKey: "Whisku.LinkServer") ?? "") ?? .global
     }
     private var isDemo: Bool { CACurrentMediaTime() < demoUntil }
 
@@ -48,11 +50,11 @@ final class CatLinkController: NSObject {
         tr("""
 
 
-        勾选本菜单里的「⏸ 暂停分享我的猫」后，你的猫会从朋友的屏幕上消失，你的任何动作都不再发送，只发一个“已暂停”的信号，让对方知道你们还连着；你仍然能看到朋友的猫。断开连线后就不再发送任何内容。
+        打开「⏸ 暂停分享我的猫」后，你的猫会从朋友的屏幕上消失，你的任何动作都不再发送，只发一个“已暂停”的信号，让对方知道你们还连着；你仍然能看到朋友的猫。断开连线后就不再发送任何内容。
         """, """
 
 
-        With ⏸ Pause sharing my cat (in this menu) on, your cat disappears from your friend's screen and none of your activity is sent, only a "paused" signal so their app knows you're still linked. You still see their cat. Nothing is sent after you disconnect.
+        With ⏸ Pause sharing my cat on, your cat disappears from your friend's screen and none of your activity is sent, only a "paused" signal so their app knows you're still linked. You still see their cat. Nothing is sent after you disconnect.
         """)
     }
 
@@ -174,72 +176,68 @@ final class CatLinkController: NSObject {
         onIndicatorChange?(isLinkIndicatorOn)
     }
 
-    // MARK: Menu
+    // MARK: State and actions for the settings window and the short menu
 
-    func menuItem() -> NSMenuItem {
-        let title: String
-        if link.isPaused && link.status != .off { title = tr("🔗 猫咪连线（暂停分享中）", "🔗 Cat Link (sharing paused)") }
-        else if isLinkIndicatorOn { title = tr("🔗 猫咪连线（已连线）", "🔗 Cat Link (linked)") }
-        else { title = tr("🔗 猫咪连线", "🔗 Cat Link") }
-        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        let sub = NSMenu()
+    var status: CatLinkSession.Status { link.status }
+    var isOn: Bool { link.status != .off }
+
+    /// The full status ("linked with Mia 🟢"), for Settings › Cat Link.
+    var statusText: String {
         let friend = link.friendName ?? tr("朋友", "your friend")
-        let status: String
         switch link.status {
-        case .off: status = tr("未连线", "not linked")
-        case .connecting: status = tr("正在连接服务器…", "connecting to the server…")
-        case .waitingForFriend: status = tr("已连接，等待朋友输入配对码", "connected, waiting for your friend to enter the code")
-        case .linked: status = tr("已和 \(friend) 连线 🟢", "linked with \(friend) 🟢")
-        case .friendOffline: status = tr("\(friend) 已离线，等待对方回来", "\(friend) is offline, waiting for them to come back")
-        case .friendPaused: status = tr("\(friend) 暂停了分享，暂时看不到 TA 的猫", "\(friend) paused sharing, so their cat is hidden")
-        case .reconnecting: status = tr("网络中断，正在重新连接…", "network lost, reconnecting…")
+        case .off: return tr("未连线", "Not linked")
+        case .connecting: return tr("正在连接服务器…", "Connecting to the server…")
+        case .waitingForFriend: return tr("已连接，等待朋友输入配对码", "Connected, waiting for your friend to enter the code")
+        case .linked: return tr("已和 \(friend) 连线 🟢", "Linked with \(friend) 🟢")
+        case .friendOffline: return tr("\(friend) 已离线，等待对方回来", "\(friend) is offline, waiting for them to come back")
+        case .friendPaused: return tr("\(friend) 暂停了分享，暂时看不到 TA 的猫", "\(friend) paused sharing, so their cat is hidden")
+        case .reconnecting: return tr("网络中断，正在重新连接…", "Network lost, reconnecting…")
         }
-        sub.addItem(disabled(tr("状态：\(status)", "Status: \(status)")))
-        if link.status == .reconnecting, let error = link.lastError { sub.addItem(disabled(tr("原因：\(error)", "Reason: \(error)"))) }
-        sub.addItem(.separator())
-
-        if link.status == .off {
-            sub.addItem(item(tr("创建配对码，邀请朋友…", "Create a pairing code to invite a friend…"), #selector(createCode)))
-            sub.addItem(item(tr("输入朋友的配对码…", "Enter a friend's pairing code…"), #selector(joinCode)))
-            if let code = savedCode { sub.addItem(item(tr("重新连线（\(code.display)）", "Reconnect (\(code.display))"), #selector(reconnect))) }
-        } else if let code = link.code {
-            sub.addItem(item(tr("复制配对码 \(code.display)", "Copy pairing code \(code.display)"), #selector(copyCode)))
-            sub.addItem(item(tr("断开连线", "Disconnect"), #selector(disconnect)))
-        }
-        let pause = item(tr("⏸ 暂停分享我的猫", "⏸ Pause sharing my cat"), #selector(togglePause))
-        pause.state = link.isPaused ? .on : .off
-        sub.addItem(pause)
-        if link.isPaused {
-            sub.addItem(disabled(tr("    朋友看不到你的猫，也收不到你的任何动作", "    Your friend can't see your cat or any of your activity")))
-        }
-        sub.addItem(.separator())
-
-        let serverParent = NSMenuItem(title: tr("新配对码使用的服务器", "Server for new pairing codes"), action: nil, keyEquivalent: "")
-        let serverMenu = NSMenu()
-        for server in CatLinkCode.Server.allCases {
-            let it = item(server.title, #selector(selectServer(_:)))
-            it.representedObject = server.rawValue
-            it.state = server == newCodeServer ? .on : .off
-            serverMenu.addItem(it)
-        }
-        serverParent.submenu = serverMenu
-        sub.addItem(serverParent)
-        sub.addItem(item(nickname.isEmpty ? tr("我的昵称：未设置…", "My nickname: not set…") : tr("我的昵称：\(nickname)…", "My nickname: \(nickname)…"), #selector(setNickname)))
-        sub.addItem(.separator())
-        sub.addItem(item(tr("🎬 演示：模拟一位朋友", "🎬 Demo: pretend friend"), #selector(runDemo)))
-        sub.addItem(item(tr("对方能看到什么？", "What does my friend see?"), #selector(explain)))
-        parent.submenu = sub
-        return parent
     }
 
-    private func item(_ title: String, _ action: Selector) -> NSMenuItem {
-        let it = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        it.target = self
-        return it
+    /// Why it's reconnecting, if known.
+    var reasonText: String? { link.status == .reconnecting ? link.lastError : nil }
+
+    /// The short menu's line while Cat Link is on ("🔗 Linked with Mia"), nil while it's off.
+    var menuStatusLine: String? {
+        let friend = link.friendName ?? tr("朋友", "your friend")
+        switch link.status {
+        case .off: return nil
+        case .connecting, .reconnecting: return tr("🔗 猫咪连线：正在连接…", "🔗 Cat Link: connecting…")
+        case .waitingForFriend: return tr("🔗 猫咪连线：等待朋友加入", "🔗 Cat Link: waiting for your friend")
+        case .linked: return tr("🔗 已和 \(friend) 连线", "🔗 Linked with \(friend)")
+        case .friendOffline: return tr("🔗 \(friend) 已离线", "🔗 \(friend) is offline")
+        case .friendPaused: return tr("🔗 \(friend) 暂停了分享", "🔗 \(friend) paused sharing")
+        }
     }
 
-    private func disabled(_ title: String) -> NSMenuItem {
-        NSMenuItem(title: title, action: nil, keyEquivalent: "")
+    /// The code in use while on, e.g. "WK-C-7KQ2-…".
+    var currentCode: String? { link.code?.display }
+    /// The last code, offered for reconnecting while off.
+    var savedCodeDisplay: String? { savedCode?.display }
+    var currentNickname: String { nickname }
+    var server: CatLinkCode.Server {
+        get { newCodeServer }
+        set { defaults.set(newValue.rawValue, forKey: "Whisku.LinkServer") }
+    }
+
+    func setSharingPaused(_ paused: Bool) {
+        if paused != link.isPaused { togglePause() }
+    }
+
+    /// Links with the code in `text`. False (nothing changes) if it isn't a valid code.
+    @discardableResult
+    func join(_ text: String) -> Bool {
+        guard let code = CatLinkCode(parsing: text) else { return false }
+        start(code)
+        return true
+    }
+
+    func saveNickname(_ text: String) {
+        let name = String(text.trimmingCharacters(in: .whitespaces).prefix(16))
+        guard name != nickname else { return }
+        defaults.set(name, forKey: "Whisku.LinkNickname")
+        link.profileChanged()
     }
 
     // MARK: Actions
@@ -250,12 +248,12 @@ final class CatLinkController: NSObject {
         link.start(code: code)
     }
 
-    @objc private func createCode() {
+    @objc func createCode() {
         let code = CatLinkCode.generate(server: newCodeServer)
         start(code)
         let alert = NSAlert()
         alert.messageText = tr("把这个配对码发给你的朋友", "Send this pairing code to your friend")
-        alert.informativeText = tr("朋友在小猫的菜单「🔗 猫咪连线 → 输入朋友的配对码」里粘贴它，你们的猫就会出现在对方的屏幕上。\n配对码就是你们的密钥，请只发给这位朋友。\n\n", "Your friend pastes it in the cat's menu (🔗 Cat Link → Enter a friend's pairing code), and your cats appear on each other's screens.\nThe code is your shared key, so send it only to this friend.\n\n") + Self.whatIsShared
+        alert.informativeText = tr("朋友在 Whisku 的「设置 → 猫咪连线」里粘贴它，你们的猫就会出现在对方的屏幕上。\n配对码就是你们的密钥，请只发给这位朋友。\n\n", "Your friend pastes it in Whisku's Settings → Cat Link, and your cats appear on each other's screens.\nThe code is your shared key, so send it only to this friend.\n\n") + Self.whatIsShared
         alert.accessoryView = selectableField(code.display)
         alert.addButton(withTitle: tr("复制配对码", "Copy code"))
         alert.addButton(withTitle: tr("完成", "Done"))
@@ -263,74 +261,28 @@ final class CatLinkController: NSObject {
         if alert.runModal() == .alertFirstButtonReturn { copy(code.display) }
     }
 
-    @objc private func joinCode() {
-        let alert = NSAlert()
-        alert.messageText = tr("输入朋友的配对码", "Enter your friend's pairing code")
-        alert.informativeText = tr("形如 WK-C-XXXX-XXXX-XXXX-XXXX-XXXX。\n\n", "It looks like WK-C-XXXX-XXXX-XXXX-XXXX-XXXX.\n\n") + Self.whatIsShared
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        field.placeholderString = "WK-C-XXXX-XXXX-XXXX-XXXX-XXXX"
-        if let clip = NSPasteboard.general.string(forType: .string), let code = CatLinkCode(parsing: clip) {
-            field.stringValue = code.display
-        }
-        alert.accessoryView = field
-        alert.addButton(withTitle: tr("连线", "Link"))
-        alert.addButton(withTitle: tr("取消", "Cancel"))
-        NSApp.activate(ignoringOtherApps: true)
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard let code = CatLinkCode(parsing: field.stringValue) else {
-            let error = NSAlert()
-            error.messageText = tr("配对码不对", "That pairing code isn't right")
-            error.informativeText = tr("请检查是否完整复制了配对码（WK- 开头，共 5 组 4 个字符）。", "Check that you copied the whole code (it starts with WK- and has 5 groups of 4 characters).")
-            error.runModal()
-            return
-        }
-        start(code)
-    }
-
-    @objc private func reconnect() {
+    @objc func reconnect() {
         guard let code = savedCode else { return }
         start(code)
     }
 
-    @objc private func copyCode() {
+    @objc func copyCode() {
         if let code = link.code { copy(code.display) }
     }
 
-    @objc private func disconnect() {
+    @objc func disconnect() {
         defaults.set(false, forKey: "Whisku.LinkEnabled")
         link.stop()
     }
 
-    @objc private func togglePause() {
+    @objc func togglePause() {
         let paused = !link.isPaused
         defaults.set(paused, forKey: "Whisku.LinkPaused")
         link.setPaused(paused)
         onIndicatorChange?(isLinkIndicatorOn)
     }
 
-    @objc private func selectServer(_ sender: NSMenuItem) {
-        defaults.set(sender.representedObject as? String, forKey: "Whisku.LinkServer")
-    }
-
-    @objc private func setNickname() {
-        let alert = NSAlert()
-        alert.messageText = tr("你的昵称", "Your nickname")
-        alert.informativeText = tr("会显示在朋友屏幕上你的猫的上方。", "Shown above your cat on your friend's screen.")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = nickname
-        alert.accessoryView = field
-        alert.addButton(withTitle: tr("保存", "Save"))
-        alert.addButton(withTitle: tr("取消", "Cancel"))
-        NSApp.activate(ignoringOtherApps: true)
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        defaults.set(String(field.stringValue.trimmingCharacters(in: .whitespaces).prefix(16)), forKey: "Whisku.LinkNickname")
-        link.profileChanged()
-    }
-
-
-    @objc private func explain() {
+    @objc func explain() {
         let alert = NSAlert()
         alert.messageText = tr("猫咪连线会分享什么？", "What does Cat Link share?")
         alert.informativeText = Self.whatIsShared + Self.pauseAndDisconnect
@@ -353,7 +305,7 @@ final class CatLinkController: NSObject {
 
     // MARK: Demo — a pretend friend, entirely local (nothing is sent)
 
-    @objc private func runDemo() {
+    @objc func runDemo() {
         let duration: CFTimeInterval = 24
         demoUntil = CACurrentMediaTime() + duration
         var script: [(CFTimeInterval, CatLinkEvent)] = []

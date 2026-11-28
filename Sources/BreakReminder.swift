@@ -66,6 +66,17 @@ struct BreakReminderLogic {
 
     func workedSeconds(now: Double) -> Double { phase == .rest ? 0 : max(0, now - workStart) }
 
+    /// When the next reminder is due (same clock as `now`): after the set time of work, then every 30 min
+    /// while reminding. nil while off or on a break.
+    var nextReminderAt: Double? {
+        guard interval > 0 else { return nil }
+        switch phase {
+        case .work: return workStart + interval
+        case .remind: return lastReminderAt + Self.repeatEvery
+        case .rest: return nil
+        }
+    }
+
     mutating func noteInput(now: Double) {
         if let ok = okAt, now - ok < Self.okPreparation { lastInput = now; return }
         let tookBreak = phase == .rest || hasTakenBreak(now: now)
@@ -414,50 +425,43 @@ final class BreakReminderCenter {
         return l.rect.insetBy(dx: -2, dy: -2).contains(pt) ? .bubble : nil
     }
 
-    // MARK: Menu
+    // MARK: For the menu and the settings window
 
-    func menuItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: tr("休息提醒 ☕", "Break reminder ☕"), action: nil, keyEquivalent: "")
-        let menu = NSMenu()
-        if minutes > 0 {
-            let now = Self.clock()
-            let status = logic.phase == .rest ? tr("正在休息", "On a break")
-                : tr("已连续工作 \(Self.duration(logic.workedSeconds(now: now)))", "Working for \(Self.duration(logic.workedSeconds(now: now)))")
-            let statusItem = NSMenuItem(title: status, action: nil, keyEquivalent: "")
-            statusItem.isEnabled = false
-            menu.addItem(statusItem)
-            menu.addItem(.separator())
-        }
-        let header = NSMenuItem(title: tr("工作多久后提醒：", "Remind me after working:"), action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        for m in Self.choices {
-            let title = m == 0 ? tr("关闭", "Off") : Self.duration(Double(m) * 60)
-            let item = NSMenuItem(title: title, action: #selector(BreakReminderMenuActions.select(_:)), keyEquivalent: "")
-            item.target = BreakReminderMenuActions.shared
-            item.representedObject = m
-            item.state = m == minutes ? .on : .off
-            item.indentationLevel = 1
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        let previewItem = NSMenuItem(title: tr("预览提醒", "Preview the reminder"), action: #selector(BreakReminderMenuActions.preview), keyEquivalent: "")
-        previewItem.target = BreakReminderMenuActions.shared
-        menu.addItem(previewItem)
-        let note = NSMenuItem(title: tr("离开 15 分钟、点「好的」后离开 2 分钟，或锁屏 2 分钟，都算休息",
-                                        "A break: 15 min away, 2 min after OK, or 2 min locked"), action: nil, keyEquivalent: "")
-        note.isEnabled = false
-        menu.addItem(note)
-        parent.submenu = menu
-        return parent
+    /// "Working for 1 h 20 min" or "On a break"; nil while the reminder is off.
+    var statusText: String? {
+        guard minutes > 0 else { return nil }
+        let now = Self.clock()
+        return logic.phase == .rest ? tr("正在休息", "On a break")
+            : tr("已连续工作 \(Self.duration(logic.workedSeconds(now: now)))", "Working for \(Self.duration(logic.workedSeconds(now: now)))")
     }
-}
 
-@objc final class BreakReminderMenuActions: NSObject {
-    static let shared = BreakReminderMenuActions()
-    @objc func select(_ sender: NSMenuItem) {
-        guard let m = sender.representedObject as? Int else { return }
-        BreakReminderCenter.shared.minutes = m
+    /// When the next reminder is due on the wall clock, e.g. "15:40 (in 40 min)"; nil while off or on a break.
+    var nextBreakText: String? {
+        guard minutes > 0, let at = logic.nextReminderAt else { return nil }
+        let left = max(0, at - Self.clock())
+        let time = Self.clockTime(Date().addingTimeInterval(left))
+        return left < 60 ? tr("\(time)（马上）", "\(time) (now)") : tr("\(time)（还有 \(Self.duration(left))）", "\(time) (in \(Self.duration(left)))")
     }
-    @objc func preview() { BreakReminderCenter.shared.showPreview() }
+
+    /// The menu's item, on two lines (which keeps the menu narrow): "⏱️ Working for 1 h 20 min" and
+    /// "☕ Next break at 15:40", or just "☕ On a break". nil while the reminder is off.
+    var menuText: String? {
+        guard let status = statusText else { return nil }
+        guard let at = logic.nextReminderAt else { return "☕ " + status }
+        let time = Self.clockTime(Date().addingTimeInterval(max(0, at - Self.clock())))
+        return "⏱️ " + status + "\n☕ " + tr("下次提醒 \(time)", "Next break at \(time)")
+    }
+
+    /// "15:40" or "3:40 PM", as the system shows times.
+    static func clockTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    static var whatCountsAsBreak: String {
+        tr("离开 15 分钟、点「好的」后离开 2 分钟，或锁屏 2 分钟，都算休息。",
+           "A break is 15 minutes without the mouse or keyboard, 2 minutes away after you click OK, or 2 minutes with the screen locked.")
+    }
 }

@@ -28,6 +28,9 @@ enum L10n {
 
     private static var cachedIsChinese: Bool?
 
+    /// `--render-settings` only: draw in one language without changing the saved setting.
+    static func setForRendering(chinese: Bool) { cachedIsChinese = chinese }
+
     private static func resolve(_ language: AppLanguage) -> Bool {
         switch language {
         case .chinese: return true

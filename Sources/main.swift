@@ -1,12 +1,22 @@
 import Foundation
 import AppKit
 
+// macOS 26 adds icons to some menu items by itself (a ⚙ before "Settings…"), which pushes them out of line
+// with the rest of Whisku's menu. Turn that off for Whisku only.
+UserDefaults.standard.register(defaults: ["NSMenuEnableActionImages": false])
+
 // `Whisku --verify-update <Whisku.app>`: exit 0 if that app is signed like this one, so the
 // in-app updater would install it (used by scripts/release.sh before publishing).
 if let idx = CommandLine.arguments.firstIndex(of: "--verify-update"), idx + 1 < CommandLine.arguments.count {
     let ok = AppDelegate.isSignedLikeThisApp(URL(fileURLWithPath: CommandLine.arguments[idx + 1]))
     print(ok ? "OK: signed with the same certificate" : "REFUSED: not signed like this app")
     exit(ok ? 0 : 1)
+}
+
+// `Whisku --render-settings <folder>`: save every settings tab as a picture (for checking the layout).
+if let idx = CommandLine.arguments.firstIndex(of: "--render-settings"), idx + 1 < CommandLine.arguments.count {
+    SettingsWindow.renderAll(to: CommandLine.arguments[idx + 1])
+    exit(0)
 }
 
 // Claude Code hook: tell the running Whisku that a session finished or needs you, then exit.
