@@ -34,6 +34,11 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
 
+// Claude Code hook setup, defined after this anonymous namespace (so declared outside it).
+claude::HookSetup installClaudeHooks();
+void reportHookSetup(HWND owner, const claude::HookSetup& setup);
+void setUpHooksOnFirstRun(HWND owner);
+
 namespace {
 
 // Whisku's version; release tags are "v" + it (keep in step with Resources/Info.plist CFBundleShortVersionString).
@@ -1467,11 +1472,6 @@ void handleLinkCommand(AppState& app, UINT cmd) {
             break;
     }
 }
-
-// Claude Code hook setup, defined with the migration code below.
-claude::HookSetup installClaudeHooks();
-void reportHookSetup(HWND owner, const claude::HookSetup& setup);
-void setUpHooksOnFirstRun(HWND owner);
 
 /// A Claude Code bubble appeared: cheer for "done", play the sound if our cat is on screen.
 void onClaudeAlert(AppState& app, const claude::Alert* alert) {
