@@ -90,6 +90,20 @@ jobs:
       - name: Check covered eye pixels
         run: bash scripts/check-eye-closure.sh
 
+      - name: Check translations (placeholders, symbols, names and links kept)
+        run: python3 tests/l10n/check-translations.py --errors
+
+      - name: Check the keyboard drawing against v1.4.4
+        run: bash scripts/check-keyboard.sh keyboard-check
+
+      - name: Upload the keyboard check's failing frame
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keyboard-check-failure
+          path: keyboard-check/
+          if-no-files-found: ignore
+
       - name: Build Universal Whisku.app (Apple Silicon + Intel)
         run: |
           chmod +x build.sh
