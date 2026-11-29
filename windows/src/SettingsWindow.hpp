@@ -27,7 +27,7 @@ enum Id : int {
     IdTabs = 5000,
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
     IdCoat, IdEye, IdKeyboard, IdSize,
-    IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy,
+    IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoWake,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
     IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
@@ -346,6 +346,8 @@ inline void buildFun(AppState& app, Builder& b) {
         b.labelButton(tr(L"连接耳机时戴上 AirPods", L"Wears AirPods with headphones"), demo, IdDemoEarbuds);
         b.labelButton(tr(L"睡着时会有蚊子来捣乱", L"A mosquito visits while it sleeps"), demo, IdDemoMosquito);
         b.labelButton(tr(L"一直摸它的尾巴会生气", L"Gets grumpy if you keep touching its tail"), demo, IdDemoGrumpy);
+        b.labelButton(tr(L"你不在时，偶尔玩毛线球", L"Plays with a ball of yarn while you're away"), demo, IdDemoYarn);
+        b.labelButton(tr(L"睡 30–40 分钟后醒来，伸懒腰、打哈欠", L"Wakes up after a 30–40 minute nap: stretches and yawns"), demo, IdDemoWake);
     });
 }
 
@@ -680,6 +682,8 @@ inline void onCommand(AppState& app, int id, int notification) {
         case IdDemoEarbuds: app.physics.demoEarbuds(); break;
         case IdDemoMosquito: app.physics.summonMosquito(); break;
         case IdDemoGrumpy: app.physics.demoGrumpyTail(); break;
+        case IdDemoYarn: app.physics.demoYarn(); break;
+        case IdDemoWake: app.physics.demoWakeUp(); break;
         case IdClaudeOn:
             app.claude.enabled = checked(id);
             if (!app.claude.enabled) app.claude.alerts.clear();

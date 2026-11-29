@@ -137,6 +137,11 @@ enum CatRenderer {
             drawHindFoot(in: ctx, seatX: seatX, seatY: seatY, physics: physics, coat: coat)
         }
 
+        // 6b. The ball of yarn beside the cat (under the batting paw)
+        if let ball = physics.yarn {
+            drawYarnBall(in: ctx, center: CGPoint(x: ball.x, y: ball.y), spin: ball.spin)
+        }
+
         // 7. 2.5D Turning Head Features: Luminous Eyes & Whiskers
         drawHeadFeatures(in: ctx, center: headCenter, physics: physics, eyeTheme: eyeTheme, coat: coat)
 
@@ -445,15 +450,22 @@ enum CatRenderer {
         let seatY = CatPhysics.seatAnchor.y
         let p = physics.tailPhase
         let hunt = max(0, min(1, physics.huntIntensity.value))
-        let lash = physics.tailLash   // the last warning before it gets grumpy: wider lashes
-        let wag1 = sin(p) * (8.0 + hunt * 5.5 + lash * 7.0)
-        let wag2 = cos(p * 1.3) * (6.0 + hunt * 4.5 + lash * 5.0)
+        let wag1 = sin(p) * (8.0 + hunt * 5.5)
+        let wag2 = cos(p * 1.3) * (6.0 + hunt * 4.5)
+        // Its tail touched: lashing. The movement starts at the base and runs out to the tip (each part a
+        // little later and wider), so the tail bends a little instead of swinging stiffly. The same motion for
+        // both warnings: about half as hard at first, faster and wider for the last warning.
+        let lash = physics.tailLash
+        let lash1 = sin(p) * lash * 3.0
+        let lash2 = sin(p - 0.6) * lash * 7.0, lash2x = cos(p - 0.6) * lash * 2.5
+        let lash3 = sin(p - 1.2) * lash * 10.0, lash3x = cos(p - 1.2) * lash * 4.0
         // Tail drops lower & swishes tautly when stalking/hunting!
         let huntDrop = hunt * 14.0
+        let lift = physics.playLevel * 18   // playing with the yarn: the tail goes up, out of the paw's way
         return (CGPoint(x: seatX + 34, y: seatY - 6),
-                CGPoint(x: seatX + 64, y: seatY + 2 + wag1 * 0.35 + huntDrop * 0.4),
-                CGPoint(x: seatX + 66 + wag2 * 0.4, y: seatY - 26 + wag1 * 0.7 + huntDrop),
-                CGPoint(x: seatX + 91 + wag2 * 0.5, y: seatY - 30 + wag1 * 0.85 + huntDrop))
+                CGPoint(x: seatX + 64, y: seatY + 2 + wag1 * 0.35 + huntDrop * 0.4 - lift + lash1),
+                CGPoint(x: seatX + 66 + wag2 * 0.4 + lash2x, y: seatY - 26 + wag1 * 0.7 + huntDrop - lift + lash2),
+                CGPoint(x: seatX + 91 + wag2 * 0.5 + lash3x, y: seatY - 30 + wag1 * 0.85 + huntDrop - lift * 0.8 + lash3))
     }
 
     static func bezierPoint(_ c: Curve, t: CGFloat) -> CGPoint {
@@ -798,6 +810,11 @@ enum CatRenderer {
         drawEye3D(in: ctx, isLeft: true, yawRad: yawRad, pitchRad: pitchRad, physics: physics, eyeTheme: eyeTheme, coat: coat)
         drawEye3D(in: ctx, isLeft: false, yawRad: yawRad, pitchRad: pitchRad, physics: physics, eyeTheme: eyeTheme, coat: coat)
 
+        // 1b. A big yawn when it wakes up from a long nap
+        if physics.yawnLevel > 0.02 {
+            drawYawnMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, open: physics.yawnLevel)
+        }
+
         // 2. 3D-Projected Whiskers (outer-side whiskers poke out past silhouette when turning!)
         drawWhiskers3D(in: ctx, yawRad: yawRad, pitchRad: pitchRad, physics: physics, coat: coat)
 
@@ -885,6 +902,23 @@ enum CatRenderer {
         ctx.saveGState()
         ctx.translateBy(x: proj.pt.x, y: proj.pt.y)
         ctx.scaleBy(x: foreshortenX, y: foreshortenY)
+
+        // Mode 0: squeezed shut for a big yawn: > <
+        if physics.isYawning {
+            let inward = -sign   // toward the nose
+            // Amber lines would vanish on a tabby face: dark lines there.
+            let lineColor = coat == .orangeWhite ? rgb(0x6B4426) : coat == .shorthair ? rgb(0x45484A) : eyeColor
+            ctx.setStrokeColor(lineColor.cgColor)
+            ctx.setLineWidth(2.6)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.move(to: CGPoint(x: -inward * 8.5, y: -5.0))
+            ctx.addLine(to: CGPoint(x: inward * 6.5, y: 0.5))
+            ctx.addLine(to: CGPoint(x: -inward * 8.5, y: 5.5))
+            ctx.strokePath()
+            ctx.restoreGState()
+            return
+        }
 
         // Mode 1: Happy closed glowing lime-green curved line eyes (petting head!)
         if physics.isHappyClosedEyes {
@@ -1547,6 +1581,80 @@ enum CatRenderer {
 
         // Front wing
         wing(-2.6 + flap * 0.35, alpha: 0.72)
+        ctx.restoreGState()
+    }
+
+    /// The open mouth of a yawn: a rounded dark-rose opening with a pink tongue and two little fangs.
+    private static func drawYawnMouth(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat, open: CGFloat) {
+        let top = projectHead3D(x: 0, y: 13, z: 29, yawRad: yawRad, pitchRad: pitchRad).pt
+        let foreshortenX = max(0.7, cos(yawRad))
+        let w = (8 + 9 * open) * foreshortenX
+        let h = (2 + 19 * open) * max(0.75, cos(pitchRad))
+        let mouth = CGRect(x: top.x - w / 2, y: top.y, width: w, height: h)
+        ctx.saveGState()
+        ctx.setFillColor(rgb(0x7A2436).cgColor)
+        ctx.fillEllipse(in: mouth)
+        ctx.addEllipse(in: mouth)
+        ctx.clip()
+        ctx.setFillColor(rgb(0xF08FA4).cgColor)   // tongue
+        ctx.fillEllipse(in: CGRect(x: mouth.midX - w * 0.36, y: mouth.maxY - h * 0.42, width: w * 0.72, height: h * 0.6))
+        ctx.setFillColor(NSColor.white.cgColor)   // fangs
+        for side: CGFloat in [-1, 1] where open > 0.4 {
+            let fx = mouth.midX + side * w * 0.27
+            ctx.move(to: CGPoint(x: fx - 1.6, y: mouth.minY))
+            ctx.addLine(to: CGPoint(x: fx + 1.6, y: mouth.minY))
+            ctx.addLine(to: CGPoint(x: fx, y: mouth.minY + 3.6 * open))
+            ctx.closePath()
+            ctx.fillPath()
+        }
+        ctx.restoreGState()
+    }
+
+    /// A ball of rose yarn: wound strands that turn as it rolls, a loose end on the desk, a soft shadow.
+    static func drawYarnBall(in ctx: CGContext, center c: CGPoint, spin: CGFloat) {
+        let r = CatPhysics.yarnRadius
+        ctx.saveGState()
+        ctx.setFillColor(NSColor(white: 0, alpha: 0.13).cgColor)
+        ctx.fillEllipse(in: CGRect(x: c.x - r * 0.95, y: c.y + r - 2.2, width: r * 1.9, height: 4.4))
+        // The loose end trailing on the desk.
+        ctx.setStrokeColor(rgb(0xD9506C).cgColor)
+        ctx.setLineWidth(1.6)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: c.x + r * 0.55, y: c.y + r * 0.8))
+        ctx.addCurve(to: CGPoint(x: c.x + r * 2.1, y: c.y + r * 0.7),
+                     control1: CGPoint(x: c.x + r * 1.0, y: c.y + r * 1.35),
+                     control2: CGPoint(x: c.x + r * 1.7, y: c.y + r * 1.15))
+        ctx.strokePath()
+        // The ball.
+        let ball = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
+        ctx.setFillColor(rgb(0xEE6F86).cgColor)
+        ctx.fillEllipse(in: ball)
+        ctx.saveGState()
+        ctx.addEllipse(in: ball)
+        ctx.clip()
+        ctx.setStrokeColor(rgb(0xC2415E).cgColor)
+        ctx.setLineWidth(1.25)
+        for (angle, count) in [(spin, 4), (spin + 1.25, 3)] as [(CGFloat, Int)] {
+            ctx.saveGState()
+            ctx.translateBy(x: c.x, y: c.y)
+            ctx.rotate(by: angle)
+            for i in 0..<count {   // wound strands: arcs across the ball
+                let off = (CGFloat(i) - CGFloat(count - 1) / 2) * r * 0.48
+                ctx.move(to: CGPoint(x: -r * 1.1, y: off))
+                ctx.addQuadCurve(to: CGPoint(x: r * 1.1, y: off), control: CGPoint(x: 0, y: off - r * 0.55))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        ctx.restoreGState()
+        ctx.setStrokeColor(rgb(0xB23A55).cgColor)
+        ctx.setLineWidth(1.2)
+        ctx.strokeEllipse(in: ball)
+        // A soft highlight.
+        ctx.setStrokeColor(NSColor(white: 1, alpha: 0.45).cgColor)
+        ctx.setLineWidth(1.6)
+        ctx.addArc(center: c, radius: r * 0.68, startAngle: .pi * 1.08, endAngle: .pi * 1.42, clockwise: false)
+        ctx.strokePath()
         ctx.restoreGState()
     }
 

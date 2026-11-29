@@ -217,7 +217,7 @@ public:
     static constexpr double GrumpyDuration = 10.0;
     /// Seconds of grumpiness each second of petting takes away (on top of time passing).
     static constexpr double GrumpyPetCalming = 2.0;
-    /// 0…1: how much wider the tail lashes (the last warning).
+    /// 0…1: how hard the tail lashes (about half for the warning, all of it for the last warning).
     float tailLash = 0.0f;
     /// 0…1: flattened ears, narrowed eyes and the 💢.
     float angerLevel = 0.0f;
@@ -225,10 +225,36 @@ public:
     float tailTuck = 0.0f;
     bool isGrumpy() const { return nowSeconds() < grumpyUntil_; }
 
+    // Idle life (same as macOS). While you're away the cat sometimes plays with a ball of yarn before it dozes
+    // off (at most once per idle stretch; it dozes off 45 s after the game, as after your last input). After
+    // 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a minute (maybe the
+    // yarn again) and dozes off again. Any key, mouse move or petting ends all of it at once.
+    static constexpr double NapWakeMin = 1800.0, NapWakeMax = 2400.0;
+    static constexpr double WakeUpDuration = 3.5;       // stretch, then yawn, then eyes open
+    static constexpr double LookAroundDuration = 60.0;
+    static constexpr float YarnChanceWhenIdle = 0.4f, YarnChanceAfterNap = 0.5f;
+    static constexpr float YarnRadius = 10.5f, YarnY = 230.0f, YarnOffstageX = 378.0f, YarnPlayDuration = 7.7f;
+    struct YarnBall {
+        bool active = false;
+        float x = YarnOffstageX;
+        float spin = 0.0f;          // radians, from rolling
+        float age = 0.0f;
+        bool escaping = false;      // you came back: it rolls away
+        float escapeFrom = 0.0f, escapeAge = 0.0f;
+        bool demo = false;
+    };
+    YarnBall yarn;
+    /// 0…1 poses of the wake-up, and of playing (the tail lifts out of the batting paw's way).
+    float stretchLevel = 0.0f, yawnLevel = 0.0f, playLevel = 0.0f;
+    bool isYawning() const { return yawnLevel > 0.3f; }
+    bool isPlayingYarn() const { return yarn.active && !yarn.escaping; }
+    /// Set by the app: a Claude Code or break bubble is on screen (no yarn then).
+    bool bubblesShowing = false;
+
     float effectiveEyeClosure() const {
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
         float sleepClose = sleepiness * 0.92f;
-        return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, std::max(sleepClose, angerLevel * 0.42f))));
+        return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, std::max(std::max(sleepClose, wakeDrowsy_ * 0.92f), angerLevel * 0.42f))));
     }
 
     bool isHappyClosedEyes() const { return petHeadIntensity > 0.45f || isCheering(); }
@@ -275,6 +301,21 @@ public:
     /// Headphones "connected" and music playing for a moment: the AirPods go in, stay for 3 seconds, and
     /// come out again (unless real headphones are connected).
     void demoEarbuds() { demoEarbudsUntil_ = nowSeconds() + EarbudPutOnDuration + 3.0; }
+
+    /// A ball of yarn rolls in now.
+    void demoYarn(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        sleepiness = 0.0f;
+        startYarn(now, true);
+    }
+
+    /// A quick nap, then the cat wakes up (stretch and yawn) and looks around for a few seconds.
+    void demoWakeUp(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        yarn = YarnBall();
+        demoNapUntil_ = now + 1.8;
+        idleDemoUntil_ = demoNapUntil_ + WakeUpDuration + 5.0;
+    }
 
     /// As if the tail were touched for 3 seconds: warning, last warning, then grumpy.
     void demoGrumpyTail(double at = -1.0) {
@@ -609,9 +650,14 @@ public:
         double lastAny = std::max(engine.lastKeyActivityTime, std::max(engine.lastMouseMoveTime, lastPetTime_));
         double idleSec = lastAny > 0.0 ? (now - lastAny) : 0.0;
         if (!activeKeys.empty()) mosquitoDemoSleepUntil_ = 0.0;   // typing ends the menu demo
-        bool demoSleep = now < mosquitoDemoSleepUntil_;
-        if ((activeKeys.empty() && idleSec > 45.0) || demoSleep) {
-            float targetSleep = demoSleep ? 1.0f : std::min(1.0f, (float)((idleSec - 45.0) / 35.0));
+        updateIdleLife(now, dt, lastAny, !activeKeys.empty());
+        bool demoSleep = now < mosquitoDemoSleepUntil_ || now < demoNapUntil_;
+        // Dozing starts 45 s after the last input or the last game of yarn (playing resets the clock), and not
+        // before the cat is done waking up.
+        double dozeFrom = std::max(lastAny + 45.0, std::max(awakeUntil_, std::max(yarnEnd_ > 0.0 ? yarnEnd_ + 45.0 : 0.0,
+                                                                                  yarn.active ? now + 1.0 : 0.0)));
+        if ((activeKeys.empty() && lastAny > 0.0 && now > dozeFrom) || demoSleep) {
+            float targetSleep = demoSleep ? 1.0f : std::min(1.0f, (float)((now - dozeFrom) / 35.0));
             sleepiness += (targetSleep - sleepiness) * dt * (demoSleep ? 3.0f : 1.5f);
             if (sleepiness > 0.8f) {
                 sleepZCooldown_ -= dt;
@@ -623,7 +669,7 @@ public:
         } else {
             sleepiness = std::max(0.0f, sleepiness - dt * 5.0f);
         }
-        updateMosquito(now, dt, !demoSleep && (idleSec < 45.0 || !activeKeys.empty()), settings);
+        updateMosquito(now, dt, !demoSleep && (idleSec < 45.0 || !activeKeys.empty() || now < awakeUntil_), settings);
 
         updateEarbudPhase(now, dt, settings);
 
@@ -763,6 +809,7 @@ public:
 
         updateClaudeReactions(now, dt);
         applyMosquitoSwat();
+        applyIdleLifePaws();
 
         if (footKey != PhysicalKey::None) {
             hindFoot.setTarget(KeyboardLayout::canvasPointForKey(footKey));
@@ -797,6 +844,16 @@ public:
         headOffsetY.target = (leftPawTyping || rightPawTyping) ? 3.5f : (sleepiness * 5.0f + hunt * 10.5f);
         earFold.target = std::max(petHeadIntensity * 0.7f, petBodyIntensity * 0.45f) + sleepiness * 0.25f - hunt * 0.18f;
         earTwitch.target = 0.0f;
+        if (stretchLevel > 0.001f || yawnLevel > 0.001f) {   // waking up: stretch low, then sit up for the yawn
+            bodySquash.target -= 0.08f * stretchLevel;
+            headOffsetY.target += 10.0f * stretchLevel - 4.0f * yawnLevel;
+            earFold.target += 0.12f * stretchLevel + 0.3f * yawnLevel;
+        }
+        if (isPlayingYarn()) {   // lean toward the ball, ears forward
+            bodyShiftX.target = 7.0f;
+            bodyTilt.target = 0.05f;
+            earFold.target -= 0.12f;
+        }
 
         bodyShiftX.step(dt, 140.0f, 18.0f);
         bodyTilt.step(dt, 140.0f, 18.0f);
@@ -854,6 +911,18 @@ public:
             headYaw.target = mosquitoLook.x;
             headPitch.target = mosquitoLook.y;
         }
+        // Idle life: watching the ball of yarn, or looking around after a nap.
+        Pt idleLookTarget = { 0.0f, 0.0f };
+        bool hasIdleLook = !followsMosquito && !facesViewer && idleLook(now, eyeOrigin, idleLookTarget);
+        if (hasIdleLook) {
+            headYaw.target = idleLookTarget.x;
+            headPitch.target = idleLookTarget.y;
+        }
+        if (stretchLevel > 0.001f || yawnLevel > 0.001f || wakeDrowsy_ > 0.001f) {
+            // Waking up: head low for the stretch, thrown back for the yawn.
+            headYaw.target = 0.0f;
+            headPitch.target = 0.4f * stretchLevel - 0.45f * yawnLevel + 0.25f * wakeDrowsy_ * (1.0f - stretchLevel) * (1.0f - yawnLevel);
+        }
         float headStiff = 88.0f + hunt * 75.0f;
         float headDamp  = 14.5f + hunt * 4.5f;
         headYaw.step(dt, headStiff, headDamp);
@@ -864,7 +933,8 @@ public:
         }
         headTilt.step(dt, 130.0f, 16.0f);
 
-        eyeGaze.setTarget(followsMosquito ? mosquitoLook : facesViewer ? Pt{ 0.0f, -0.05f } : Pt{ lookX * 0.88f, lookY * 0.85f });
+        eyeGaze.setTarget(followsMosquito ? mosquitoLook : facesViewer ? Pt{ 0.0f, -0.05f }
+                          : hasIdleLook ? Pt{ idleLookTarget.x * 0.9f, idleLookTarget.y * 0.85f } : Pt{ lookX * 0.88f, lookY * 0.85f });
         eyeGaze.step(dt, 210.0f + hunt * 80.0f, 21.0f);
 
         if (hindFootActive.value > 0.3f) {
@@ -873,6 +943,7 @@ public:
             pupilScale.target = 1.0f;
         }
         if (facesViewer) pupilScale.target = 1.18f;   // big hopeful eyes
+        if (isPlayingYarn()) pupilScale.target = 1.28f;  // playful
         pupilScale.step(dt, 150.0f, 18.0f);
 
         // 6. Blinking (no blinking during locked-on hunting!)
@@ -895,7 +966,8 @@ public:
         float kpmBoost = std::min(2.4f, (float)engine.currentKPM() / 160.0f);
         float petBoost = std::max(petHeadIntensity, petBodyIntensity) * 1.4f;
         float warningBoost = tailWarning_ == 2 ? 14.0f : tailWarning_ == 1 ? 6.5f : 0.0f;   // stop touching my tail!
-        float tailSpeed = 1.85f + kpmBoost + petBoost + hunt * 2.8f + warningBoost - sleepiness * 1.1f;
+        float playBoost = isPlayingYarn() ? 2.2f : 0.0f;
+        float tailSpeed = 1.85f + kpmBoost + petBoost + hunt * 2.8f + warningBoost + playBoost - sleepiness * 1.1f;
         tailPhase += dt * tailSpeed;
 
         // 8. Keycap glow decay
@@ -958,6 +1030,18 @@ private:
     double demoTailUntil_ = 0.0;
     double grumpyUntil_ = 0.0;
     int tailWarning_ = 0;           // 0 calm, 1 warning (faster flicks), 2 last warning (even faster, wider)
+    float wakeDrowsy_ = 0.0f;       // eyes still shut while waking up
+    double idleSince_ = -1.0;       // the last activity time of this idle stretch
+    double napSince_ = 0.0;         // fully asleep since (0 = not asleep)
+    double napWakeAt_ = 0.0;
+    double wakeStart_ = -100.0;
+    double awakeUntil_ = 0.0;       // idle but awake (waking up, looking around) until
+    double yarnAt_ = 0.0;           // when the yarn rolls in this stretch (0 = not this time)
+    double yarnEnd_ = 0.0;
+    double idleDemoUntil_ = 0.0;    // a Settings demo: moving the mouse doesn't end it
+    double demoNapUntil_ = 0.0;
+    Pt lookAroundTarget_ = { 0.0f, 0.0f };
+    double nextLookChange_ = 0.0;
     double earbudPhaseStart_ = 0.0;
     float musicNoteCooldown_ = 0.6f;
     double lastPetTime_ = 0.0;
@@ -1002,6 +1086,175 @@ private:
         swatStart_ = -1.0f;
     }
 
+    void startYarn(double now, bool demo) {
+        yarn = YarnBall();
+        yarn.active = true;
+        yarn.demo = demo;
+        yarnEnd_ = now + YarnPlayDuration;
+        if (demo) idleDemoUntil_ = std::max(idleDemoUntil_, yarnEnd_);
+    }
+
+    void startWakeUp(double now, double lookAround) {
+        wakeStart_ = now;
+        awakeUntil_ = now + WakeUpDuration + lookAround;
+        napSince_ = 0.0;
+        nextLookChange_ = now + WakeUpDuration;
+        earTwitch.velocity += 20.0f;
+        if (lookAround > 20.0 && randRange(0.0f, 1.0f) < YarnChanceAfterNap)
+            yarnAt_ = now + WakeUpDuration + randRange(10.0f, (float)std::min(40.0, lookAround - 10.0));
+    }
+
+    /// Any input: a new idle stretch starts. The yarn rolls away and the nap clock starts over.
+    void resetIdleLife(double lastActivity) {
+        idleSince_ = lastActivity;
+        napSince_ = 0.0;
+        awakeUntil_ = 0.0;
+        wakeStart_ = -100.0;
+        yarnEnd_ = 0.0;
+        yarnAt_ = randRange(0.0f, 1.0f) < YarnChanceWhenIdle ? lastActivity + randRange(15.0f, 28.0f) : 0.0;
+        if (yarn.active && !yarn.escaping) {
+            yarn.escaping = true;
+            yarn.escapeFrom = yarn.x;
+            yarn.escapeAge = 0.0f;
+        }
+    }
+
+    bool yarnBlocked() const {
+        return wantsAttention || bubblesShowing || isCheering() || isGrumpy() || isEarbudGesture() || mosquito.active
+            || sleepiness > 0.3f || angerLevel > 0.05f;
+    }
+
+    /// Sleep, waking up and the yarn.
+    void updateIdleLife(double now, float dt, double lastActivity, bool keysDown) {
+        bool demo = now < idleDemoUntil_ && !keysDown;
+        if (lastActivity != idleSince_ && !demo) resetIdleLife(lastActivity);
+        if (keysDown) { idleDemoUntil_ = 0.0; demoNapUntil_ = 0.0; }
+
+        // The demo nap ends with a wake-up.
+        if (demoNapUntil_ > 0.0 && now >= demoNapUntil_) {
+            demoNapUntil_ = 0.0;
+            startWakeUp(now, 5.0);
+        }
+        // A long nap ends with a wake-up.
+        if (sleepiness > 0.9f && demoNapUntil_ == 0.0 && now >= mosquitoDemoSleepUntil_ && !mosquito.active) {
+            if (napSince_ == 0.0) {
+                napSince_ = now;
+                napWakeAt_ = now + (double)randRange((float)NapWakeMin, (float)NapWakeMax);
+            } else if (now >= napWakeAt_) {
+                startWakeUp(now, LookAroundDuration);
+            }
+        }
+        // Time for the yarn?
+        if (yarnAt_ > 0.0 && now >= yarnAt_) {
+            yarnAt_ = 0.0;
+            if (!yarn.active && !yarnBlocked()) startYarn(now, false);
+        }
+
+        // Wake-up poses.
+        float wt = (float)(now - wakeStart_);
+        if (wt >= 0.0f && wt < (float)WakeUpDuration + 0.5f) {
+            stretchLevel = smoothstep(0.2f, 0.75f, wt) * (1.0f - smoothstep(1.35f, 1.9f, wt));
+            yawnLevel = smoothstep(1.45f, 1.95f, wt) * (1.0f - smoothstep(2.75f, 3.25f, wt));
+            wakeDrowsy_ = 1.0f - smoothstep(3.0f, 3.5f, wt);
+        } else {
+            stretchLevel = yawnLevel = wakeDrowsy_ = 0.0f;
+        }
+
+        // The ball rolls along its script, or away when you're back.
+        if (yarn.active) {
+            yarn.age += dt;
+            float oldX = yarn.x;
+            if (yarn.escaping) {
+                yarn.escapeAge += dt;
+                float u = std::min(1.0f, yarn.escapeAge / 0.8f);
+                yarn.x = yarn.escapeFrom + (YarnOffstageX + 4.0f - yarn.escapeFrom) * u * u;
+            } else {
+                yarn.x = yarnScriptX(yarn.age);
+            }
+            yarn.spin += (yarn.x - oldX) / YarnRadius;
+            bool done = yarn.escaping ? yarn.escapeAge >= 0.8f : yarn.age >= YarnPlayDuration;
+            if (done) { yarn.active = false; yarnEnd_ = std::min(yarnEnd_, now); }
+        }
+        playLevel += ((isPlayingYarn() ? 1.0f : 0.0f) - playLevel) * std::min(1.0f, dt * 4.0f);
+    }
+
+public:
+    /// The ball's script: rolls in, bat, hooked back, bat, hooked back, one big bat and it rolls away.
+    static float yarnScriptX(float age) {
+        struct Move { float from, to, x0, x1; };
+        static const Move moves[] = {
+            { 0.0f, 1.0f, YarnOffstageX, 268.0f }, { 1.6f, 2.2f, 268.0f, 290.0f }, { 3.0f, 3.4f, 290.0f, 268.0f },
+            { 4.2f, 4.8f, 268.0f, 288.0f }, { 5.6f, 6.0f, 288.0f, 268.0f }, { 6.6f, 7.6f, 268.0f, YarnOffstageX + 4.0f },
+        };
+        float x = YarnOffstageX;
+        for (const Move& m : moves) {
+            if (age < m.from) break;
+            float u = std::min(1.0f, (age - m.from) / (m.to - m.from));
+            bool last = m.x1 > YarnOffstageX;
+            float eased = last ? u * u * (3.0f - 2.0f * u) : 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);   // the last roll speeds up and away
+            x = m.x0 + (m.x1 - m.x0) * eased;
+        }
+        return x;
+    }
+
+private:
+    /// Where the right paw should be while playing (false = its usual place).
+    bool yarnPawTarget(Pt& out) const {
+        if (!isPlayingYarn()) return false;
+        struct Key { float t; bool rest; Pt p; };
+        static const Key keys[] = {
+            { 0.0f, true, {} }, { 1.44f, true, {} }, { 1.6f, false, { 254.0f, 229.0f } }, { 1.9f, true, {} },
+            { 2.75f, true, {} }, { 3.0f, false, { 293.0f, 221.0f } }, { 3.4f, false, { 271.0f, 222.0f } }, { 3.7f, true, {} },
+            { 4.04f, true, {} }, { 4.2f, false, { 254.0f, 229.0f } }, { 4.5f, true, {} },
+            { 5.35f, true, {} }, { 5.6f, false, { 291.0f, 221.0f } }, { 6.0f, false, { 271.0f, 222.0f } }, { 6.3f, true, {} },
+            { 6.44f, true, {} }, { 6.6f, false, { 254.0f, 228.0f } }, { 6.95f, true, {} },
+        };
+        const int n = (int)(sizeof(keys) / sizeof(keys[0]));
+        float t = yarn.age;
+        int i = -1;
+        for (int k = 0; k < n; ++k) if (keys[k].t <= t) i = k;
+        if (i < 0 || i + 1 >= n) return false;
+        const Key& a = keys[i];
+        const Key& b = keys[i + 1];
+        if (a.rest && b.rest) return false;
+        Pt pa = a.rest ? RightPawRest : a.p, pb = b.rest ? RightPawRest : b.p;
+        float u = smoothstep(0.0f, 1.0f, (t - a.t) / (b.t - a.t));
+        out = { pa.x + (pb.x - pa.x) * u, pa.y + (pb.y - pa.y) * u };
+        return true;
+    }
+
+    /// Looking at the ball, or around the room after waking up (false = the usual cursor/key look).
+    bool idleLook(double now, Pt eyeOrigin, Pt& out) {
+        if (isPlayingYarn() && yarn.x < YarnOffstageX - 6.0f) {
+            out = { std::clamp((yarn.x - eyeOrigin.x) / 95.0f, -1.0f, 1.0f), std::clamp((YarnY - eyeOrigin.y) / 110.0f, -1.0f, 1.0f) };
+            return true;
+        }
+        bool lookingAround = now >= wakeStart_ + WakeUpDuration - 0.2 && now < awakeUntil_;
+        if (!lookingAround) return false;
+        if (now >= nextLookChange_) {
+            lookAroundTarget_ = { randRange(-0.8f, 0.8f), randRange(-0.35f, 0.25f) };
+            nextLookChange_ = now + randRange(2.2f, 4.5f);
+            earTwitch.velocity += randRange(-14.0f, 14.0f);
+        }
+        out = lookAroundTarget_;
+        return true;
+    }
+
+    /// Stretching paws reach forward over the keys; while playing, the right paw bats the ball.
+    void applyIdleLifePaws() {
+        if (isEarbudGesture()) return;
+        if (stretchLevel > 0.001f && !leftPawTyping && !rightPawTyping) {
+            auto reach = [&](Pt rest, Pt far) {
+                return Pt{ rest.x + (far.x - rest.x) * stretchLevel, rest.y + (far.y - rest.y) * stretchLevel };
+            };
+            leftPaw.setTarget(reach(LeftPawRest, { 147.0f, 262.0f }));
+            rightPaw.setTarget(reach(RightPawRest, { 221.0f, 262.0f }));
+            leftPawOnMouse = false;
+        }
+        Pt p;
+        if (!rightPawTyping && !wantsAttention && yarnPawTarget(p)) rightPaw.setTarget(p);
+    }
+
     void updateGrumpyTail(double now, float dt) {
         if (now < demoTailUntil_) lastTailTouch_ = now;
         bool touching = tailTouchStart_ > 0.0 && now - lastTailTouch_ <= PetStrokeGap;
@@ -1015,7 +1268,7 @@ private:
         }
         bool grumpy = now < grumpyUntil_;
         tailWarning_ = touching && !grumpy ? (held >= GrumpyLastWarningAfter ? 2 : 1) : 0;
-        tailLash += ((tailWarning_ == 2 ? 1.0f : 0.0f) - tailLash) * std::min(1.0f, dt * 6.0f);
+        tailLash += ((tailWarning_ == 2 ? 1.0f : tailWarning_ == 1 ? 0.45f : 0.0f) - tailLash) * std::min(1.0f, dt * 6.0f);
         float annoyed = grumpy ? 1.0f : std::clamp((float)((held - GrumpyAnnoyedAfter) / 0.4), 0.0f, 1.0f);
         angerLevel += (annoyed - angerLevel) * std::min(1.0f, dt * 8.0f);
         tailTuck = grumpy ? std::min(1.0f, tailTuck + dt * 2.5f) : std::max(0.0f, tailTuck - dt * 2.0f);

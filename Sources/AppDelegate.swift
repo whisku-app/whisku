@@ -229,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let breaks = BreakReminderCenter.shared
             breaks.step()
             self.overlayWindow.catView.physics.wantsAttention = claude.needsAttention || breaks.isWaving
+            self.overlayWindow.catView.physics.bubblesShowing = !claude.alerts.isEmpty || breaks.isShowingBubble
             if self.isPetVisible {
                 let view = self.overlayWindow.catView
                 view.physics.step(dt: dt, windowFrameInScreen: self.overlayWindow.frame)

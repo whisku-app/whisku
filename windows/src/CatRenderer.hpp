@@ -88,6 +88,9 @@ public:
             drawHindFoot(g, seatX, seatY, physics, settings.coatTheme);
         }
 
+        // 6b. The ball of yarn beside the cat (under the batting paw)
+        if (physics.yarn.active) drawYarnBall(g, { physics.yarn.x, CatPhysics::YarnY }, physics.yarn.spin);
+
         // 7. 2.5D Eyes & Whiskers
         drawHeadFeatures(g, headCenter, physics, settings.eyeTheme, settings.coatTheme);
 
@@ -449,14 +452,21 @@ public:
         float seatY = CatPhysics::SeatAnchor.y;
         float p = physics.tailPhase;
         float hunt = std::clamp(physics.huntIntensity.value, 0.0f, 1.0f);
-        float lash = physics.tailLash;   // the last warning before it gets grumpy: wider lashes
-        float wag1 = std::sin(p) * (8.0f + hunt * 5.5f + lash * 7.0f);
-        float wag2 = std::cos(p * 1.3f) * (6.0f + hunt * 4.5f + lash * 5.0f);
+        float wag1 = std::sin(p) * (8.0f + hunt * 5.5f);
+        float wag2 = std::cos(p * 1.3f) * (6.0f + hunt * 4.5f);
+        // Its tail touched: lashing. The movement starts at the base and runs out to the tip (each part a
+        // little later and wider), so the tail bends a little instead of swinging stiffly. The same motion for
+        // both warnings: about half as hard at first, faster and wider for the last warning.
+        float lash = physics.tailLash;
+        float lash1 = std::sin(p) * lash * 3.0f;
+        float lash2 = std::sin(p - 0.6f) * lash * 7.0f, lash2x = std::cos(p - 0.6f) * lash * 2.5f;
+        float lash3 = std::sin(p - 1.2f) * lash * 10.0f, lash3x = std::cos(p - 1.2f) * lash * 4.0f;
         float huntDrop = hunt * 14.0f;   // the tail drops lower and swishes tautly when hunting
+        float lift = physics.playLevel * 18.0f;   // playing with the yarn: the tail goes up, out of the paw's way
         return { PointF(seatX + 34.0f, seatY - 6.0f),
-                 PointF(seatX + 64.0f, seatY + 2.0f + wag1 * 0.35f + huntDrop * 0.4f),
-                 PointF(seatX + 66.0f + wag2 * 0.4f, seatY - 26.0f + wag1 * 0.7f + huntDrop),
-                 PointF(seatX + 91.0f + wag2 * 0.5f, seatY - 30.0f + wag1 * 0.85f + huntDrop) };
+                 PointF(seatX + 64.0f, seatY + 2.0f + wag1 * 0.35f + huntDrop * 0.4f - lift + lash1),
+                 PointF(seatX + 66.0f + wag2 * 0.4f + lash2x, seatY - 26.0f + wag1 * 0.7f + huntDrop - lift + lash2),
+                 PointF(seatX + 91.0f + wag2 * 0.5f + lash3x, seatY - 30.0f + wag1 * 0.85f + huntDrop - lift * 0.8f + lash3) };
     }
 
     static Gdiplus::PointF bezierPoint(const TailCurve& c, float t) {
@@ -471,6 +481,71 @@ public:
         Gdiplus::PointF p01 = lerp(c.root, c.c1), p12 = lerp(c.c1, c.c2), p23 = lerp(c.c2, c.tip);
         Gdiplus::PointF p012 = lerp(p01, p12), p123 = lerp(p12, p23);
         return { c.root, p01, p012, lerp(p012, p123) };
+    }
+
+    /// A ball of rose yarn: wound strands that turn as it rolls, a loose end on the desk, a soft shadow.
+    static void drawYarnBall(Gdiplus::Graphics& g, Pt c, float spin) {
+        using namespace Gdiplus;
+        float r = CatPhysics::YarnRadius;
+        SolidBrush shadow(Color(33, 0, 0, 0));
+        g.FillEllipse(&shadow, c.x - r * 0.95f, c.y + r - 2.2f, r * 1.9f, 4.4f);
+        Pen strand(rgb(0xD9506C), 1.6f);   // the loose end trailing on the desk
+        strand.SetStartCap(LineCapRound); strand.SetEndCap(LineCapRound);
+        g.DrawBezier(&strand, PointF(c.x + r * 0.55f, c.y + r * 0.8f), PointF(c.x + r * 1.0f, c.y + r * 1.35f),
+                     PointF(c.x + r * 1.7f, c.y + r * 1.15f), PointF(c.x + r * 2.1f, c.y + r * 0.7f));
+        SolidBrush fill(rgb(0xEE6F86));
+        g.FillEllipse(&fill, c.x - r, c.y - r, r * 2.0f, r * 2.0f);
+        GraphicsState st = g.Save();
+        GraphicsPath clip;
+        clip.AddEllipse(c.x - r, c.y - r, r * 2.0f, r * 2.0f);
+        g.SetClip(&clip, CombineModeIntersect);
+        Pen wound(rgb(0xC2415E), 1.25f);
+        const float angles[2] = { spin, spin + 1.25f };
+        const int counts[2] = { 4, 3 };
+        for (int k = 0; k < 2; ++k) {
+            GraphicsState inner = g.Save();
+            g.TranslateTransform(c.x, c.y);
+            g.RotateTransform(angles[k] * RadToDeg);
+            for (int i = 0; i < counts[k]; ++i) {   // wound strands: arcs across the ball
+                float off = (i - (counts[k] - 1) / 2.0f) * r * 0.48f;
+                GraphicsPath arc;
+                addQuadBezier(arc, { -r * 1.1f, off }, { 0.0f, off - r * 0.55f }, { r * 1.1f, off });
+                g.DrawPath(&wound, &arc);
+            }
+            g.Restore(inner);
+        }
+        g.Restore(st);
+        Pen outline(rgb(0xB23A55), 1.2f);
+        g.DrawEllipse(&outline, c.x - r, c.y - r, r * 2.0f, r * 2.0f);
+        Pen shine(Color(115, 255, 255, 255), 1.6f);   // a soft highlight
+        float hr = r * 0.68f;
+        g.DrawArc(&shine, c.x - hr, c.y - hr, hr * 2.0f, hr * 2.0f, 194.4f, 61.2f);
+    }
+
+    /// The open mouth of a yawn: a rounded dark-rose opening with a pink tongue and two little fangs.
+    static void drawYawnMouth(Gdiplus::Graphics& g, float yawRad, float pitchRad, float open) {
+        using namespace Gdiplus;
+        Pt top = projectHead3D(0.0f, 13.0f, 29.0f, yawRad, pitchRad);
+        float w = (8.0f + 9.0f * open) * std::max(0.7f, std::cos(yawRad));
+        float h = (2.0f + 19.0f * open) * std::max(0.75f, std::cos(pitchRad));
+        RectF mouth(top.x - w / 2.0f, top.y, w, h);
+        SolidBrush dark(rgb(0x7A2436));
+        g.FillEllipse(&dark, mouth);
+        GraphicsState st = g.Save();
+        GraphicsPath clip;
+        clip.AddEllipse(mouth);
+        g.SetClip(&clip, CombineModeIntersect);
+        SolidBrush tongue(rgb(0xF08FA4));
+        g.FillEllipse(&tongue, mouth.X + w / 2.0f - w * 0.36f, mouth.Y + h - h * 0.42f, w * 0.72f, h * 0.6f);
+        if (open > 0.4f) {   // fangs
+            SolidBrush white(Color(255, 255, 255, 255));
+            for (float side : { -1.0f, 1.0f }) {
+                float fx = mouth.X + w / 2.0f + side * w * 0.27f;
+                PointF fang[3] = { PointF(fx - 1.6f, mouth.Y), PointF(fx + 1.6f, mouth.Y), PointF(fx, mouth.Y + 3.6f * open) };
+                g.FillPolygon(&white, fang, 3);
+            }
+        }
+        g.Restore(st);
     }
 
     /// The 💢 anger mark, drawn as four small red curved strokes (no emoji font needed).
@@ -705,6 +780,7 @@ private:
 
         drawEye3D(g, true, yawRad, pitchRad, physics, eyeTheme, coat);
         drawEye3D(g, false, yawRad, pitchRad, physics, eyeTheme, coat);
+        if (physics.yawnLevel > 0.02f) drawYawnMouth(g, yawRad, pitchRad, physics.yawnLevel);   // a big yawn after a nap
         drawWhiskers3D(g, yawRad, pitchRad, physics, coat);
         g.Restore(st);
     }
@@ -722,6 +798,19 @@ private:
         GraphicsState st = g.Save();
         g.TranslateTransform(proj.x, proj.y);
         g.ScaleTransform(foreX, foreY);
+
+        // Mode 0: squeezed shut for a big yawn: > <
+        if (physics.isYawning()) {
+            float inward = -sign;   // toward the nose
+            // Amber lines would vanish on a tabby face: dark lines there.
+            Color lineCol = coat == CatCoatTheme::OrangeWhite ? rgb(0x6B4426) : coat == CatCoatTheme::Shorthair ? rgb(0x45484A) : eyeCol;
+            Pen p(lineCol, 2.6f);
+            p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); p.SetLineJoin(LineJoinRound);
+            PointF pts[3] = { PointF(-inward * 8.5f, -5.0f), PointF(inward * 6.5f, 0.5f), PointF(-inward * 8.5f, 5.5f) };
+            g.DrawLines(&p, pts, 3);
+            g.Restore(st);
+            return;
+        }
 
         // Mode 1: Happy closed glowing curved line eyes (petting head!)
         if (physics.isHappyClosedEyes()) {

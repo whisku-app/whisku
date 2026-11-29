@@ -295,6 +295,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 case "foot": physics.demoFoot()
                 case "pet": physics.demoPetting()
                 case "earbuds": physics.demoEarbuds()
+                case "grumpy": physics.demoGrumpyTail()
+                case "yarn": physics.demoYarn()
+                case "wake": physics.demoWakeUp()
                 default: app.runMosquitoDemo()
                 }
                 if let folder = info["snap"] as? String, let number = app.overlayWindow?.windowNumber {
@@ -641,6 +644,8 @@ private struct FunTab: View {
                 habit(tr("连接耳机时戴上 AirPods 🎧", "Wears AirPods with headphones 🎧")) { physics?.demoEarbuds() }
                 habit(tr("睡着时会有蚊子来捣乱 🦟", "A mosquito visits while it sleeps 🦟")) { model.app?.runMosquitoDemo() }
                 habit(tr("一直摸它的尾巴会生气 💢", "Gets grumpy if you keep touching its tail 💢")) { physics?.demoGrumpyTail() }
+                habit(tr("你不在时，偶尔玩毛线球 🧶", "Plays with a ball of yarn while you're away 🧶")) { physics?.demoYarn() }
+                habit(tr("睡 30–40 分钟后醒来，伸懒腰、打哈欠", "Wakes up after a 30–40 minute nap: stretches and yawns")) { physics?.demoWakeUp() }
             }
         }
     }

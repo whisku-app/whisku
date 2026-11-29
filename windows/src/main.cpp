@@ -1769,6 +1769,7 @@ void tickAndRender(AppState& app) {
         double t = breaks::clock();
         app.breaks.step(cursor, t);
         app.physics.wantsAttention = app.claude.needsAttention() || app.breaks.isWaving(t);
+        app.physics.bubblesShowing = !app.claude.alerts.empty() || app.breaks.isShowingBubble();
     }
     app.physics.step(dt, wr, app.input, app.settings);
     if (!physicsLooksSane(app.physics)) {
@@ -2426,6 +2427,40 @@ int renderPreviewSheet(const std::wstring& outPath) {
         double end = nowSeconds() + 6.0;
         while ((p.tailTuck < 1.0f || p.angerLevel < 0.98f) && nowSeconds() < end) { p.step(1.0f / 60.0f, rect, eng, st); Sleep(16); }
         snap(p, st, L"grumpy, tail tucked");
+    }
+    {   // Ball of yarn: rolling in, a bat, hooked back, the big bat
+        CatPhysics p; InputEngine eng = feed();
+        eng.lastMouseMoveTime = nowSeconds() - 10;
+        run(p, eng, st, 0.3, nullptr);
+        p.demoYarn();
+        auto runUntilAge = [&](float age) {
+            double end = nowSeconds() + 15.0;
+            while (p.yarn.active && p.yarn.age < age && nowSeconds() < end) { p.step(1.0f / 60.0f, rect, eng, st); Sleep(16); }
+        };
+        for (float age : { 0.5f, 1.6f, 3.15f, 6.62f }) {
+            runUntilAge(age);
+            snap(p, st, L"yarn " + std::to_wstring(age).substr(0, 4) + L" s");
+        }
+    }
+    {   // Waking up: stretch and yawn (black, Siamese, orange tabby)
+        for (CatCoatTheme coat : { CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::OrangeWhite }) {
+            CatSettings cs = st; cs.coatTheme = coat;
+            cs.eyeTheme = coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue : coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse : EyeColorTheme::SoftAmber;
+            CatPhysics p; InputEngine eng = feed();
+            eng.lastMouseMoveTime = nowSeconds() - 10;
+            run(p, eng, cs, 0.2, nullptr);
+            p.demoWakeUp();
+            auto runUntil = [&](std::function<bool()> done) {
+                double end = nowSeconds() + 10.0;
+                while (!done() && nowSeconds() < end) { p.step(1.0f / 60.0f, rect, eng, cs); Sleep(16); }
+            };
+            if (coat == CatCoatTheme::ClassicBlack) {
+                runUntil([&] { return p.stretchLevel > 0.97f; });
+                snap(p, cs, L"wake-up: stretch");
+            }
+            runUntil([&] { return p.yawnLevel > 0.97f; });
+            snap(p, cs, L"wake-up: yawn");
+        }
     }
 
     const int cols = 4, labelH = 28;
@@ -3240,6 +3275,8 @@ int runSettingsSelfTest() {
         SendMessageW(GetDlgItem(w, ui::IdDemoPet), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoEarbuds), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoGrumpy), BM_CLICK, 0, 0);
+        SendMessageW(GetDlgItem(w, ui::IdDemoYarn), BM_CLICK, 0, 0);
+        SendMessageW(GetDlgItem(w, ui::IdDemoWake), BM_CLICK, 0, 0);
         app.settings.saveToRegistry();
         CatSettings loaded;
         loaded.footEasterEgg = loaded.petInteraction = loaded.earbudAnimation = loaded.mosquitoVisits = false;
@@ -3269,9 +3306,10 @@ int runSettingsSelfTest() {
             double start = nowSeconds();
             p.demoGrumpyTail();
             runFor(start + 1.0 - nowSeconds(), nullptr);
-            check(p.angerLevel < 0.1f && p.tailLash < 0.1f && !p.isGrumpy(), "Grumpy: at 1 s only the tail flicks faster");
+            check(p.angerLevel < 0.1f && p.tailLash > 0.3f && p.tailLash < 0.6f && !p.isGrumpy(),
+                  "Grumpy: at 1 s only the tail flicks faster (half-strength lashing)");
             runFor(start + 2.6 - nowSeconds(), nullptr);
-            check(p.angerLevel > 0.6f && p.tailLash > 0.6f && !p.isGrumpy(),
+            check(p.angerLevel > 0.6f && p.tailLash > 0.8f && !p.isGrumpy(),
                   "Grumpy: at 2.6 s the ears flatten, the eyes narrow, the anger mark shows and the tail lashes wider");
             runFor(start + 3.8 - nowSeconds(), nullptr);
             check(p.isGrumpy() && p.tailTuck > 0.9f && p.angerLevel > 0.9f, "Grumpy: at 3.8 s the tail is tucked away");
@@ -3284,6 +3322,76 @@ int runSettingsSelfTest() {
             check(!p.isGrumpy(), "Grumpy: petting calms it down faster than 10 s");
             runFor(0.8, nullptr);
             check(p.tailTuck < 0.1f && p.angerLevel < 0.1f, "Grumpy: then the tail comes back");
+        }
+        {   // Idle life: the ball of yarn (script, rolling away when you're back) and waking up from a nap
+            check(std::abs(CatPhysics::yarnScriptX(0.0f) - CatPhysics::YarnOffstageX) < 0.5f
+                  && std::abs(CatPhysics::yarnScriptX(1.2f) - 268.0f) < 0.5f && std::abs(CatPhysics::yarnScriptX(2.5f) - 290.0f) < 0.5f
+                  && std::abs(CatPhysics::yarnScriptX(3.5f) - 268.0f) < 0.5f && CatPhysics::yarnScriptX(7.65f) > CatPhysics::YarnOffstageX,
+                  "Yarn: rolls in, is batted away and hooked back, then rolls off");
+            CatPhysics p;
+            InputEngine eng; eng.externalFeed = true;
+            eng.lastMouseMoveTime = nowSeconds();
+            CatSettings cs;
+            RECT r = { 600, 300, 600 + 368, 300 + 320 };
+            double last = nowSeconds();
+            auto runFor = [&](double seconds) {
+                double end = nowSeconds() + seconds;
+                while (nowSeconds() < end) {
+                    double t = nowSeconds();
+                    p.step((float)(t - last), r, eng, cs);
+                    last = t;
+                    Sleep(16);
+                }
+            };
+            runFor(0.2);
+            p.demoYarn();
+            runFor(1.7);
+            check(p.isPlayingYarn() && p.rightPaw.point().x > CatPhysics::RightPawRest.x + 20.0f && p.headYaw.value > 0.4f,
+                  "Yarn: the cat watches the ball and bats it with its right paw");
+            check(p.playLevel > 0.8f, "Yarn: the tail lifts out of the paw's way");
+            eng.lastMouseMoveTime = nowSeconds();   // the demo ignores the mouse...
+            runFor(0.3);
+            check(p.isPlayingYarn(), "Yarn: moving the mouse doesn't end the demo");
+            p.triggerKeyDown(PhysicalKey::A, cs);   // ...but a key does: the ball rolls away
+            eng.lastKeyActivityTime = nowSeconds();
+            eng.activeKeys.insert(PhysicalKey::A);
+            runFor(0.1);
+            eng.activeKeys.clear();
+            runFor(1.0);
+            check(!p.yarn.active, "Yarn: a key press sends the ball rolling away");
+
+            CatPhysics q;
+            InputEngine e2; e2.externalFeed = true;
+            e2.lastMouseMoveTime = nowSeconds();
+            last = nowSeconds();
+            auto runQ = [&](double seconds) {
+                double end = nowSeconds() + seconds;
+                while (nowSeconds() < end) {
+                    double t = nowSeconds();
+                    q.step((float)(t - last), r, e2, cs);
+                    last = t;
+                    Sleep(16);
+                }
+            };
+            double start = nowSeconds();
+            q.demoWakeUp();
+            runQ(start + 1.7 - nowSeconds());
+            check(q.sleepiness > 0.9f, "Wake-up: the demo naps first");
+            float maxStretch = 0.0f, maxYawn = 0.0f;
+            bool yawnEyes = false;
+            double end = start + 1.8 + CatPhysics::WakeUpDuration + 0.3;
+            while (nowSeconds() < end) {
+                runQ(0.03);
+                maxStretch = std::max(maxStretch, q.stretchLevel);
+                maxYawn = std::max(maxYawn, q.yawnLevel);
+                yawnEyes = yawnEyes || q.isYawning();
+            }
+            check(maxStretch > 0.9f && maxYawn > 0.9f && yawnEyes, "Wake-up: it stretches, then yawns with its eyes squeezed shut");
+            float mostOpen = 1.0f;   // over a moment, so a blink doesn't count
+            for (int i = 0; i < 12; ++i) { runQ(0.03); mostOpen = std::min(mostOpen, q.effectiveEyeClosure()); }
+            check(mostOpen < 0.3f && q.sleepiness < 0.1f, "Wake-up: then its eyes are open");
+            runQ(1.0);
+            check(q.sleepiness < 0.1f, "Wake-up: it stays awake to look around");
         }
         ui::showTab(ui::Cat);
         HWND coat = GetDlgItem(w, ui::IdCoat);

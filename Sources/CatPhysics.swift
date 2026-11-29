@@ -360,7 +360,7 @@ final class CatPhysics {
     private(set) var grumpyUntil: CFTimeInterval = 0
     /// 0 = calm, 1 = warning (faster flicks), 2 = last warning (even faster, wider).
     private var tailWarning = 0
-    /// 0…1: how much wider the tail lashes (the last warning).
+    /// 0…1: how hard the tail lashes (about half for the warning, all of it for the last warning).
     private(set) var tailLash: CGFloat = 0
     /// 0…1: flattened ears, narrowed eyes and the 💢.
     private(set) var angerLevel: CGFloat = 0
@@ -378,7 +378,7 @@ final class CatPhysics {
     var effectiveEyeClosure: CGFloat {
         let petClose = max(petHeadIntensity * 1.0, petBodyIntensity * 0.62)
         let sleepClose = sleepiness * 0.92
-        return min(1.0, max(blinkProgress, max(petClose, max(sleepClose, angerLevel * 0.42))))
+        return min(1.0, max(blinkProgress, max(petClose, max(max(sleepClose, wakeDrowsy * 0.92), angerLevel * 0.42))))
     }
 
     /// True when eyes should draw the signature glowing lime horizontal closed-eye lines
@@ -459,10 +459,240 @@ final class CatPhysics {
         }
         let grumpy = now < grumpyUntil
         tailWarning = touching && !grumpy ? (held >= Self.grumpyLastWarningAfter ? 2 : 1) : 0
-        tailLash += ((tailWarning == 2 ? 1 : 0) - tailLash) * min(1, dt * 6)
+        tailLash += ((tailWarning == 2 ? 1 : tailWarning == 1 ? 0.45 : 0) - tailLash) * min(1, dt * 6)
         let annoyed: CGFloat = grumpy ? 1 : max(0, min(1, CGFloat((held - Self.grumpyAnnoyedAfter) / 0.4)))
         angerLevel += (annoyed - angerLevel) * min(1, dt * 8)
         tailTuck = grumpy ? min(1, tailTuck + dt * 2.5) : max(0, tailTuck - dt * 2.0)
+    }
+
+    // MARK: Idle life: a ball of yarn, and waking up from a long nap
+
+    // While you're away the cat sometimes plays with a ball of yarn before it dozes off (at most once per idle
+    // stretch; it dozes off 45 s after the game, as after your last input). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a
+    // minute (maybe the yarn again) and dozes off again. Any key, mouse move or petting ends all of it at once.
+    static let napWakeAfter: ClosedRange<Double> = 1800...2400
+    static let wakeUpDuration: Double = 3.5        // stretch, then yawn, then eyes open
+    static let lookAroundDuration: Double = 60
+    static let yarnChanceWhenIdle = 0.4
+    static let yarnChanceAfterNap = 0.5
+
+    struct YarnBall {
+        var x: CGFloat = yarnOffstageX
+        var spin: CGFloat = 0              // radians, from rolling
+        var age: CGFloat = 0
+        var escapeFrom: CGFloat? = nil     // set when you came back: it rolls away
+        var escapeAge: CGFloat = 0
+        var demo = false
+        var y: CGFloat { CatPhysics.yarnY }
+    }
+    static let yarnRadius: CGFloat = 10.5
+    static let yarnY: CGFloat = 230
+    static let yarnOffstageX: CGFloat = 378
+    static let yarnPlayDuration: CGFloat = 7.7
+    /// The ball's script: rolls in, bat, hooked back, bat, hooked back, one big bat and it rolls away.
+    private static let yarnMoves: [(from: CGFloat, to: CGFloat, x0: CGFloat, x1: CGFloat)] = [
+        (0.0, 1.0, yarnOffstageX, 268), (1.6, 2.2, 268, 290), (3.0, 3.4, 290, 268),
+        (4.2, 4.8, 268, 288), (5.6, 6.0, 288, 268), (6.6, 7.6, 268, yarnOffstageX + 4),
+    ]
+    /// The right paw's script (canvas points, nil = resting) for the bats and hooks above.
+    private static let yarnPaw: [(t: CGFloat, p: CGPoint?)] = [
+        (0, nil), (1.44, nil), (1.6, CGPoint(x: 254, y: 229)), (1.9, nil),
+        (2.75, nil), (3.0, CGPoint(x: 293, y: 221)), (3.4, CGPoint(x: 271, y: 222)), (3.7, nil),
+        (4.04, nil), (4.2, CGPoint(x: 254, y: 229)), (4.5, nil),
+        (5.35, nil), (5.6, CGPoint(x: 291, y: 221)), (6.0, CGPoint(x: 271, y: 222)), (6.3, nil),
+        (6.44, nil), (6.6, CGPoint(x: 254, y: 228)), (6.95, nil),
+    ]
+
+    private(set) var yarn: YarnBall?
+    /// 0…1 poses of the wake-up.
+    private(set) var stretchLevel: CGFloat = 0
+    private(set) var yawnLevel: CGFloat = 0
+    private var wakeDrowsy: CGFloat = 0
+    var isYawning: Bool { yawnLevel > 0.3 }
+    /// 0…1: playing with the yarn (the tail lifts out of the way of the batting paw).
+    private(set) var playLevel: CGFloat = 0
+    /// Set by the app: a Claude Code or break bubble is on screen (no yarn then).
+    var bubblesShowing = false
+
+    private var idleSince: CFTimeInterval = -1     // the last activity time of this idle stretch
+    private var napSince: CFTimeInterval = 0       // fully asleep since (0 = not asleep)
+    private var napWakeAt: CFTimeInterval = 0
+    private var wakeStart: CFTimeInterval = -100
+    private var awakeUntil: CFTimeInterval = 0     // idle but awake (waking up, looking around) until
+    private var yarnAt: CFTimeInterval = 0         // when the yarn rolls in this stretch (0 = not this time)
+    private var yarnEnd: CFTimeInterval = 0
+    private var idleDemoUntil: CFTimeInterval = 0  // a Settings demo: moving the mouse doesn't end it
+    private var demoNapUntil: CFTimeInterval = 0
+    private var lookAroundTarget = CGPoint.zero
+    private var nextLookChange: CFTimeInterval = 0
+
+    /// Demo: a ball of yarn rolls in now.
+    func demoYarn(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        sleepiness = 0
+        startYarn(now: now, demo: true)
+    }
+
+    /// Demo: a quick nap, then the cat wakes up (stretch and yawn) and looks around for a few seconds.
+    func demoWakeUp(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        yarn = nil
+        demoNapUntil = now + 1.8
+        idleDemoUntil = demoNapUntil + Self.wakeUpDuration + 5
+    }
+
+    private func startYarn(now: CFTimeInterval, demo: Bool) {
+        var ball = YarnBall()
+        ball.demo = demo
+        yarn = ball
+        yarnEnd = now + Double(Self.yarnPlayDuration)
+        if demo { idleDemoUntil = max(idleDemoUntil, yarnEnd) }
+    }
+
+    private func startWakeUp(now: CFTimeInterval, lookAround: Double) {
+        wakeStart = now
+        awakeUntil = now + Self.wakeUpDuration + lookAround
+        napSince = 0
+        nextLookChange = now + Self.wakeUpDuration
+        earTwitch.velocity += 20
+        if lookAround > 20 && Double.random(in: 0..<1) < Self.yarnChanceAfterNap {
+            yarnAt = now + Self.wakeUpDuration + Double.random(in: 10...min(40, lookAround - 10))
+        }
+    }
+
+    /// Any input: a new idle stretch starts. The yarn rolls away and the nap clock starts over.
+    private func resetIdleLife(lastActivity: CFTimeInterval) {
+        idleSince = lastActivity
+        napSince = 0
+        awakeUntil = 0
+        wakeStart = -100
+        yarnEnd = 0
+        yarnAt = Double.random(in: 0..<1) < Self.yarnChanceWhenIdle ? lastActivity + Double.random(in: 15...28) : 0
+        if var ball = yarn, ball.escapeFrom == nil {
+            ball.escapeFrom = ball.x
+            ball.escapeAge = 0
+            yarn = ball
+        }
+    }
+
+    private var yarnBlocked: Bool {
+        wantsAttention || bubblesShowing || isCheering || isGrumpy || isEarbudGesture || mosquito != nil
+            || sleepiness > 0.3 || angerLevel > 0.05
+    }
+
+    /// Sleep, waking up and the yarn. Returns whether the cat should be dozing now, and from when.
+    private func updateIdleLife(now: CFTimeInterval, dt: CGFloat, lastActivity: CFTimeInterval, keysDown: Bool) {
+        let demo = now < idleDemoUntil && !keysDown
+        if lastActivity != idleSince && !demo { resetIdleLife(lastActivity: lastActivity) }
+        if keysDown { idleDemoUntil = 0; demoNapUntil = 0 }
+
+        // The demo nap ends with a wake-up.
+        if demoNapUntil > 0 && now >= demoNapUntil {
+            demoNapUntil = 0
+            startWakeUp(now: now, lookAround: 5)
+        }
+        // A long nap ends with a wake-up.
+        if sleepiness > 0.9 && demoNapUntil == 0 && now >= mosquitoDemoSleepUntil && mosquito == nil {
+            if napSince == 0 {
+                napSince = now
+                napWakeAt = now + Double.random(in: Self.napWakeAfter)
+            } else if now >= napWakeAt {
+                startWakeUp(now: now, lookAround: Self.lookAroundDuration)
+            }
+        }
+        // Time for the yarn?
+        if yarnAt > 0 && now >= yarnAt {
+            yarnAt = 0
+            if yarn == nil && !yarnBlocked { startYarn(now: now, demo: false) }
+        }
+
+        // Wake-up poses.
+        let wt = CGFloat(now - wakeStart)
+        if wt >= 0 && wt < CGFloat(Self.wakeUpDuration) + 0.5 {
+            stretchLevel = Self.smoothstep(0.2, 0.75, wt) * (1 - Self.smoothstep(1.35, 1.9, wt))
+            yawnLevel = Self.smoothstep(1.45, 1.95, wt) * (1 - Self.smoothstep(2.75, 3.25, wt))
+            wakeDrowsy = 1 - Self.smoothstep(3.0, 3.5, wt)
+        } else {
+            stretchLevel = 0; yawnLevel = 0; wakeDrowsy = 0
+        }
+
+        // The ball rolls along its script, or away when you're back.
+        if var ball = yarn {
+            ball.age += dt
+            let oldX = ball.x
+            if let from = ball.escapeFrom {
+                ball.escapeAge += dt
+                let u = min(1, ball.escapeAge / 0.8)
+                ball.x = from + (Self.yarnOffstageX + 4 - from) * u * u
+            } else {
+                ball.x = Self.yarnScriptX(age: ball.age)
+            }
+            ball.spin += (ball.x - oldX) / Self.yarnRadius
+            let done = ball.escapeFrom != nil ? ball.escapeAge >= 0.8 : ball.age >= Self.yarnPlayDuration
+            yarn = done ? nil : ball
+            if done { yarnEnd = min(yarnEnd, now) }
+        }
+        playLevel += ((isPlayingYarn ? 1 : 0) - playLevel) * min(1, dt * 4)
+    }
+
+    static func yarnScriptX(age: CGFloat) -> CGFloat {
+        var x = yarnOffstageX
+        for m in yarnMoves {
+            if age < m.from { break }
+            let u = min(1, (age - m.from) / (m.to - m.from))
+            let last = m.x1 > yarnOffstageX
+            let eased = last ? u * u * (3 - 2 * u) : 1 - (1 - u) * (1 - u) * (1 - u)   // the last roll speeds up and away
+            x = m.x0 + (m.x1 - m.x0) * eased
+        }
+        return x
+    }
+
+    /// Where the right paw should be while playing (nil = its usual place).
+    private func yarnPawTarget() -> CGPoint? {
+        guard let ball = yarn, ball.escapeFrom == nil else { return nil }
+        let t = ball.age
+        let keys = Self.yarnPaw
+        guard let i = keys.lastIndex(where: { $0.t <= t }), i + 1 < keys.count else { return nil }
+        let a = keys[i], b = keys[i + 1]
+        if a.p == nil && b.p == nil { return nil }
+        let rest = CatPhysics.rightPawRest
+        let pa = a.p ?? rest, pb = b.p ?? rest
+        let u = Self.smoothstep(0, 1, (t - a.t) / (b.t - a.t))
+        return CGPoint(x: pa.x + (pb.x - pa.x) * u, y: pa.y + (pb.y - pa.y) * u)
+    }
+
+    /// Looking at the ball, or around the room after waking up (nil = the usual cursor/key look).
+    private func idleLook(now: CFTimeInterval, eyeOrigin: CGPoint) -> CGPoint? {
+        if let ball = yarn, ball.escapeFrom == nil, ball.x < Self.yarnOffstageX - 6 {
+            return CGPoint(x: max(-1, min(1, (ball.x - eyeOrigin.x) / 95)),
+                           y: max(-1, min(1, (ball.y - eyeOrigin.y) / 110)))
+        }
+        let lookingAround = now >= wakeStart + Self.wakeUpDuration - 0.2 && now < awakeUntil
+        guard lookingAround else { return nil }
+        if now >= nextLookChange {
+            lookAroundTarget = CGPoint(x: CGFloat.random(in: -0.8...0.8), y: CGFloat.random(in: -0.35...0.25))
+            nextLookChange = now + Double.random(in: 2.2...4.5)
+            earTwitch.velocity += CGFloat.random(in: -14...14)
+        }
+        return lookAroundTarget
+    }
+
+    var isPlayingYarn: Bool { yarn != nil && yarn?.escapeFrom == nil }
+
+    /// Stretching paws reach forward over the keys; while playing, the right paw bats the ball.
+    private func applyIdleLifePaws() {
+        guard !isEarbudGesture else { return }
+        if stretchLevel > 0.001 && !leftPawTyping && !rightPawTyping {
+            func reach(_ rest: CGPoint, _ far: CGPoint) -> CGPoint {
+                CGPoint(x: rest.x + (far.x - rest.x) * stretchLevel, y: rest.y + (far.y - rest.y) * stretchLevel)
+            }
+            leftPaw.target = reach(CatPhysics.leftPawRest, CGPoint(x: 147, y: 262))
+            rightPaw.target = reach(CatPhysics.rightPawRest, CGPoint(x: 221, y: 262))
+            leftPawOnMouse = false
+        }
+        if !rightPawTyping && !wantsAttention, let p = yarnPawTarget() {
+            rightPaw.target = p
+        }
     }
 
     // MARK: Demos (Settings › Fun): show a habit on demand
@@ -1032,9 +1262,13 @@ final class CatPhysics {
         let lastAnyActivity = max(curLastKeyTime, max(curLastMouseMove, lastPetTime))
         let idleSeconds = lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
         if !activeKeys.isEmpty { mosquitoDemoSleepUntil = 0 }   // typing ends the menu demo
-        let demoSleep = now < mosquitoDemoSleepUntil
-        if (activeKeys.isEmpty && idleSeconds > 45) || demoSleep {
-            let targetSleep = demoSleep ? 1.0 : min(1.0, CGFloat((idleSeconds - 45) / 35.0))
+        updateIdleLife(now: now, dt: dt, lastActivity: lastAnyActivity, keysDown: !activeKeys.isEmpty)
+        let demoSleep = now < mosquitoDemoSleepUntil || now < demoNapUntil
+        // Dozing starts 45 s after the last input or the last game of yarn (playing resets the clock), and not
+        // before the cat is done waking up.
+        let dozeFrom = max(lastAnyActivity + 45, max(awakeUntil, max(yarnEnd > 0 ? yarnEnd + 45 : 0, yarn != nil ? now + 1 : 0)))
+        if (activeKeys.isEmpty && lastAnyActivity > 0 && now > dozeFrom) || demoSleep {
+            let targetSleep = demoSleep ? 1.0 : min(1.0, CGFloat((now - dozeFrom) / 35.0))
             sleepiness += (targetSleep - sleepiness) * dt * (demoSleep ? 3.0 : 1.5)
             if sleepiness > 0.8 {
                 sleepZCooldown -= dt
@@ -1050,7 +1284,7 @@ final class CatPhysics {
         } else {
             sleepiness = max(0, sleepiness - dt * 5.0)
         }
-        updateMosquito(now: now, dt: dt, awake: !demoSleep && (idleSeconds < 45 || !activeKeys.isEmpty))
+        updateMosquito(now: now, dt: dt, awake: !demoSleep && (idleSeconds < 45 || !activeKeys.isEmpty || now < awakeUntil))
 
         updateEarbudPhase(now: now, dt: dt)
 
@@ -1203,6 +1437,7 @@ final class CatPhysics {
 
         updateClaudeReactions(now: now, dt: dt)
         applyMosquitoSwat()
+        applyIdleLifePaws()
 
         // Hind foot target (3rd simultaneous key!)
         if let fk = footKey {
@@ -1241,6 +1476,16 @@ final class CatPhysics {
         headOffsetY.target = (leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 + hunt * 10.5)
         earFold.target = max(petHeadIntensity * 0.7, petBodyIntensity * 0.45) + sleepiness * 0.25 - hunt * 0.18
         earTwitch.target = 0
+        if stretchLevel > 0.001 || yawnLevel > 0.001 {   // waking up: stretch low, then sit up for the yawn
+            bodySquash.target -= 0.08 * stretchLevel
+            headOffsetY.target += 10 * stretchLevel - 4 * yawnLevel
+            earFold.target += 0.12 * stretchLevel + 0.3 * yawnLevel
+        }
+        if isPlayingYarn {   // lean toward the ball, ears forward
+            bodyShiftX.target = 7
+            bodyTilt.target = 0.05
+            earFold.target -= 0.12
+        }
 
         bodyShiftX.step(dt: dt, stiffness: 140, damping: 18)
         bodyTilt.step(dt: dt, stiffness: 140, damping: 18)
@@ -1306,6 +1551,17 @@ final class CatPhysics {
             headYaw.target = mosquitoLook!.x
             headPitch.target = mosquitoLook!.y
         }
+        // Idle life: watching the ball of yarn, or looking around after a nap.
+        let idleLookTarget = (mosquitoLook == nil && !facesViewer) ? idleLook(now: now, eyeOrigin: eyeOriginCanvas) : nil
+        if let look = idleLookTarget {
+            headYaw.target = look.x
+            headPitch.target = look.y
+        }
+        if stretchLevel > 0.001 || yawnLevel > 0.001 || wakeDrowsy > 0.001 {
+            // Waking up: head low for the stretch, thrown back for the yawn.
+            headYaw.target = 0
+            headPitch.target = 0.4 * stretchLevel - 0.45 * yawnLevel + 0.25 * wakeDrowsy * (1 - stretchLevel) * (1 - yawnLevel)
+        }
         let headStiff: CGFloat = 88 + hunt * 75
         let headDamp: CGFloat = 14.5 + hunt * 4.5
         headYaw.step(dt: dt, stiffness: headStiff, damping: headDamp)
@@ -1318,7 +1574,8 @@ final class CatPhysics {
         headTilt.step(dt: dt, stiffness: 130, damping: 16)
 
         // Eyes lead slightly ahead of the 2.5D head turn
-        eyeGaze.target = mosquitoLook ?? (facesViewer ? CGPoint(x: 0, y: -0.05) : CGPoint(x: lookTargetX * 0.88, y: lookTargetY * 0.85))
+        eyeGaze.target = mosquitoLook ?? (facesViewer ? CGPoint(x: 0, y: -0.05)
+            : idleLookTarget.map { CGPoint(x: $0.x * 0.9, y: $0.y * 0.85) } ?? CGPoint(x: lookTargetX * 0.88, y: lookTargetY * 0.85))
         eyeGaze.step(dt: dt, stiffness: 210 + hunt * 80, damping: 21)
 
         // Pupil dilation
@@ -1328,6 +1585,7 @@ final class CatPhysics {
             pupilScale.target = 1.0
         }
         if facesViewer { pupilScale.target = 1.18 }   // big hopeful eyes
+        if isPlayingYarn { pupilScale.target = 1.28 }  // playful
         pupilScale.step(dt: dt, stiffness: 150, damping: 18)
 
         // 6. Blinking (cats lock eyes without blinking during hunting mode!)
@@ -1352,7 +1610,8 @@ final class CatPhysics {
         let petBoost = max(petHeadIntensity, petBodyIntensity) * 1.4
         let huntBoost = hunt * 2.8
         let warningBoost: CGFloat = tailWarning == 2 ? 14 : tailWarning == 1 ? 6.5 : 0   // stop touching my tail!
-        let tailSpeed: CGFloat = 1.85 + kpmBoost + petBoost + huntBoost + warningBoost - sleepiness * 1.1
+        let playBoost: CGFloat = isPlayingYarn ? 2.2 : 0
+        let tailSpeed: CGFloat = 1.85 + kpmBoost + petBoost + huntBoost + warningBoost + playBoost - sleepiness * 1.1
         tailPhase += dt * tailSpeed
 
         // 8. Update per-keycap glows
