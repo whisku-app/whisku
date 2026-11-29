@@ -81,6 +81,9 @@ code in its log; don't print it anywhere else.
 - **Version numbers:** change these only when releasing (see `docs/releasing.md`).
 - **Commit and push only when the user asks.** Never push to `main`, never push tags, never force-push.
   Don't delete branches, tags or releases, and don't rewrite history, without the user's explicit OK.
+- **Nothing goes out under the user's name without their explicit OK:** posts, emails, store listings,
+  Product Hunt, publishing the website, and changes to the GitHub repo page. An OK covers only the thing
+  it was given for.
 - **Plans and notes stay private.**
   - Plans, to-do lists, measurements, review notes and other working notes go in `notes/` in your own folder.
     `notes/` is in `.gitignore`, so they are never committed or pushed.
@@ -97,7 +100,7 @@ code in its log; don't print it anywhere else.
 
 ## Several agents at once
 
-Three agents work on this repo at the same time. Each one has its own folder. The folders are git
+Four agents work on this repo at the same time. Each one has its own folder. The folders are git
 worktrees of one repository, so branches and commits are shared right away.
 
 | Agent | Folder (side by side) | Branch | Focus |
@@ -105,6 +108,17 @@ worktrees of one repository, so branches and commits are shared right away.
 | Feature agent | `Whisku/` | `main`, plus a new branch for each feature | features, translations, releases, merging into `main` |
 | Architecture agent | `Whisku-perf/` | `perf` | code structure, speed, CPU, memory and battery use |
 | Review and testing agent | `Whisku-tests/` | `tests` | reviewing branches, writing tests, finding bugs |
+| Marketing and product agent | `Whisku-marketing/` (website: `whisku-app.github.io-marketing/`) | `marketing` (in both repos) | the READMEs and their pictures, the GitHub repo page, whisku.app texts and pictures, store descriptions, launch posts, product ideas and priorities |
+
+- **The marketing and product agent doesn't change app code.** Feature ideas go to the user. Text that
+  appears in the app still goes through `l10n/` and the feature agent.
+- **README pictures** (`assets/`) are drawn by the app's own code. When the cat's look changes, ask the
+  marketing agent to render them again.
+- **The website** is a separate repo (`whisku-app/whisku-app.github.io`) with its own short `AGENTS.md`.
+  It has two folders: `whisku-app.github.io/` for the feature agent, who owns the live cat (`assets/cat/`)
+  and keeps it in step with the app, and `whisku-app.github.io-marketing/` for the marketing agent, who
+  owns the texts, pictures and pages. **Pushing the website's `main` publishes it at once,** so a change
+  goes there only when the user says to publish it. Whoever owns the change merges and pushes it.
 
 - **Stay in your own folder and on your own branch.** Don't edit files in, or switch branches in,
   another agent's folder.
