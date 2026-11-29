@@ -126,10 +126,13 @@ worktrees of one repository, so branches and commits are shared right away.
 - **README pictures** (`assets/`) are drawn by the app's own code. When the cat's look changes, ask the
   marketing agent to render them again.
 - **The website** is a separate repo (`whisku-app/whisku-app.github.io`) with its own short `AGENTS.md`.
-  It has two folders: `whisku-app.github.io/` for the feature agent, who owns the live cat (`assets/cat/`)
-  and keeps it in step with the app, and `whisku-app.github.io-marketing/` for the marketing agent, who
-  owns the texts, pictures and pages. **Pushing the website's `main` publishes it at once,** so a change
-  goes there only when the user says to publish it. Whoever owns the change merges and pushes it.
+  It has two folders: `whisku-app.github.io/` for the feature agent, who owns the live cat (`assets/cat/`),
+  and `whisku-app.github.io-marketing/` for the marketing agent, who owns the texts, pictures and pages.
+  **Pushing the website's `main` publishes it at once,** so a change goes there only when the user says to
+  publish it. Whoever owns the change merges and pushes it.
+- **The website's live cat is a short demo, not a copy of the app.** A new app feature goes into it only
+  when the user asks for it; the page invites visitors to install Whisku for the rest. Changes to the cat's
+  look (coats, drawing) still go in, so the site never shows an old cat.
 
 - **Stay in your own folder and on your own branch.** Don't edit files in, or switch branches in,
   another agent's folder.
