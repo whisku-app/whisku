@@ -14,9 +14,9 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo_typing.gif" width="265" alt="Whisku typing along on its little keyboard"/>
-  <img src="assets/demo_hunting.gif" width="265" alt="Whisku's eyes go big when the mouse moves fast"/>
-  <img src="assets/demo_combo.gif" width="265" alt="Typing, moving the mouse, and a third key pressed with a hind paw"/>
+  <img src="assets/demo_typing.gif" width="265" alt="Whisku typing along on its little keyboard, then reaching for the mouse"/>
+  <img src="assets/demo_hunting.gif" width="265" alt="Whisku's head follows the mouse, and its eyes go big when the mouse moves fast"/>
+  <img src="assets/demo_petting.gif" width="265" alt="Whisku closes its eyes when petted, then presses a third key with a hind paw"/>
 </p>
 
 <p align="center">
@@ -32,21 +32,12 @@
 - **Break reminder.** After an hour of work (or 30 minutes to 3 hours, your choice), Whisku waves and suggests a break.
 - **AI agent alerts.** A bubble over the cat when a [Claude Code](https://claude.com/claude-code) or [Codex](https://openai.com/codex/) session finishes or needs your OK.
 - **Little details.** Petting makes Whisku close its eyes, fast mouse movements turn on big "hunting" eyes, it puts on AirPods when you switch to headphones, and it naps when you're away (sometimes a mosquito wakes it). Keep touching its tail and it gets grumpy. While you're away it sometimes plays with a ball of yarn, and after a long nap it wakes up with a stretch and a yawn. When you type a password, it covers its eyes with its paws.
-- **Make it yours.** Four coats, three keyboard themes, six eye colors and five sizes. English or Chinese.
+- **Make it yours.** Four coats, three keyboard themes, six eye colors and five sizes. In English, Simplified and Traditional Chinese, Japanese, Korean, French and Spanish.
 - **Small and native.** About 1 MB, no Electron: Swift on Mac, C++ on Windows. It updates itself from this repository's releases.
 
-<details>
-<summary>The four coats</summary>
-
-| Classic black (Whisku) | Siamese |
-| :---: | :---: |
-| <img src="assets/preview_black.jpg" width="420" alt="Classic black cat"/> | <img src="assets/preview_siamese.jpg" width="420" alt="Siamese cat"/> |
-
-| American Shorthair | Orange & white |
-| :---: | :---: |
-| <img src="assets/preview_shorthair.jpg" width="420" alt="American Shorthair cat"/> | <img src="assets/preview_orangeWhite.jpg" width="420" alt="Orange and white cat"/> |
-
-</details>
+| Classic black (Whisku) | Siamese | American Shorthair | Orange & white |
+| :---: | :---: | :---: | :---: |
+| <img src="assets/coat-classicBlack.webp" width="200" alt="Classic black cat"/> | <img src="assets/coat-siamese.webp" width="200" alt="Siamese cat"/> | <img src="assets/coat-shorthair.webp" width="200" alt="American Shorthair cat"/> | <img src="assets/coat-orangeWhite.webp" width="200" alt="Orange and white cat"/> |
 
 ## Install
 
@@ -76,7 +67,7 @@ Right-click the cat, or click its icon in the menu bar or the tray, for a short 
 - **Full screen**: while a full-screen app is in front (a video, a game, a presentation), the cat steps aside and comes back afterwards. To keep it on top, for example in games, turn on **Settings → General → Show over full-screen games and apps**.
 - **The cat's habits**: **Settings → Fun** has a **Demo** button for each one: typing along, pressing a key with a foot, closing its eyes when petted, AirPods, the mosquito, the grumpy tail, the ball of yarn, waking up and covering its eyes.
 - **Updates**: Whisku checks at launch and every 6 hours, and asks before installing. **Settings → About → Check for updates** checks right away.
-- **Language**: Whisku follows your system language. **Settings → General → 语言 / Language** changes it.
+- **Language**: Whisku follows your system language. **Settings → General → Language** changes it.
 
 ## Privacy
 

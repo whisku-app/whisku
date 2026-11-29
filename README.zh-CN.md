@@ -14,9 +14,9 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo_typing.gif" width="265" alt="Whisku 跟着你在小键盘上打字"/>
-  <img src="assets/demo_hunting.gif" width="265" alt="快速晃鼠标时 Whisku 的眼睛变大"/>
-  <img src="assets/demo_combo.gif" width="265" alt="边打字边动鼠标，第三个键用后脚踩"/>
+  <img src="assets/demo_typing.gif" width="265" alt="Whisku 跟着你在小键盘上打字，然后去够鼠标"/>
+  <img src="assets/demo_hunting.gif" width="265" alt="Whisku 的头跟着鼠标转，鼠标晃得快时眼睛变大"/>
+  <img src="assets/demo_petting.gif" width="265" alt="摸摸 Whisku，它会眯起眼睛；同时按三个键时，第三个键用后脚踩"/>
 </p>
 
 <p align="center">
@@ -32,21 +32,12 @@
 - **休息提醒**：连续工作 1 小时（可选 30 分钟到 3 小时）后，Whisku 招手提醒你休息一下。
 - **AI 助手提醒**：[Claude Code](https://claude.com/claude-code) 或 [Codex](https://openai.com/codex/) 的会话完成或等你确认时，小猫头上弹出气泡。
 - **小细节**：摸它会闭眼；快速晃鼠标会出现捕猎大圆眼；切到耳机时会戴上 AirPods；你离开时它会打盹（有时会有蚊子来吵醒它）；一直摸它的尾巴会生气；你不在时偶尔玩毛线球，睡久了会伸着懒腰、打着哈欠醒来；你输入密码时，它会用爪子捂住眼睛。
-- **按你的喜好**：4 款猫咪皮肤、3 种键盘配色、6 种瞳色、5 档大小，中文或英文界面。
+- **按你的喜好**：4 款猫咪皮肤、3 种键盘配色、6 种瞳色、5 档大小，界面支持简体中文、繁體中文、English、日本語、한국어、Français 和 Español。
 - **小巧原生**：大约 1 MB，不用 Electron：Mac 版用 Swift，Windows 版用 C++。从本仓库的发布页自动更新。
 
-<details>
-<summary>四款猫咪皮肤</summary>
-
-| 经典小黑猫（Whisku） | 暹罗猫 |
-| :---: | :---: |
-| <img src="assets/preview_black.jpg" width="420" alt="经典小黑猫"/> | <img src="assets/preview_siamese.jpg" width="420" alt="暹罗猫"/> |
-
-| 美短 | 橘白猫 |
-| :---: | :---: |
-| <img src="assets/preview_shorthair.jpg" width="420" alt="美国短毛猫"/> | <img src="assets/preview_orangeWhite.jpg" width="420" alt="橘白猫"/> |
-
-</details>
+| 经典小黑猫（Whisku） | 暹罗猫 | 美短 | 橘白猫 |
+| :---: | :---: | :---: | :---: |
+| <img src="assets/coat-classicBlack.webp" width="200" alt="经典小黑猫"/> | <img src="assets/coat-siamese.webp" width="200" alt="暹罗猫"/> | <img src="assets/coat-shorthair.webp" width="200" alt="美国短毛猫"/> | <img src="assets/coat-orangeWhite.webp" width="200" alt="橘白猫"/> |
 
 ## 安装
 
@@ -76,7 +67,7 @@
 - **全屏**：全屏应用（视频、游戏、演示文稿）在最前面时，小猫会让开，退出后再回来。想让它留在上面（比如玩游戏时），打开「设置 → 通用 → 在全屏游戏和应用上方显示」。
 - **小猫的小动作**：「设置 → 趣味」里每个小动作都有「演示」按钮：跟着打字、用脚按键、被摸时闭眼、戴 AirPods、蚊子来捣乱、摸尾巴会生气、玩毛线球、睡醒、捂眼睛。
 - **更新**：Whisku 启动时和之后每 6 小时检查一次，安装前会先问你。「设置 → 关于 → 检查更新」可以立刻检查。
-- **语言**：默认跟随系统语言，可以在「设置 → 通用 → 语言 / Language」里切换。
+- **语言**：默认跟随系统语言，可以在「设置 → 通用 → 语言」里切换。
 
 ## 隐私
 
