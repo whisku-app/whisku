@@ -301,10 +301,9 @@ enum CatRenderer {
             if let glow = keyGlow[cap.key] { areas.append(deviceArea(of: cap, glow: glow, toDevice: grid.toDevice)) }
         }
         areas = disjoint(areas)
-        // Drawn without a clip and a little larger than needed: a clip, or a picture's own border, changes how
-        // edges right next to it are smoothed.
-        let box = areas.dropFirst().reduce(areas.first ?? .null) { $0.union($1) }.insetBy(dx: -4, dy: -4)
-        let litKeys = areas.isEmpty ? nil : picture(on: grid, covering: box) { picture in
+        // The lit keys, drawn as usual on a picture exactly like the saved one (same pixels, same size): a clip, or a
+        // picture's own border, changes how edges near it are smoothed. Keys that can't reach the areas are skipped.
+        let litKeys = areas.isEmpty ? nil : picture(on: grid, covering: saved.deviceRect) { picture in
             drawKeyboardLive(in: picture, keyGlow: keyGlow, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends,
                              onlyNear: areas, toDevice: grid.toDevice, halos: false)
         }
@@ -320,9 +319,10 @@ enum CatRenderer {
             }
         }
         if let litKeys {
-            paste(litKeys, at: box, in: ctx, toDevice: grid.toDevice) { $0.clip(to: areas) }
-            drawKeyHalos(in: ctx, keyGlow: keyGlow, color: eyeTheme.glowColor)
+            paste(litKeys, at: saved.deviceRect, in: ctx, toDevice: grid.toDevice) { $0.clip(to: areas) }
         }
+        // Glow for every lit key, also the few that have no key on this small keyboard (fn, `, right Control).
+        if !keyGlow.isEmpty { drawKeyHalos(in: ctx, keyGlow: keyGlow, color: eyeTheme.glowColor) }
     }
 
     /// A key's corners, pressed down by `glow` (fully lit keys sink 1.9 points).
