@@ -31,7 +31,7 @@
 - **Cat Link.** See a faraway friend's cat on your screen, typing along with them, and pet each other's cats. Macs and Windows PCs can link. It's encrypted, and it never sends which keys you press.
 - **Break reminder.** After an hour of work (or 30 minutes to 3 hours, your choice), Whisku waves and suggests a break.
 - **AI agent alerts.** A bubble over the cat when a [Claude Code](https://claude.com/claude-code) or [Codex](https://openai.com/codex/) session finishes or needs your OK.
-- **Little details.** Petting makes Whisku close its eyes, fast mouse movements turn on big "hunting" eyes, it puts on AirPods when you switch to headphones, and it naps when you're away (sometimes a mosquito wakes it).
+- **Little details.** Petting makes Whisku close its eyes, fast mouse movements turn on big "hunting" eyes, it puts on AirPods when you switch to headphones, and it naps when you're away (sometimes a mosquito wakes it). Keep touching its tail and it gets grumpy. While you're away it sometimes plays with a ball of yarn, and after a long nap it wakes up with a stretch and a yawn.
 - **Make it yours.** Four coats, three keyboard themes, six eye colors and five sizes. English or Chinese.
 - **Small and native.** About 1 MB, no Electron: Swift on Mac, C++ on Windows. It updates itself from this repository's releases.
 
@@ -74,7 +74,7 @@ Right-click the cat, or click its icon in the menu bar or the tray, for a short 
 - **Break reminder**: **Settings → Alerts → Remind me after working** sets how long you work before Whisku reminds you, and **Preview the reminder** shows it right away. Click **OK** and step away for 2 minutes (you get 30 seconds to save your work first), or **Later** to be reminded again in 30 minutes. 15 minutes without the mouse or keyboard, or 2 minutes with the screen locked or the computer asleep, also counts as a break.
 - **AI agent alerts** (Claude Code and Codex): if an agent is installed, Whisku adds its hooks to it the first time it starts, and keeps the old file as `<name>.before-whisku-hooks`: `~/.claude/settings.json` for Claude Code, `~/.codex/hooks.json` for Codex (Windows: under `%USERPROFILE%`). Otherwise, or to set them up again, use **Settings → Alerts → Set up hooks** next to the agent, or **Copy hook settings** to add them yourself. Reopen Claude Code afterwards. **Codex runs a new hook only after you trust it once**: in the ChatGPT app, **Settings → Hooks**; in the Codex CLI, `/hooks`. A "needs you" bubble closes once you answer.
 - **Full screen**: while a full-screen app is in front (a video, a game, a presentation), the cat steps aside and comes back afterwards. To keep it on top, for example in games, turn on **Settings → General → Show over full-screen games and apps**.
-- **The cat's habits**: **Settings → Fun** has a **Demo** button for each one: typing along, pressing a key with a foot, closing its eyes when petted, AirPods and the mosquito.
+- **The cat's habits**: **Settings → Fun** has a **Demo** button for each one: typing along, pressing a key with a foot, closing its eyes when petted, AirPods, the mosquito, the grumpy tail, the ball of yarn and waking up.
 - **Updates**: Whisku checks at launch and every 6 hours, and asks before installing. **Settings → About → Check for updates** checks right away.
 - **Language**: Whisku follows your system language. **Settings → General → 语言 / Language** changes it.
 

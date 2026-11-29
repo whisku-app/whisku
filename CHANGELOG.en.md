@@ -4,6 +4,15 @@ English | [中文](CHANGELOG.md)
 
 What changed in each version of Whisku, newest first. Whisku was called Whiskerkey until v1.0.2. It started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17 and was called KuroCat until v1.3.3-mmccqq.8: those versions are listed below Whiskerkey 1.0, with version numbers like `v1.3.3-mmccqq.5` (the upstream version, then this project's release number).
 
+## v1.4.2 — 2026-11-28
+
+macOS and Windows.
+
+- **Grumpy tail**: keep the pointer moving over the cat's tail and it gets annoyed. First the tail flicks faster. After 1.5 seconds its ears go flat, its eyes narrow and a 💢 appears. After 2 seconds the tail lashes even harder. At 3 seconds it tucks its tail out of sight for 10 seconds. While it's grumpy, petting doesn't make it close its eyes, but it calms the cat down faster.
+- **A ball of yarn**: now and then, when you step away, a ball of yarn rolls in. The cat bats it, hooks it back, and finally knocks it off the screen (about 8 seconds), then dozes off 45 seconds later. Touch the keyboard or mouse and the ball rolls away. It never starts while a bubble or the break reminder is showing.
+- **Waking up**: after napping for 30–40 minutes, the cat wakes up by itself. It stretches, gives a big yawn, looks around for a minute (sometimes the ball of yarn comes back), then dozes off again.
+- **Settings → Fun** has a **Demo** button for each of the three.
+
 ## v1.4.1 — 2026-11-28
 
 macOS and Windows.
