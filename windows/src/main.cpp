@@ -27,6 +27,7 @@
 #include "KeyMap.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
+#include "TextCache.hpp"
 #include "CatRenderer.hpp"
 #include "CatLink.hpp"
 #include "ClaudeAlerts.hpp"
@@ -1634,12 +1635,9 @@ bool physicsLooksSane(const CatPhysics& p) {
 
 void drawFriendLabel(Gdiplus::Graphics& g, const std::wstring& text, bool dim) {
     if (text.empty()) return;
-    Gdiplus::FontFamily yahei(l10n::drawingFont());
-    const Gdiplus::FontFamily* family = yahei.IsAvailable() ? &yahei : Gdiplus::FontFamily::GenericSansSerif();
-    Gdiplus::Font font(family, 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    const Gdiplus::Font* font = textcache::font(l10n::drawingFont(), 11.0f, Gdiplus::FontStyleBold, true);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-    Gdiplus::RectF bounds;
-    g.MeasureString(text.c_str(), -1, &font, Gdiplus::PointF(0.0f, 0.0f), &bounds);
+    Gdiplus::RectF bounds = textcache::measure(g, text, font);
     float h = bounds.Height + 4.0f, w = bounds.Width + 14.0f;
     float x = CatPhysics::SeatAnchor.x - w / 2.0f, y = 46.0f;   // just above the ear tips (same as macOS nameLabelTop)
     Gdiplus::GraphicsPath pill;
@@ -1649,7 +1647,7 @@ void drawFriendLabel(Gdiplus::Graphics& g, const std::wstring& text, bool dim) {
     Gdiplus::SolidBrush bg(Gdiplus::Color(dim ? 90 : 158, 0, 0, 0));
     g.FillPath(&bg, &pill);
     Gdiplus::SolidBrush fg(Gdiplus::Color(dim ? 185 : 255, 255, 255, 255));
-    g.DrawString(text.c_str(), -1, &font, Gdiplus::PointF(x + 7.0f, y + 2.0f), &fg);
+    g.DrawString(text.c_str(), -1, font, Gdiplus::PointF(x + 7.0f, y + 2.0f), &fg);
 }
 
 /// The friend's cat: same physics and renderer, driven by their events instead of this PC's input.
@@ -2522,7 +2520,7 @@ int renderPreviewSheet(const std::wstring& outPath) {
     CLSID png;
     bool ok = pngEncoder(png) && sheet.Save(outPath.c_str(), &png, nullptr) == Gdiplus::Ok;
     frames.clear();
-    Gdiplus::GdiplusShutdown(token);
+    textcache::shutdownGdiplus(token);
     return ok ? 0 : 1;
 }
 
@@ -2634,6 +2632,7 @@ void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings
     CatRenderer::draw(g, p, st);
     if (scene.friendCat) drawFriendLabel(g, L"Mochi · online", false);
     if (scene.claudeBubbles) bubbles.draw(g, nowSeconds());
+    textcache::dropLoose();   // fonts made with the cache off are freed with each frame, as they used to be
 }
 
 // CPU use is the measured time of the work itself (QueryPerformanceCounter): Windows charges a thread's CPU time
@@ -2656,6 +2655,8 @@ std::string line(const char* fmt, ...) {
 
 /// `Whisku.exe --bench-render [--frames N] [--scale 1|2]`: draws fixed scenes offscreen with the cat window's own
 /// code (at 2x unless asked), paced at 60 frames a second, and writes the time per frame to whisku-bench-render.txt (~2 minutes).
+/// Each scene is drawn two ways in turns, 60 frames at a time, so both see the same machine at the same moment:
+/// "before" draws the keyboard in full and sets text up every frame (as v1.5.0 did), "now" is this build.
 int runRender() {
     const int frames = intArgument(L"--frames", 600);
     Gdiplus::GdiplusStartupInput in;
@@ -2669,8 +2670,9 @@ int runRender() {
     QueryPerformanceFrequency(&freq);
     auto ms = [&](LARGE_INTEGER a, LARGE_INTEGER b) { return (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)freq.QuadPart; };
 
-    std::string log = line("Whisku render benchmark: Windows, %dx%d px (%dx), %d frames per scene, paced at 60 fps", w, h, scale, frames);
-    log += line("%-16s%-16s%-8s%-8s%-9s%-15s%s", "scene", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached");
+    std::string log = line("Whisku render benchmark: Windows, %dx%d px (%dx), %d frames per scene each way, paced at 60 fps", w, h, scale, frames);
+    log += "before = keyboard drawn in full, text set up every frame (as v1.5.0); now = this build\n";
+    log += line("%-16s%-8s%-16s%-8s%-8s%-9s%-15s%s", "scene", "way", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached");
     {
         Buffer buf(w, h);
         if (!buf.bits) { writeLog(L"whisku-bench-render.txt", log + "Could not make a drawing buffer\n"); return 1; }
@@ -2703,9 +2705,13 @@ int runRender() {
             while (nowSeconds() < scene.realTimeUntil) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); Sleep(16); ++s.frame; }
             next = nowSeconds();
             for (int i = 0; i < 120; ++i, ++s.frame) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); pace(); }
-            std::vector<double> draw, step;
-            const double start = nowSeconds();
-            for (int i = 0; i < frames; ++i, ++s.frame) {
+            std::vector<double> draw[2], step[2];
+            double seconds[2] = { 0.0, 0.0 };
+            for (int i = 0; i < frames * 2; ++i, ++s.frame) {
+                const int way = (i / 60) % 2;   // 0 = before, 1 = now
+                CatRenderer::useSavedKeyboard = way == 1;
+                textcache::useCache = way == 1;
+                const double f0 = nowSeconds();
                 LARGE_INTEGER t0, t1, t2;
                 QueryPerformanceCounter(&t0);
                 prepare();
@@ -2713,26 +2719,32 @@ int runRender() {
                 QueryPerformanceCounter(&t1);
                 drawFrame(buf, w, h, p, st, scene, bubbles);
                 QueryPerformanceCounter(&t2);
-                step.push_back(ms(t0, t1));
-                draw.push_back(ms(t1, t2));
+                step[way].push_back(ms(t0, t1));
+                draw[way].push_back(ms(t1, t2));
                 pace();
+                seconds[way] += nowSeconds() - f0;
             }
-            const double fps = frames / (nowSeconds() - start);
-            auto mean = [](const std::vector<double>& v) { double t = 0; for (double x : v) t += x; return v.empty() ? 0.0 : t / v.size(); };
-            const double drawMean = mean(draw), stepMean = mean(step);
-            const double cpuMsPerFrame = drawMean + stepMean;
-            std::sort(draw.begin(), draw.end());
-            auto pct = [&](double q) { return draw.empty() ? 0.0 : draw[std::min(draw.size() - 1, (size_t)((draw.size() - 1) * q + 0.5))]; };
-            char cpu[16];
-            snprintf(cpu, sizeof(cpu), "%.1f%%", cpuMsPerFrame * 60.0 / 1000.0 * 100.0);
-            log += line("%-16s%-16.2f%-8.2f%-8.2f%-9.2f%-15s%.0f", scene.name, pct(0.5), pct(0.95), drawMean, stepMean, cpu, fps);
+            CatRenderer::useSavedKeyboard = true;
+            textcache::useCache = true;
+            for (int way = 0; way < 2; ++way) {
+                auto mean = [](const std::vector<double>& v) { double t = 0; for (double x : v) t += x; return v.empty() ? 0.0 : t / v.size(); };
+                std::vector<double>& d = draw[way];
+                const double drawMean = mean(d), stepMean = mean(step[way]);
+                const double cpuMsPerFrame = drawMean + stepMean;
+                std::sort(d.begin(), d.end());
+                auto pct = [&](double q) { return d.empty() ? 0.0 : d[std::min(d.size() - 1, (size_t)((d.size() - 1) * q + 0.5))]; };
+                char cpu[16];
+                snprintf(cpu, sizeof(cpu), "%.1f%%", cpuMsPerFrame * 60.0 / 1000.0 * 100.0);
+                log += line("%-16s%-8s%-16.2f%-8.2f%-8.2f%-9.2f%-15s%.0f", scene.name, way == 0 ? "before" : "now",
+                            pct(0.5), pct(0.95), drawMean, stepMean, cpu, seconds[way] > 0 ? d.size() / seconds[way] : 0.0);
+            }
         }
     }
     log += "CPU at 60 fps = measured time per frame (moving + drawing) x 60, as a share of one core.\n";
     log += "Sending frames to the screen is extra: see --bench-present.\n";
     writeLog(L"whisku-bench-render.txt", log);
     l10n::useForTest(nullptr);
-    Gdiplus::GdiplusShutdown(token);
+    textcache::shutdownGdiplus(token);
     return 0;
 }
 
@@ -2774,7 +2786,7 @@ int runPresent() {
         for (const Phase& phase : phases) {
             double phaseStart = nowSeconds(), next = phaseStart + FRAME_INTERVAL, work = 0.0;
             bool measuring = false;
-            int sent = 0, tick = 0;
+            int sent = 0, tick = 0, ticks = 0;
             while (true) {
                 double now = nowSeconds();
                 if (next > now) MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)((next - now) * 1000.0), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -2784,6 +2796,7 @@ int runPresent() {
                 if (now < next) continue;
                 next = (now - next < FRAME_INTERVAL) ? next + FRAME_INTERVAL : now + FRAME_INTERVAL;
                 ++tick;
+                ++ticks;
                 const double workStart = nowSeconds();
                 if (phase.cat) {
                     awakeIdle(s, p, st);
@@ -2811,10 +2824,16 @@ int runPresent() {
                     measuring = true;
                     work = 0.0;
                     sent = 0;
+                    ticks = 0;
                     phaseStart = now;
                 } else if (measuring && elapsed >= seconds) {
-                    log += line("%s: %.1f%% of one core, %.2f ms per frame, %.0f fps (%d frames)", phase.name,
-                                work / elapsed * 100.0, sent > 0 ? work * 1000.0 / sent : 0.0, sent / elapsed, sent);
+                    if (phase.draws) {
+                        log += line("%s: %.1f%% of one core, %.2f ms per frame, %.0f fps (%d frames)", phase.name,
+                                    work / elapsed * 100.0, sent > 0 ? work * 1000.0 / sent : 0.0, sent / elapsed, sent);
+                    } else {
+                        log += line("%s: %.1f%% of one core, %.0f ticks a second (%d ticks)", phase.name,
+                                    work / elapsed * 100.0, ticks / elapsed, ticks);
+                    }
                     break;
                 }
             }
@@ -2823,7 +2842,7 @@ int runPresent() {
     DestroyWindow(hwnd);
     writeLog(L"whisku-bench-present.txt", log);
     l10n::useForTest(nullptr);
-    Gdiplus::GdiplusShutdown(token);
+    textcache::shutdownGdiplus(token);
     return 0;
 }
 
@@ -2948,8 +2967,97 @@ int runKeyboardSelfTest() {
     log += failed == 0 ? "PASS: the saved keyboard matches the full drawing within 1 per channel\n"
                        : bench::line("FAIL: %d frames differ by more than 1", failed);
     bench::writeLog(L"whisku-keyboard-selftest.txt", log);
-    Gdiplus::GdiplusShutdown(token);
+    textcache::shutdownGdiplus(token);
     return failed == 0 ? 0 : 1;
+}
+
+// MARK: - Text self-test (run on GitHub Actions by windows/selftest.ps1)
+
+/// `Whisku.exe --text-selftest`: the cat window's text drawn with cached fonts and measurements must match the same
+/// frames drawn with every font made and every text measured afresh, pixel for pixel. Key labels and key bubbles
+/// while typing (and a scroll badge), the friend's name tag (dimmed too), Claude Code bubbles, the break reminder and
+/// "enjoy your break", in every language and at every Size the app offers (plus 200%).
+/// Writes whisku-text-selftest.txt; exit code 0 = pass.
+int runTextSelfTest() {
+    Gdiplus::GdiplusStartupInput in;
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartup(&token, &in, nullptr);
+    textcache::hits = {};
+    const float scales[] = { 0.65f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f };
+    std::vector<BYTE> plain, cached;
+    std::string log;
+    int frames = 0, failed = 0;
+
+    auto render = [](bool useCache, std::vector<BYTE>& buf, int w, int h, const CatPhysics& p, const CatSettings& st,
+                     int what, const claude::Center& bubbles, const breaks::Center& reminder, double now, double clock) {
+        buf.assign((size_t)w * h * 4, 0);
+        Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, buf.data());
+        Gdiplus::Graphics g(&bmp);
+        g.Clear(Gdiplus::Color(0, 0, 0, 0));
+        g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
+        textcache::useCache = useCache;
+        CatRenderer::draw(g, p, st);
+        if (what == 0) bubbles.draw(g, now);
+        if (what == 1) reminder.draw(g, clock);
+        if (what >= 2) drawFriendLabel(g, L"Mochi · online", what == 3);
+        textcache::useCache = true;
+        g.Flush(Gdiplus::FlushIntentionSync);
+    };
+
+    for (const auto& choice : l10n::choices()) {
+        const wchar_t* code = l10n::codeOf(choice.language);
+        if (!code) continue;
+        l10n::useForTest(code);
+        std::string language(code, code + wcslen(code));
+        for (float scale : scales) {
+            const int w = (int)std::lround(CatPhysics::CanvasWidth * scale), h = (int)std::lround(CatPhysics::CanvasHeight * scale);
+            const RECT rect = { 600, 300, 600 + w, 300 + h };
+            CatSettings st;
+            CatPhysics p;
+            bench::Script s;
+            claude::Center bubbles;
+            bubbles.receive(claude::Kind::Done, L"whisku-site", L"text-1", nullptr, nowSeconds());
+            bubbles.receive(claude::Kind::NeedsYou, L"x_project", L"text-2", nullptr, nowSeconds());
+            bubbles.receive(claude::Kind::Done, L"a-much-longer-project-name", L"text-3", nullptr, nowSeconds());
+            breaks::Center reminder;
+            reminder.begin(60, breaks::clock());
+            reminder.showPreview(breaks::clock());
+            for (int f = 0; f < 72; ++f, ++s.frame) {
+                bench::typing(s, p, st);
+                if (f == 20) p.triggerScroll(4.0f, st);
+                if (f == 48) reminder.tap(breaks::Button::Ok, breaks::clock());   // then "enjoy your break"
+                bubbles.step(nowSeconds());
+                p.step(1.0f / 60.0f, rect, s.eng, st);
+                const double now = nowSeconds(), clock = breaks::clock();
+                const int what = f % 4;
+                render(false, plain, w, h, p, st, what, bubbles, reminder, now, clock);
+                textcache::dropLoose();
+                render(true, cached, w, h, p, st, what, bubbles, reminder, now, clock);
+                ++frames;
+                int off = 0, largest = 0;
+                for (size_t i = 0; i < plain.size(); ++i) {
+                    int d = std::abs((int)plain[i] - (int)cached[i]);
+                    if (d > 0) ++off;
+                    largest = std::max(largest, d);
+                }
+                if (off > 0 && ++failed <= 10) {
+                    const char* whatNames[] = { "Claude bubbles", "break reminder", "name tag", "dimmed name tag" };
+                    log += bench::line("FAIL %s %d%% frame %d (%s): %d bytes differ, up to %d", language.c_str(),
+                                       (int)std::lround(scale * 100), f, whatNames[what], off, largest);
+                }
+            }
+        }
+    }
+    l10n::useForTest(nullptr);
+    log = bench::line("Text self-test: %d frames, each drawn with fresh fonts and measurements and with cached ones", frames) + log;
+    log += bench::line("The cache answered %lld font and %lld measurement requests", textcache::hits.fonts, textcache::hits.sizes);
+    const bool used = textcache::hits.fonts > 0 && textcache::hits.sizes > 0;
+    if (!used) log += "FAIL: the cache was never used\n";
+    log += failed == 0 ? "PASS: cached text matches text drawn afresh, pixel for pixel\n"
+                       : bench::line("FAIL: %d frames differ", failed);
+    bench::writeLog(L"whisku-text-selftest.txt", log);
+    textcache::shutdownGdiplus(token);
+    return failed == 0 && used ? 0 : 1;
 }
 
 // MARK: - Cat Link self-test (run on GitHub Actions by windows/selftest.ps1)
@@ -3479,7 +3587,7 @@ int runClaudeSelfTest() {
     }
     report += failures == 0 ? "RESULT: all passed\r\n" : "RESULT: " + std::to_string(failures) + " failed\r\n";
     save();
-    Gdiplus::GdiplusShutdown(gdipToken);
+    textcache::shutdownGdiplus(gdipToken);
     return failures == 0 ? 0 : 1;
 }
 
@@ -3682,7 +3790,7 @@ int runBreakSelfTest() {
     }
     report += failures == 0 ? "RESULT: all passed\r\n" : "RESULT: " + std::to_string(failures) + " failed\r\n";
     save();
-    Gdiplus::GdiplusShutdown(gdipToken);
+    textcache::shutdownGdiplus(gdipToken);
     return failures == 0 ? 0 : 1;
 }
 
@@ -4019,7 +4127,7 @@ int runSettingsSelfTest() {
     l10n::set(languageBefore);
     report += failures == 0 ? "RESULT: all passed\r\n" : "RESULT: " + std::to_string(failures) + " failed\r\n";
     save();
-    Gdiplus::GdiplusShutdown(gdipToken);
+    textcache::shutdownGdiplus(gdipToken);
     return failures == 0 ? 0 : 1;
 }
 
@@ -4382,6 +4490,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (commandLineHasFlag(L"--bench-render")) return bench::runRender();
     if (commandLineHasFlag(L"--bench-present")) return bench::runPresent();
     if (commandLineHasFlag(L"--keyboard-selftest")) return runKeyboardSelfTest();
+    if (commandLineHasFlag(L"--text-selftest")) return runTextSelfTest();
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();
@@ -4550,7 +4659,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     );
     if (!app.hwnd) {
         if (app.menuOwnerHwnd) DestroyWindow(app.menuOwnerHwnd);
-        Gdiplus::GdiplusShutdown(gdipToken);
+        textcache::shutdownGdiplus(gdipToken);
         if (hMutex) CloseHandle(hMutex);
         return 1;
     }
@@ -4621,7 +4730,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     g_app = nullptr;
-    Gdiplus::GdiplusShutdown(gdipToken);
+    textcache::shutdownGdiplus(gdipToken);
     if (hMutex) CloseHandle(hMutex);
     return exitCode;
 }

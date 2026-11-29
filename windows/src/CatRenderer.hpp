@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <algorithm>
 #include "CatPhysics.hpp"
+#include "TextCache.hpp"
 #include "../../shared/CoatPatterns.hpp"
 
 enum class CatHitZone {
@@ -567,10 +568,6 @@ private:
         constexpr float padU = 0.0028f;
         constexpr float padV = 0.014f;
         Pen keyBorderPen(borderCol, 0.65f);
-        FontFamily kbFF(L"Segoe UI");
-        StringFormat kbSF;
-        kbSF.SetAlignment(StringAlignmentCenter);
-        kbSF.SetLineAlignment(StringAlignmentCenter);
 
         for (const auto& cap : KeyboardLayout::keycaps()) {
             float glow = 0.0f;
@@ -622,14 +619,13 @@ private:
                         ? Color(198, 36, 36, 41)
                         : Color(210, 224, 230, 235);
                     SolidBrush tb(txtCol);
-                    float fSz = legend.size() <= 1 ? 5.2f : 3.9f;
-                    Font kf(&kbFF, fSz, FontStyleBold, UnitPixel);
+                    const Font* kf = textcache::font(L"Segoe UI", legend.size() <= 1 ? 5.2f : 3.9f, FontStyleBold, false);
                     GraphicsState ks = g.Save();
                     g.TranslateTransform(cx, cy);
                     // The keyboard is laid out 180° to face the cat, so the legends must be too
                     // (upside-down to the viewer, upright from the cat's seat). +3° follows the deck slope.
                     g.RotateTransform(180.0f + 3.0f);
-                    g.DrawString(legend.c_str(), -1, &kf, RectF(-14.0f, -7.0f, 28.0f, 14.0f), &kbSF, &tb);
+                    g.DrawString(legend.c_str(), -1, kf, RectF(-14.0f, -7.0f, 28.0f, 14.0f), textcache::centered(false), &tb);
                     g.Restore(ks);
                 }
             }
@@ -1514,11 +1510,7 @@ private:
 
     static void drawFloatingKeycaps(Gdiplus::Graphics& g, const CatPhysics& physics) {
         using namespace Gdiplus;
-        FontFamily ff(l10n::badgeFont());
-        StringFormat sf;
-        sf.SetAlignment(StringAlignmentCenter);
-        sf.SetLineAlignment(StringAlignmentCenter);
-        sf.SetFormatFlags(StringFormatFlagsNoWrap);
+        const StringFormat* sf = textcache::centered(true);
 
         for (const auto& b : physics.floatingKeycaps) {
             float prog = b.age / b.lifetime;
@@ -1537,9 +1529,9 @@ private:
             bool hasWide = !b.label.empty() && b.label[0] > 0x7F;
             float w = (len <= 1) ? 23.0f : (len == 2 ? (hasWide ? 34.0f : 30.0f) : 38.0f);
             float h = 22.0f;
-            Font font(&ff, len <= 1 ? 11.0f : 9.2f, FontStyleBold, UnitPixel);
-            RectF need;   // a longer label ("Molette") gets a wider badge instead of wrapping
-            g.MeasureString(b.label.c_str(), -1, &font, PointF(0.0f, 0.0f), &sf, &need);
+            const Font* font = textcache::font(l10n::badgeFont(), len <= 1 ? 11.0f : 9.2f, FontStyleBold, false);
+            // A longer label ("Molette") gets a wider badge instead of wrapping.
+            RectF need = textcache::measure(g, b.label, font, sf);
             w = std::max(w, need.Width + 6.0f);
 
             GraphicsState st = g.Save();
@@ -1560,7 +1552,7 @@ private:
             g.DrawPath(&facePen, &facePath);
 
             SolidBrush txtBrush(Color(a, 31, 31, 36));
-            g.DrawString(b.label.c_str(), -1, &font, RectF(-w * 0.5f, -h * 0.5f, w, h), &sf, &txtBrush);
+            g.DrawString(b.label.c_str(), -1, font, RectF(-w * 0.5f, -h * 0.5f, w, h), sf, &txtBrush);
 
             g.Restore(st);
         }
@@ -1647,7 +1639,7 @@ private:
     static void drawSparkles(Gdiplus::Graphics& g, const CatPhysics& physics, EyeColorTheme eyeTheme) {
         using namespace Gdiplus;
         Color baseCol = eyePrimary(eyeTheme);
-        FontFamily ff(L"Segoe UI");
+        const FontFamily* ff = textcache::family(L"Segoe UI", false);
 
         for (const auto& sp : physics.sparkles) {
             float p = std::min(1.0f, sp.age / sp.lifetime);
@@ -1656,12 +1648,12 @@ private:
 
             Color c(a, baseCol.GetR(), baseCol.GetG(), baseCol.GetB());
             if (!sp.note.empty()) {
-                FontFamily symbols(L"Segoe UI Symbol");
-                Font f(symbols.IsAvailable() ? &symbols : &ff, 12.0f + p * 2.0f, FontStyleBold, UnitPixel);
+                const FontFamily* symbols = textcache::family(L"Segoe UI Symbol", false);
+                Font f(symbols->IsAvailable() ? symbols : ff, 12.0f + p * 2.0f, FontStyleBold, UnitPixel);
                 SolidBrush sb(c);
                 g.DrawString(sp.note.c_str(), -1, &f, PointF(sp.position.x, sp.position.y), &sb);
             } else if (sp.isSleepZ) {
-                Font f(&ff, 11.0f + p * 3.0f, FontStyleBold, UnitPixel);
+                Font f(ff, 11.0f + p * 3.0f, FontStyleBold, UnitPixel);
                 SolidBrush sb(c);
                 g.DrawString(L"z", -1, &f, PointF(sp.position.x, sp.position.y), &sb);
             } else {

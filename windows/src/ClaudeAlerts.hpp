@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <gdiplus.h>
+#include "TextCache.hpp"
 #include <optional>
 #include <string>
 #include <vector>
@@ -561,9 +562,7 @@ public:
         if (items.empty()) return;
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-        Gdiplus::FontFamily yahei(l10n::drawingFont());
-        const Gdiplus::FontFamily* family = yahei.IsAvailable() ? &yahei : Gdiplus::FontFamily::GenericSansSerif();
-        Gdiplus::Font font(family, 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font* font = textcache::font(l10n::drawingFont(), 11.5f, Gdiplus::FontStyleBold, true);
         for (size_t i = 0; i < items.size(); ++i) {
             const Alert& a = *items[i].alert;
             Gdiplus::RectF r = items[i].rect;
@@ -607,10 +606,9 @@ public:
             }
             textX += 13;
             Gdiplus::SolidBrush ink(needs ? Gdiplus::Color(al, 64, 26, 0) : Gdiplus::Color(al, 158, 242, 115));
-            Gdiplus::RectF box;
             std::wstring text = a.text();
-            g.MeasureString(text.c_str(), -1, &font, Gdiplus::PointF(0, 0), &box);
-            g.DrawString(text.c_str(), -1, &font, Gdiplus::PointF(textX - 2, r.Y + (r.Height - box.Height) / 2 + 0.5f), &ink);
+            Gdiplus::RectF box = textcache::measure(g, text, font);
+            g.DrawString(text.c_str(), -1, font, Gdiplus::PointF(textX - 2, r.Y + (r.Height - box.Height) / 2 + 0.5f), &ink);
             g.Restore(state);
         }
     }

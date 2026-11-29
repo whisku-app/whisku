@@ -14,6 +14,7 @@
 
 #include <windows.h>
 #include <gdiplus.h>
+#include "TextCache.hpp"
 #include <optional>
 #include <string>
 #include <vector>
@@ -323,6 +324,14 @@ private:
         return box.Width - 4.0f;
     }
 
+    /// The "enjoy your break" text's width, measured once per text and font.
+    mutable std::optional<std::pair<std::wstring, float>> ackWidth_;
+    float ackWidth(const std::wstring& text) const {
+        std::wstring key = text + L"\n" + l10n::drawingFont();
+        if (!ackWidth_ || ackWidth_->first != key) ackWidth_ = std::make_pair(key, measure(text, 11.5f));
+        return ackWidth_->second;
+    }
+
     /// Measuring text with GDI+ is slow; the layout only changes with the bubble and the language.
     struct Cached { double shownAt; bool rested; double worked; int language; Layout layout; };
     mutable std::optional<Cached> cache_;
@@ -427,14 +436,13 @@ private:
         g.TranslateTransform(-(r.X + r.Width / 2), -(r.Y + r.Height));
         fillBubble(g, r, 11.0f, a);
 
-        Gdiplus::FontFamily yahei(l10n::drawingFont());
-        Gdiplus::Font titleFont(family(yahei), l.titleSize, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font* titleFont = textcache::font(l10n::drawingFont(), l.titleSize, Gdiplus::FontStyleBold, true);
         Gdiplus::SolidBrush ink(Gdiplus::Color(al, 247, 247, 247));
         std::wstring t = title(b.worked);
-        g.DrawString(t.c_str(), -1, &titleFont, Gdiplus::PointF(l.titleX - 2, l.titleY), &ink);
+        g.DrawString(t.c_str(), -1, titleFont, Gdiplus::PointF(l.titleX - 2, l.titleY), &ink);
         drawCup(g, l.cupX, l.titleY + 1.5f, al);
 
-        Gdiplus::Font buttonFont(family(yahei), 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font* buttonFont = textcache::font(l10n::drawingFont(), 11.0f, Gdiplus::FontStyleBold, true);
         for (auto& [button, br] : l.buttons) {
             bool ok = button == Button::Ok;
             Gdiplus::GraphicsPath pill;
@@ -442,9 +450,8 @@ private:
             Gdiplus::SolidBrush fill(ok ? Gdiplus::Color(al, 158, 242, 115) : Gdiplus::Color((BYTE)(a * 0.16f * 255), 255, 255, 255));
             g.FillPath(&fill, &pill);
             Gdiplus::SolidBrush text(ok ? Gdiplus::Color(al, 20, 56, 10) : Gdiplus::Color(al, 242, 242, 242));
-            Gdiplus::RectF box;
-            g.MeasureString(label(button), -1, &buttonFont, Gdiplus::PointF(0, 0), &box);
-            g.DrawString(label(button), -1, &buttonFont,
+            Gdiplus::RectF box = textcache::measure(g, label(button), buttonFont);
+            g.DrawString(label(button), -1, buttonFont,
                          Gdiplus::PointF(br.X + (br.Width - box.Width) / 2, br.Y + (br.Height - box.Height) / 2 + 0.5f), &text);
         }
         g.Restore(state);
@@ -452,7 +459,8 @@ private:
 
     void drawAck(Gdiplus::Graphics& g, double age) const {
         std::wstring text = Loc::enjoyYourBreak2();
-        float w = measure(text, 11.5f) + 22 + CupWidth;
+        float textW = ackWidth(text);
+        float w = textW + 22 + CupWidth;
         Gdiplus::RectF r(CatPhysics::SeatAnchor.x - w / 2, 46.0f, w, 21.0f);
         float a = std::clamp(std::min((float)(age / 0.2), (float)((AckLife - age) / 0.8)), 0.0f, 1.0f);
         BYTE al = (BYTE)(a * 255);
@@ -462,13 +470,11 @@ private:
         g.ScaleTransform(pop, pop);
         g.TranslateTransform(-(r.X + r.Width / 2), -(r.Y + r.Height / 2));
         fillBubble(g, r, r.Height / 2, a);
-        Gdiplus::FontFamily yahei(l10n::drawingFont());
-        Gdiplus::Font font(family(yahei), 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font* font = textcache::font(l10n::drawingFont(), 11.5f, Gdiplus::FontStyleBold, true);
         Gdiplus::SolidBrush ink(Gdiplus::Color(al, 247, 247, 247));
-        Gdiplus::RectF box;
-        g.MeasureString(text.c_str(), -1, &font, Gdiplus::PointF(0, 0), &box);
-        g.DrawString(text.c_str(), -1, &font, Gdiplus::PointF(r.X + 9, r.Y + (r.Height - box.Height) / 2 + 0.5f), &ink);
-        drawCup(g, r.X + 11 + measure(text, 11.5f) + 3, r.Y + 3.5f, al);
+        Gdiplus::RectF box = textcache::measure(g, text, font);
+        g.DrawString(text.c_str(), -1, font, Gdiplus::PointF(r.X + 9, r.Y + (r.Height - box.Height) / 2 + 0.5f), &ink);
+        drawCup(g, r.X + 11 + textW + 3, r.Y + 3.5f, al);
         g.Restore(state);
     }
 };
