@@ -4,6 +4,16 @@ English | [中文](CHANGELOG.md)
 
 What changed in each version of Whisku, newest first. Whisku was called Whiskerkey until v1.0.2. It started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17 and was called KuroCat until v1.3.3-mmccqq.8: those versions are listed below Whiskerkey 1.0, with version numbers like `v1.3.3-mmccqq.5` (the upstream version, then this project's release number).
 
+## v1.4.4 — 2026-11-28
+
+macOS and Windows.
+
+- **Covers its eyes for passwords**: while you type in a password field, the cat covers its eyes with its paws and shows nothing of what you press (no paw on the key, no glowing key, no key bubble), so a screen share or recording can't give your password away. When you leave the field, it types along again. **Settings → Fun** has a **Demo** button.
+- **(Mac) What's hiding your typing**: when an app keeps macOS's Secure Input on (usually a password box left focused), the cat can't see your typing. After 15 seconds, the cat's menu says which app, and clicking it explains how to fix it.
+- **A fresh look**: the American Shorthair's face is gray now, so it no longer looks like it's wearing a white mask. The tabby coats' front legs show their fur color, and stretched arms grow out of the body smoothly. The mini mouse sits closer to the cat, so the arm on it is shorter. Orange & white now comes with classic neon chartreuse eyes.
+- **Timing**: the ball of yarn comes on 30% of pauses (was 40%), the cat dozes off 60 seconds after your last input (was 45), and it stays grumpy for 8 seconds (was 10).
+- **Fix (Mac)**: clicking the AirPods demo again while it runs no longer leaves the cat wearing AirPods for good.
+
 ## v1.4.3 — 2026-11-28
 
 macOS and Windows.
