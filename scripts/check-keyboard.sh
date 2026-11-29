@@ -14,7 +14,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REFERENCE=d98bd3784a120e88915cb64dec85a73d06e52b81   # v1.4.4
 if [ -z "$REFERENCE" ]; then
-    echo "SKIPPED: no reference set (the keyboard's look is changing on purpose); see the top of scripts/check-keyboard.sh"
+    SKIPPED="no reference set (the keyboard's look is changing on purpose): once this is on main, set REFERENCE to that commit (see the top of scripts/check-keyboard.sh)"
+    echo "SKIPPED: $SKIPPED"
+    # On GitHub Actions, also a warning on the run's page, so step 2 isn't forgotten.
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning title=Keyboard check skipped::$SKIPPED"; fi
     exit 0
 fi
 NAME="$(git -C "$ROOT" describe --tags --exact-match "$REFERENCE" 2>/dev/null || git -C "$ROOT" rev-parse --short "$REFERENCE")"

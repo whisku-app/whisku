@@ -59,8 +59,9 @@ is GPL-3.0 (`LICENSE`).
   ```
 
   `check-translations.py` without `--errors` also prints warnings worth a look by someone who reads the
-  language. `check-keyboard.sh` compares the keyboard drawing with v1.4.4's (about a minute). If you change
-  the keyboard's look on purpose, it fails: follow the steps at the top of the script.
+  language. `check-keyboard.sh` compares the keyboard drawing with a reference version's (v1.4.4 for now;
+  about a minute). If you change the keyboard's look on purpose, it fails: follow the steps at the top of the
+  script.
 
 - If you changed anything the Windows app uses (`windows/`, `shared/`, `l10n/`), also run
   `bash scripts/check-windows.sh`. It compiles the Windows app on this Mac with MinGW
