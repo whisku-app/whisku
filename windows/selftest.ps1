@@ -42,6 +42,7 @@ $tests = [ordered]@{
     "--break-selftest"    = "whisku-break-selftest.txt"
     "--update-selftest"   = "whisku-update-selftest.txt"
     "--settings-selftest" = "whisku-settings-selftest.txt"
+    "--keyboard-selftest" = "whisku-keyboard-selftest.txt"
 }
 foreach ($option in $tests.Keys) {
     if (-not (Invoke-SelfTest @($option) $tests[$option])) { $failed += $option }
@@ -52,5 +53,5 @@ if ($failed.Count -gt 0) {
     Write-Host "==> Failed: $($failed -join ', ')"
     exit 1
 }
-Write-Host "==> All five self-tests passed."
+Write-Host "==> All $($tests.Count + 1) self-tests passed."
 exit 0

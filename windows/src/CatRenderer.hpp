@@ -7,6 +7,7 @@
 #include <gdiplus.h>
 #include <cmath>
 #include <vector>
+#include <unordered_map>
 #include <algorithm>
 #include "CatPhysics.hpp"
 #include "../../shared/CoatPatterns.hpp"
@@ -22,6 +23,8 @@ enum class CatHitZone {
 class CatRenderer {
 public:
     static constexpr float RadToDeg = 57.2957795f;
+    /// Off only in `--keyboard-selftest`, for its reference frames: then the keyboard is drawn in full every frame.
+    static inline bool useSavedKeyboard = true;
 
     static CatHitZone hitTest(Pt p, const CatPhysics& physics) {
         float cx = CatPhysics::SeatAnchor.x + physics.bodyShiftX.value;
@@ -314,7 +317,208 @@ private:
         }
     }
 
+    // MARK: - Keyboard
+    //
+    // The keyboard rarely changes, so a saved picture of it is pasted. With no key lit (most frames: awake and
+    // asleep), that is all. While keys are lit, small areas around them are drawn as usual into a second picture
+    // and pasted over the first, so the result is the same as drawing everything (`--keyboard-selftest` checks).
+    // Pictures are plain pixel memory, not GDI+ objects, so they stay valid if GDI+ is restarted.
+
+    /// Device pixels (whole pixels).
+    struct PixelRect {
+        int x = 0, y = 0, w = 0, h = 0;
+        bool empty() const { return w <= 0 || h <= 0; }
+        bool intersects(const PixelRect& o) const { return x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h; }
+        PixelRect united(const PixelRect& o) const {
+            int x0 = std::min(x, o.x), y0 = std::min(y, o.y);
+            return { x0, y0, std::max(x + w, o.x + o.w) - x0, std::max(y + h, o.y + o.h) - y0 };
+        }
+    };
+
+    /// How the destination turns canvas points into pixels (a scale and an offset).
+    struct PixelGrid {
+        float sx = 1, sy = 1, dx = 0, dy = 0;
+        bool operator==(const PixelGrid& o) const { return sx == o.sx && sy == o.sy && dx == o.dx && dy == o.dy; }
+        /// The whole pixels a canvas rectangle touches, plus one (GDI+ smooths edges into the next pixel).
+        PixelRect cover(float x0, float y0, float x1, float y1) const {
+            int px0 = (int)std::floor(x0 * sx + dx) - 1, py0 = (int)std::floor(y0 * sy + dy) - 1;
+            int px1 = (int)std::ceil(x1 * sx + dx) + 1, py1 = (int)std::ceil(y1 * sy + dy) + 1;
+            return { px0, py0, px1 - px0, py1 - py0 };
+        }
+    };
+
+    struct Picture {
+        PixelRect rect;
+        std::vector<BYTE> pixels;   // 32-bit premultiplied ARGB, top row first
+    };
+
+    struct SavedKeyboard {
+        KeyboardTheme theme;
+        bool showLegends;
+        PixelGrid grid;
+        Picture picture;
+    };
+
+    /// The newest first. Two cats (Cat Link) each use their own; a few more cover a style or size change.
+    static std::vector<SavedKeyboard>& savedKeyboards() {
+        static std::vector<SavedKeyboard> saved;
+        return saved;
+    }
+
     static void drawKeyboard(Gdiplus::Graphics& g, const CatPhysics& physics, KeyboardTheme theme, EyeColorTheme eyeTheme, bool showLegends) {
+        using namespace Gdiplus;
+        const auto& keyGlow = physics.keyGlow;
+        Matrix m;
+        g.GetTransform(&m);
+        REAL e[6];
+        m.GetElements(e);
+        // Only for an upright, unrotated drawing.
+        if (!useSavedKeyboard || e[1] != 0.0f || e[2] != 0.0f || e[0] <= 0.0f || e[3] <= 0.0f) {
+            drawKeyboardLive(g, keyGlow, theme, eyeTheme, showLegends);
+            return;
+        }
+        const PixelGrid grid = { e[0], e[3], e[4], e[5] };
+        const SavedKeyboard* saved = savedKeyboard(g, grid, theme, showLegends);
+        if (!saved) { drawKeyboardLive(g, keyGlow, theme, eyeTheme, showLegends); return; }
+
+        std::vector<PixelRect> areas;
+        for (const auto& cap : KeyboardLayout::keycaps()) {
+            auto it = keyGlow.find(cap.key);
+            if (it != keyGlow.end()) areas.push_back(deviceArea(cap, it->second, grid));
+        }
+        areas = disjoint(areas);
+        if (areas.empty()) {
+            paste(g, saved->picture, nullptr, nullptr);
+            // Glow for keys with no key on this small keyboard (fn, `, right Control).
+            if (!keyGlow.empty()) drawKeyHalos(g, keyGlow, eyeTheme);
+            return;
+        }
+
+        // The lit keys, drawn as usual on a picture exactly like the saved one (same pixels, same size): a clip,
+        // or a picture's own border, changes how edges near it are smoothed. Keys that can't reach the areas
+        // are skipped.
+        Picture lit = makePicture(g, grid, saved->picture.rect, [&](Graphics& pg) {
+            drawKeyboardLive(pg, keyGlow, theme, eyeTheme, showLegends, &areas, &grid, false);
+        });
+        if (lit.pixels.empty()) { drawKeyboardLive(g, keyGlow, theme, eyeTheme, showLegends); return; }
+        paste(g, saved->picture, nullptr, &areas);   // everywhere but the areas
+        paste(g, lit, &areas, nullptr);              // only the areas
+        drawKeyHalos(g, keyGlow, eyeTheme);
+    }
+
+    /// The saved picture of the resting keyboard on `grid` (made first if needed); null if it can't be made.
+    static const SavedKeyboard* savedKeyboard(Gdiplus::Graphics& g, const PixelGrid& grid, KeyboardTheme theme, bool showLegends) {
+        auto& saved = savedKeyboards();
+        for (size_t i = 0; i < saved.size(); ++i) {
+            if (saved[i].theme == theme && saved[i].showLegends == showLegends && saved[i].grid == grid) {
+                if (i > 0) std::rotate(saved.begin(), saved.begin() + i, saved.begin() + i + 1);
+                return &saved[0];
+            }
+        }
+        // The keyboard, its case and shadow, with 2 points to spare.
+        Pt tl = KeyboardLayout::screenQuadPoint(-0.016f, -0.04f), tr = KeyboardLayout::screenQuadPoint(1.016f, -0.04f);
+        Pt bl = KeyboardLayout::screenQuadPoint(-0.016f, 1.04f), br = KeyboardLayout::screenQuadPoint(1.016f, 1.04f);
+        float x0 = std::min({ tl.x, tr.x, bl.x, br.x }) - 2, x1 = std::max({ tl.x, tr.x, bl.x, br.x }) + 2;
+        float y0 = std::min({ tl.y, tr.y, bl.y, br.y }) - 2, y1 = std::max({ tl.y, tr.y, bl.y, br.y }) + 4.5f + 3.0f + 4.0f;
+        Picture picture = makePicture(g, grid, grid.cover(x0, y0, x1, y1), [&](Gdiplus::Graphics& pg) {
+            drawKeyboardLive(pg, {}, theme, EyeColorTheme::NeonChartreuse, showLegends);
+        });
+        if (picture.pixels.empty()) return nullptr;
+        saved.insert(saved.begin(), SavedKeyboard{ theme, showLegends, grid, std::move(picture) });
+        if (saved.size() > 4) saved.pop_back();
+        return &saved[0];
+    }
+
+    /// Draws into a new picture covering `rect` (device pixels) with the destination's pixel grid and settings.
+    template <typename Draw>
+    static Picture makePicture(Gdiplus::Graphics& g, const PixelGrid& grid, PixelRect rect, Draw draw) {
+        using namespace Gdiplus;
+        Picture p;
+        if (rect.empty() || (long long)rect.w * rect.h > 4096LL * 4096LL) return p;
+        p.rect = rect;
+        p.pixels.assign((size_t)rect.w * rect.h * 4, 0);
+        {
+            Bitmap bmp(rect.w, rect.h, rect.w * 4, PixelFormat32bppPARGB, p.pixels.data());
+            Graphics pg(&bmp);
+            pg.SetSmoothingMode(g.GetSmoothingMode());
+            pg.SetPixelOffsetMode(g.GetPixelOffsetMode());
+            pg.SetTextRenderingHint(g.GetTextRenderingHint());
+            pg.SetCompositingQuality(g.GetCompositingQuality());
+            pg.SetInterpolationMode(g.GetInterpolationMode());
+            Matrix m(grid.sx, 0.0f, 0.0f, grid.sy, grid.dx - rect.x, grid.dy - rect.y);
+            pg.SetTransform(&m);
+            draw(pg);
+            pg.Flush(FlushIntentionSync);
+        }
+        return p;
+    }
+
+    /// Pastes a picture pixel for pixel: only inside `only`, or everywhere but `except` (device pixels).
+    static void paste(Gdiplus::Graphics& g, const Picture& p, const std::vector<PixelRect>* only, const std::vector<PixelRect>* except) {
+        using namespace Gdiplus;
+        GraphicsState s = g.Save();
+        g.ResetTransform();
+        g.SetInterpolationMode(InterpolationModeNearestNeighbor);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        if (only) {
+            Region r;
+            r.MakeEmpty();
+            for (const auto& a : *only) r.Union(Rect(a.x, a.y, a.w, a.h));
+            g.SetClip(&r, CombineModeIntersect);
+        } else if (except) {
+            Region r(Rect(p.rect.x, p.rect.y, p.rect.w, p.rect.h));
+            for (const auto& a : *except) r.Exclude(Rect(a.x, a.y, a.w, a.h));
+            g.SetClip(&r, CombineModeIntersect);
+        }
+        Bitmap bmp(p.rect.w, p.rect.h, p.rect.w * 4, PixelFormat32bppPARGB, const_cast<BYTE*>(p.pixels.data()));
+        g.DrawImage(&bmp, Rect(p.rect.x, p.rect.y, p.rect.w, p.rect.h), 0, 0, p.rect.w, p.rect.h, UnitPixel);
+        g.Restore(s);
+    }
+
+    /// A key's corners, pressed down by `glow` (fully lit keys sink 1.9 points).
+    static void keyQuad(const VisualKeycap& cap, float glow, Pt& kTL, Pt& kTR, Pt& kBR, Pt& kBL) {
+        constexpr float padU = 0.0028f;
+        constexpr float padV = 0.014f;
+        // 180° rotated to face the cat
+        float su0 = (1.0f - (cap.xUnits + cap.widthUnits)) + padU;
+        float su1 = (1.0f - cap.xUnits) - padU;
+        float sv0 = (1.0f - (cap.row + 1) / 5.0f) + padV;
+        float sv1 = (1.0f - cap.row / 5.0f) - padV;
+        float dy = glow * 1.9f;
+        kTL = KeyboardLayout::screenQuadPoint(su0, sv0); kTL.y += dy;
+        kTR = KeyboardLayout::screenQuadPoint(su1, sv0); kTR.y += dy;
+        kBR = KeyboardLayout::screenQuadPoint(su1, sv1); kBR.y += dy;
+        kBL = KeyboardLayout::screenQuadPoint(su0, sv1); kBL.y += dy;
+    }
+
+    /// The device pixels a key can touch, resting or pressed by `glow`: its corners, its border and smoothing.
+    static PixelRect deviceArea(const VisualKeycap& cap, float glow, const PixelGrid& grid) {
+        Pt q[8];
+        keyQuad(cap, 0.0f, q[0], q[1], q[2], q[3]);
+        keyQuad(cap, glow, q[4], q[5], q[6], q[7]);
+        float x0 = q[0].x, x1 = q[0].x, y0 = q[0].y, y1 = q[0].y;
+        for (const Pt& p : q) { x0 = std::min(x0, p.x); x1 = std::max(x1, p.x); y0 = std::min(y0, p.y); y1 = std::max(y1, p.y); }
+        return grid.cover(x0 - 1.5f, y0 - 1.5f, x1 + 1.5f, y1 + 1.5f);
+    }
+
+    /// The same pixels as `rects`, as rectangles that don't overlap (overlapping ones are joined).
+    static std::vector<PixelRect> disjoint(const std::vector<PixelRect>& rects) {
+        std::vector<PixelRect> result;
+        for (PixelRect r : rects) {
+            for (size_t i = 0; i < result.size(); ) {
+                if (result[i].intersects(r)) { r = r.united(result[i]); result.erase(result.begin() + i); i = 0; }
+                else ++i;
+            }
+            result.push_back(r);
+        }
+        return result;
+    }
+
+    /// Draws the whole keyboard, with `keyGlow` lighting (and pressing down) keys. With `onlyNear`, keys that can't
+    /// reach those areas (device pixels) are left out.
+    static void drawKeyboardLive(Gdiplus::Graphics& g, const std::unordered_map<PhysicalKey, float>& keyGlow, KeyboardTheme theme,
+                                 EyeColorTheme eyeTheme, bool showLegends, const std::vector<PixelRect>* onlyNear = nullptr,
+                                 const PixelGrid* grid = nullptr, bool halos = true) {
         using namespace Gdiplus;
         Pt tl = KeyboardLayout::screenQuadPoint(-0.012f, -0.04f);
         Pt tr = KeyboardLayout::screenQuadPoint(1.012f, -0.04f);
@@ -362,7 +566,6 @@ private:
 
         constexpr float padU = 0.0028f;
         constexpr float padV = 0.014f;
-        Color glowCol = eyePrimary(eyeTheme, 215);
         Pen keyBorderPen(borderCol, 0.65f);
         FontFamily kbFF(L"Segoe UI");
         StringFormat kbSF;
@@ -371,8 +574,14 @@ private:
 
         for (const auto& cap : KeyboardLayout::keycaps()) {
             float glow = 0.0f;
-            auto it = physics.keyGlow.find(cap.key);
-            if (it != physics.keyGlow.end()) glow = it->second;
+            auto it = keyGlow.find(cap.key);
+            if (it != keyGlow.end()) glow = it->second;
+            if (onlyNear && grid) {
+                PixelRect area = deviceArea(cap, glow, *grid);
+                bool reaches = false;
+                for (const auto& a : *onlyNear) reaches = reaches || a.intersects(area);
+                if (!reaches) continue;
+            }
 
             // 180° rotated to face the cat
             float su0 = (1.0f - (cap.xUnits + cap.widthUnits)) + padU;
@@ -389,7 +598,7 @@ private:
             GraphicsPath kp;
             addQuadPoly(kp, kTL, kTR, kBR, kBL);
             Color fill = cap.isAmberAccent ? accentCol : keyCol;
-            if (glow > 0.02f) fill = blendColor(fill, glowCol, glow * 0.55f);
+            if (glow > 0.02f) fill = blendColor(fill, eyePrimary(eyeTheme, 215), glow * 0.55f);
 
             SolidBrush kb(fill);
             g.FillPath(&kb, &kp);
@@ -426,8 +635,15 @@ private:
             }
         }
 
-        // Radiant backlit glow halos over pressed keys
-        for (const auto& kv : physics.keyGlow) {
+        if (halos) drawKeyHalos(g, keyGlow, eyeTheme);
+    }
+
+
+    /// Radiant backlit glow halos over pressed keys.
+    static void drawKeyHalos(Gdiplus::Graphics& g, const std::unordered_map<PhysicalKey, float>& keyGlow, EyeColorTheme eyeTheme) {
+        using namespace Gdiplus;
+        Color glowCol = eyePrimary(eyeTheme, 215);
+        for (const auto& kv : keyGlow) {
             if (kv.second <= 0.05f) continue;
             Pt c = KeyboardLayout::canvasPointForKey(kv.first);
             float r = 17.0f + kv.second * 6.0f;

@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cwchar>
 #include <algorithm>
+#include <random>
 #include <cstdarg>
 #include <cstdio>
 #include "KeyMap.hpp"
@@ -2828,6 +2829,129 @@ int runPresent() {
 
 }  // namespace bench
 
+// MARK: - Keyboard self-test (run on GitHub Actions by windows/selftest.ps1)
+
+/// `Whisku.exe --keyboard-selftest`: the keyboard drawn from saved pictures must match the keyboard drawn in full,
+/// at most 1 apart per color channel. Every style, labels on and off, 100/125/150/200%, no key lit and keys lit at
+/// several glow levels and in several glow colors, a key that isn't on this small keyboard, every key lit alone,
+/// and two cats in different styles one after the other (Cat Link), first in a fixed order, then shuffled, so a
+/// picture that isn't remade when it should be shows up.
+/// Writes whisku-keyboard-selftest.txt; exit code 0 = pass.
+int runKeyboardSelfTest() {
+    Gdiplus::GdiplusStartupInput in;
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartup(&token, &in, nullptr);
+    struct Scene {
+        float scale;
+        KeyboardTheme theme;
+        bool legends;
+        EyeColorTheme eye;
+        std::unordered_map<PhysicalKey, float> lit;
+        std::string name;
+    };
+    const KeyboardTheme themes[] = { KeyboardTheme::ClassicMilk, KeyboardTheme::MidnightHacker, KeyboardTheme::RetroCream };
+    const char* themeNames[] = { "classic", "midnight", "retro" };
+    std::unordered_map<PhysicalKey, float> several = { { PhysicalKey::K1, 1.0f }, { PhysicalKey::W, 0.75f },
+        { PhysicalKey::S, 0.5f }, { PhysicalKey::V, 0.2f }, { PhysicalKey::Space, 0.9f } };
+    std::unordered_map<PhysicalKey, float> all;
+    for (const auto& cap : KeyboardLayout::keycaps()) all[cap.key] = 1.0f;
+    std::vector<Scene> scenes;
+    for (float scale : { 1.0f, 1.25f, 1.5f, 2.0f }) {
+        for (bool legends : { false, true }) {
+            for (int t = 0; t < 3; ++t) {
+                char base[64];
+                snprintf(base, sizeof(base), "%d%% %s labels %s", (int)(scale * 100), themeNames[t], legends ? "on" : "off");
+                Scene s = { scale, themes[t], legends, EyeColorTheme::NeonChartreuse, {}, std::string(base) + ", no key lit" };
+                scenes.push_back(s);
+                for (float glow : { 1.0f, 0.5f, 0.1f, 0.04f }) {
+                    Scene k = s; k.lit = { { PhysicalKey::F, glow } };
+                    k.name = std::string(base) + ", one key at " + std::to_string(glow).substr(0, 4);
+                    scenes.push_back(k);
+                }
+                Scene sv = s; sv.lit = several; sv.name = std::string(base) + ", several keys"; scenes.push_back(sv);
+                // Keys with no key on this small keyboard still glow.
+                Scene off = s; off.lit = { { PhysicalKey::Fn, 1.0f } }; off.name = std::string(base) + ", fn lit (not on this keyboard)";
+                scenes.push_back(off);
+                Scene a = s; a.lit = all; a.name = std::string(base) + ", every key lit"; scenes.push_back(a);
+                for (EyeColorTheme eye : { EyeColorTheme::SiameseBlue, EyeColorTheme::WarmAmber, EyeColorTheme::IceCyan }) {
+                    Scene c = s; c.eye = eye; c.lit = { { PhysicalKey::F, 1.0f } };
+                    c.name = std::string(base) + ", one key at 1 in another glow color"; scenes.push_back(c);
+                }
+                // Cat Link draws two cats one after the other: the friend's in its own style.
+                Scene f = s; f.theme = themes[(t + 1) % 3];
+                f.name = std::string(base) + ", then the friend's cat (" + themeNames[(t + 1) % 3] + ")";
+                scenes.push_back(f);
+                scenes.push_back(s);
+                scenes.push_back(sv);
+            }
+        }
+    }
+    // Every key lit alone (the review agent's test found edge differences that only some keys show).
+    for (float scale : { 1.0f, 2.0f }) {
+        for (int t = 0; t < 3; ++t) {
+            for (int k = 0; k < (int)PhysicalKey::None; ++k) {
+                char name[96];
+                snprintf(name, sizeof(name), "%d%% %s labels on, key %d lit alone", (int)(scale * 100), themeNames[t], k);
+                scenes.push_back({ scale, themes[t], true, EyeColorTheme::NeonChartreuse, { { (PhysicalKey)k, 1.0f } }, name });
+            }
+        }
+    }
+    std::vector<Scene> order = scenes;
+    std::mt19937 rng(7);
+    std::shuffle(order.begin(), order.end(), rng);
+    scenes.insert(scenes.end(), order.begin(), order.end());
+
+    auto render = [](const Scene& s, bool saved, std::vector<BYTE>& buf, int& w, int& h) {
+        w = (int)std::lround(CatPhysics::CanvasWidth * s.scale);
+        h = (int)std::lround(CatPhysics::CanvasHeight * s.scale);
+        buf.assign((size_t)w * h * 4, 0);
+        Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, buf.data());
+        Gdiplus::Graphics g(&bmp);
+        g.Clear(Gdiplus::Color(0, 0, 0, 0));
+        g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
+        CatPhysics p;
+        p.keyGlow = s.lit;
+        CatSettings st;
+        st.keyboardTheme = s.theme;
+        st.showKeyLegends = s.legends;
+        st.eyeTheme = s.eye;
+        CatRenderer::useSavedKeyboard = saved;
+        CatRenderer::draw(g, p, st);
+        CatRenderer::useSavedKeyboard = true;
+        g.Flush(Gdiplus::FlushIntentionSync);
+    };
+
+    std::string log = bench::line("Keyboard self-test: %d frames, each drawn in full and from saved pictures", (int)scenes.size());
+    int failed = 0, framesOff = 0, largest = 0;
+    long long pixelsOff = 0;
+    std::vector<BYTE> full, fromSaved;
+    for (const Scene& s : scenes) {
+        int w = 0, h = 0;
+        render(s, false, full, w, h);
+        render(s, true, fromSaved, w, h);
+        int frameLargest = 0, over = 0;
+        long long off = 0;
+        for (size_t i = 0; i < full.size(); i += 4) {
+            int d = 0;
+            for (int c = 0; c < 4; ++c) d = std::max(d, std::abs((int)full[i + c] - (int)fromSaved[i + c]));
+            if (d > 0) ++off;
+            if (d > 1) ++over;
+            frameLargest = std::max(frameLargest, d);
+        }
+        if (off > 0) { ++framesOff; pixelsOff += off; }
+        largest = std::max(largest, frameLargest);
+        if (over > 0) {
+            if (++failed <= 10) log += bench::line("FAIL %s: %d pixels differ by more than 1, up to %d", s.name.c_str(), over, frameLargest);
+        }
+    }
+    log += bench::line("%d frames differ, %lld pixels in all; largest difference %d", framesOff, pixelsOff, largest);
+    log += failed == 0 ? "PASS: the saved keyboard matches the full drawing within 1 per channel\n"
+                       : bench::line("FAIL: %d frames differ by more than 1", failed);
+    bench::writeLog(L"whisku-keyboard-selftest.txt", log);
+    Gdiplus::GdiplusShutdown(token);
+    return failed == 0 ? 0 : 1;
+}
+
 // MARK: - Cat Link self-test (run on GitHub Actions by windows/selftest.ps1)
 
 catlink::Event testHello(const char* name, const char* coat) {
@@ -4257,6 +4381,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
     if (commandLineHasFlag(L"--bench-render")) return bench::runRender();
     if (commandLineHasFlag(L"--bench-present")) return bench::runPresent();
+    if (commandLineHasFlag(L"--keyboard-selftest")) return runKeyboardSelfTest();
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();
