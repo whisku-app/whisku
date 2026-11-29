@@ -20,7 +20,7 @@ inline const wchar_t* const en[] = {
     L"Whisku keyboard cat",
     L"Whisku keyboard cat · Cat Link on (sharing paused)",
     L"Whisku keyboard cat · Cat Link on",
-    L"\U0001F9EA Whisku Dev: test build",
+    L"\U0001F9EA {name}: test build",
     L"⚠️ Open System Settings to allow Input Monitoring…",
     L"Restart Whisku (after allowing it)",
     L"⌨️ {holder} is hiding your typing (Secure Input)",
@@ -317,7 +317,7 @@ inline const wchar_t* const zhHans[] = {
     L"Whisku 黑猫键盘桌宠",
     L"Whisku 黑猫键盘桌宠 · 猫咪连线中（暂停分享）",
     L"Whisku 黑猫键盘桌宠 · 猫咪连线中",
-    L"\U0001F9EA Whisku Dev：测试版",
+    L"\U0001F9EA {name}：测试版",
     L"⚠️ 前往系统设置开启「输入监控」…",
     L"重启 Whisku（允许之后点这里）",
     L"⌨️ {holder} 正在隐藏你的输入（安全输入）",
@@ -614,7 +614,7 @@ inline const wchar_t* const zhHant[] = {
     L"Whisku 鍵盤貓",
     L"Whisku 鍵盤貓 · 貓咪連線已開啟（暫停分享中）",
     L"Whisku 鍵盤貓 · 貓咪連線已開啟",
-    L"\U0001F9EA Whisku Dev：測試版",
+    L"\U0001F9EA {name}：測試版",
     L"⚠️ 打開系統設定，允許「輸入監控」…",
     L"重新啟動 Whisku（允許後再按）",
     L"⌨️ {holder} 正在隱藏你的輸入（安全輸入）",
@@ -911,7 +911,7 @@ inline const wchar_t* const ja[] = {
     L"Whisku キーボード猫",
     L"Whisku キーボード猫 · 猫リンク使用中（共有一時停止中）",
     L"Whisku キーボード猫 · 猫リンク使用中",
-    L"\U0001F9EA Whisku Dev：テスト版",
+    L"\U0001F9EA {name}：テスト版",
     L"⚠️ システム設定を開いて入力監視を許可…",
     L"Whisku を再起動（許可した後）",
     L"⌨️ {holder} が入力を隠しています（セキュア入力）",
@@ -1208,7 +1208,7 @@ inline const wchar_t* const ko[] = {
     L"Whisku 키보드 고양이",
     L"Whisku 키보드 고양이 · 캣 링크 켜짐 (공유 일시 정지)",
     L"Whisku 키보드 고양이 · 캣 링크 켜짐",
-    L"\U0001F9EA Whisku Dev: 테스트 빌드",
+    L"\U0001F9EA {name}: 테스트 빌드",
     L"⚠️ 시스템 설정에서 입력 모니터링 허용하기…",
     L"Whisku 다시 시작 (허용한 후)",
     L"⌨️ {holder}에서 입력을 숨기는 중 (보안 입력)",
@@ -1505,7 +1505,7 @@ inline const wchar_t* const fr[] = {
     L"Whisku, le chat du clavier",
     L"Whisku, le chat du clavier · Cat Link activé (partage suspendu)",
     L"Whisku, le chat du clavier · Cat Link activé",
-    L"\U0001F9EA Whisku Dev : version de test",
+    L"\U0001F9EA {name} : version de test",
     L"⚠️ Ouvrir Réglages Système pour autoriser la Surveillance de l'entrée…",
     L"Relancer Whisku (après l'avoir autorisé)",
     L"⌨️ {holder} masque votre frappe (saisie sécurisée)",
@@ -1802,7 +1802,7 @@ inline const wchar_t* const es[] = {
     L"Whisku, el gato del teclado",
     L"Whisku, el gato del teclado · Cat Link activado (compartir en pausa)",
     L"Whisku, el gato del teclado · Cat Link activado",
-    L"\U0001F9EA Whisku Dev: versión de prueba",
+    L"\U0001F9EA {name}: versión de prueba",
     L"⚠️ Abrir Ajustes del Sistema para permitir la Monitorización de entrada…",
     L"Reiniciar Whisku (después de permitirlo)",
     L"⌨️ {holder} oculta lo que escribes (Entrada segura)",
@@ -2127,8 +2127,8 @@ inline const wchar_t* whiskuKeyboardCat() { return detail::s(0); }
 inline const wchar_t* whiskuKeyboardCatCat() { return detail::s(1); }
 /// Whisku keyboard cat · Cat Link on
 inline const wchar_t* whiskuKeyboardCatCatLink() { return detail::s(2); }
-/// 🧪 Whisku Dev: test build
-inline const wchar_t* whiskuDevTestBuild() { return detail::s(3); }
+/// 🧪 {name}: test build
+inline std::wstring whiskuDevTestBuild(const std::wstring& name) { return detail::f(3, { { L"name", name } }); }
 /// ⚠️ Open System Settings to allow Input Monitoring…
 inline const wchar_t* openSystemSettingsTo() { return detail::s(4); }
 /// Restart Whisku (after allowing it)

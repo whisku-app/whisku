@@ -33,10 +33,21 @@ is GPL-3.0 (`LICENSE`).
 ### macOS (on this Mac)
 
 - `./build.sh` builds `Whisku.app` in the current folder.
-- `./build.sh --dev` builds `Whisku Dev.app` in the current folder. It's a test copy with its own app ID,
-  settings and permissions, so it can run next to the installed Whisku.
-- `scripts/dev.sh` builds Whisku Dev, installs it as `/Applications/Whisku Dev.app` and starts it.
-  **There is only one installed copy on this Mac, shared by all agents.** See the rules below.
+- `./build.sh --dev <copy>` builds a test copy in the current folder. Each agent has its own copy, with its
+  own app ID, settings, Input Monitoring permission, logs and place on the screen, so the copies run next
+  to each other and next to the installed Whisku:
+
+  | Copy | App | Agent |
+  |---|---|---|
+  | `dev` (the default) | Whisku Dev | feature agent |
+  | `arch` | Whisku Arch | architecture agent |
+  | `test` | Whisku Test | review and testing agent |
+  | `promo` | Whisku Promo | marketing agent |
+
+- `scripts/dev.sh <copy>` builds your copy, installs it in `/Applications` and starts it.
+  `scripts/dev.sh --stop <copy>` quits it; `scripts/dev.sh --remove <copy>` deletes it and its settings.
+  The label next to its menu bar cat (DEV, ARCH, TEST, PROMO) and Settings › About (branch and commit)
+  show which copy and which code is running. See the rules below.
 - Run the same checks as CI before you say something works:
 
   ```bash
@@ -129,9 +140,12 @@ worktrees of one repository, so branches and commits are shared right away.
   1. `git switch --detach <branch>`
   2. Build and test. Don't commit while detached.
   3. `git switch <your-branch>`
-- **`/Applications/Whisku Dev.app` is shared.** Run `scripts/dev.sh` only when the user asks to try your
-  branch, and say which branch is installed. `./build.sh --dev` is fine at any time, because it stays in
-  your folder.
+- **Use only your own test copy.** Install and run it with `scripts/dev.sh <your copy>` whenever you need
+  to test. Never install, start or stop another agent's copy, and leave the user's Whisku alone.
+  - Quit yours with `scripts/dev.sh --stop <your copy>` when you finish: each running cat uses about half
+    a CPU core.
+  - The first time a copy starts, macOS asks the user for Input Monitoring. Tell the user before you start
+    yours for the first time.
 - **Ignored files stay in their own folder.** Each folder has its own `notes/`. The detailed changelogs
   (`CHANGELOG.md`, `CHANGELOG.en.md`) and `dist/` exist only in `Whisku/`, and the feature agent keeps the
   changelogs.

@@ -270,7 +270,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    // MARK: Whisku Dev only: open/close the window from a script and log its size, to debug layout
+    // MARK: Test copies only: open/close the window from a script and log its size, to debug layout
 
     private static var devLog: FileHandle?
     private static let devStart = CACurrentMediaTime()
@@ -278,17 +278,17 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     static func devLog(_ text: String) {
         guard DevBuild.isDev else { return }
         if devLog == nil {
-            let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Whisku Dev settings.log")
+            let url = DevBuild.logURL("settings")   // e.g. "Whisku Dev settings.log"
             FileManager.default.createFile(atPath: url.path, contents: nil)
             devLog = try? FileHandle(forWritingTo: url)
         }
         devLog?.write(Data(String(format: "%8.3f  %@\n", CACurrentMediaTime() - devStart, text).utf8))
     }
 
-    /// Whisku Dev listens for "app.whisku.dev.settings" with ["tab": 0…5] (open on that tab) or ["close": 1].
+    /// A test copy listens for "<its app ID>.settings" (e.g. "app.whisku.dev.settings") with ["tab": 0…5] (open on that tab) or ["close": 1].
     func startDevHooks(app: AppDelegate) {
         guard DevBuild.isDev else { return }
-        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("app.whisku.dev.settings"), object: nil, queue: .main) { [weak self, weak app] note in
+        DistributedNotificationCenter.default().addObserver(forName: DevBuild.settingsNotification, object: nil, queue: .main) { [weak self, weak app] note in
             guard let self, let app else { return }
             let info = note.userInfo ?? [:]
             if info["close"] != nil { Self.devLog("-- close"); self.window?.performClose(nil); return }
@@ -806,9 +806,12 @@ private struct AboutTab: View {
                 HStack(spacing: 14) {
                     Image(nsImage: NSApp.applicationIconImage ?? NSImage()).resizable().frame(width: 64, height: 64)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(DevBuild.isDev ? "Whisku Dev" : "Whisku").font(.title2.bold())
+                        Text(DevBuild.isDev ? DevBuild.name : "Whisku").font(.title2.bold())
                         Text(Loc.version(model.version) + (DevBuild.isDev ? Loc.testBuildNoUpdates : ""))
                             .foregroundStyle(.secondary)
+                        if DevBuild.isDev && !DevBuild.source.isEmpty {
+                            Text(DevBuild.source).font(.caption.monospaced()).foregroundStyle(.secondary)   // branch + commit
+                        }
                     }
                 }
                 if !DevBuild.isDev {

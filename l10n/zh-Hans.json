@@ -2,7 +2,7 @@
   "whiskuKeyboardCat": "Whisku 黑猫键盘桌宠",
   "whiskuKeyboardCatCat": "Whisku 黑猫键盘桌宠 · 猫咪连线中（暂停分享）",
   "whiskuKeyboardCatCatLink": "Whisku 黑猫键盘桌宠 · 猫咪连线中",
-  "whiskuDevTestBuild": "🧪 Whisku Dev：测试版",
+  "whiskuDevTestBuild": "🧪 {name}：测试版",
   "openSystemSettingsTo": "⚠️ 前往系统设置开启「输入监控」…",
   "restartWhiskuAfterAllowing": "重启 Whisku（允许之后点这里）",
   "isHidingYourTyping": "⌨️ {holder} 正在隐藏你的输入（安全输入）",

@@ -2,7 +2,7 @@
   "whiskuKeyboardCat": "Whisku 鍵盤貓",
   "whiskuKeyboardCatCat": "Whisku 鍵盤貓 · 貓咪連線已開啟（暫停分享中）",
   "whiskuKeyboardCatCatLink": "Whisku 鍵盤貓 · 貓咪連線已開啟",
-  "whiskuDevTestBuild": "🧪 Whisku Dev：測試版",
+  "whiskuDevTestBuild": "🧪 {name}：測試版",
   "openSystemSettingsTo": "⚠️ 打開系統設定，允許「輸入監控」…",
   "restartWhiskuAfterAllowing": "重新啟動 Whisku（允許後再按）",
   "isHidingYourTyping": "⌨️ {holder} 正在隱藏你的輸入（安全輸入）",

@@ -2,7 +2,7 @@
   "whiskuKeyboardCat": "Whisku キーボード猫",
   "whiskuKeyboardCatCat": "Whisku キーボード猫 · 猫リンク使用中（共有一時停止中）",
   "whiskuKeyboardCatCatLink": "Whisku キーボード猫 · 猫リンク使用中",
-  "whiskuDevTestBuild": "🧪 Whisku Dev：テスト版",
+  "whiskuDevTestBuild": "🧪 {name}：テスト版",
   "openSystemSettingsTo": "⚠️ システム設定を開いて入力監視を許可…",
   "restartWhiskuAfterAllowing": "Whisku を再起動（許可した後）",
   "isHidingYourTyping": "⌨️ {holder} が入力を隠しています（セキュア入力）",

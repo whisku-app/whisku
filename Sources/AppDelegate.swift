@@ -32,12 +32,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
         if resolveDuplicateRunningCopies() { return }
         NSApp.mainMenu = SettingsWindow.makeMainMenu()   // never shown: ⌘C/⌘V/⌘W in the settings window
-        SettingsWindow.shared.startDevHooks(app: self)   // Whisku Dev only
+        SettingsWindow.shared.startDevHooks(app: self)   // test copies only
         // Whisku replaces KuroCat and Whiskerkey (earlier app IDs): two cats would both react to the keyboard.
-        // (Whisku Dev runs next to the real Whisku on purpose, so it leaves other apps alone.)
+        // (A test copy runs next to the real Whisku on purpose, so it leaves other apps alone.)
         if !DevBuild.isDev { KuroCatMigration.quitRunningKuroCat() }
 
-        overlayWindow = OverlayWindow(defaultShiftX: DevBuild.isDev ? DevBuild.catShiftX : 0)
+        overlayWindow = OverlayWindow(defaultPlacement: DevBuild.isDev ? DevBuild.startOrigin : nil)
         overlayWindow.orderFrontRegardless()
 
         let catView = overlayWindow.catView
@@ -134,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Check this fork's GitHub Releases shortly after launch, then every few hours
         startUpdateChecks()
-        guard !DevBuild.isDev else { return }   // Whisku Dev never changes Claude Code's settings
+        guard !DevBuild.isDev else { return }   // a test copy never changes Claude Code's settings
         KuroCatMigration.repointRenamedClaudeHooks()
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
             KuroCatMigration.offerCleanup()
@@ -265,16 +265,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image = makeMenuBarCatIcon()
             button.toolTip = Loc.whiskuKeyboardCat
         }
-        updateLinkIndicator(false)   // Whisku Dev shows "DEV" next to its cat
+        updateLinkIndicator(false)   // a test copy shows its label (DEV, ARCH, TEST, PROMO) next to its cat
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
     }
 
-    /// A small 🔗 next to the menu bar cat while linked with an online friend (and "DEV" in Whisku Dev).
+    /// A small 🔗 next to the menu bar cat while linked with an online friend (and DEV, ARCH, … in a test copy).
     private func updateLinkIndicator(_ linked: Bool) {
         guard let statusItem, let button = statusItem.button else { return }
-        let title = (DevBuild.isDev ? "DEV" : "") + (linked ? "🔗" : "")
+        let title = (DevBuild.isDev ? DevBuild.label : "") + (linked ? "🔗" : "")
         statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
         button.title = title
         button.imagePosition = title.isEmpty ? .imageOnly : .imageLeft
@@ -297,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         let engine = InputEngine.shared
 
-        if DevBuild.isDev { menu.addItem(disabledItem(Loc.whiskuDevTestBuild)) }
+        if DevBuild.isDev { menu.addItem(disabledItem(Loc.whiskuDevTestBuild(DevBuild.name))) }
 
         // Only while the keyboard permission is missing: how to fix it, then a restart to pick it up.
         if engine.status == .needsPermission {
@@ -450,7 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return dir.appendingPathComponent("\(Self.launchAgentLabel).plist")
     }
 
-    static let launchAgentLabel = DevBuild.isDev ? "app.whisku.dev" : "app.whisku"
+    static let launchAgentLabel = DevBuild.isDev ? (Bundle.main.bundleIdentifier ?? "app.whisku.dev") : "app.whisku"
 
     func isAutoStartEnabled() -> Bool {
         FileManager.default.fileExists(atPath: launchAgentURL.path)
@@ -558,7 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// replace this fork with upstream's build. Kept as a switch so upstream merges stay simple.
     // MARK: - Updates (only from this fork's own GitHub Releases, never from upstream)
 
-    private static let updateChecksEnabled = !DevBuild.isDev   // Whisku Dev never updates itself
+    private static let updateChecksEnabled = !DevBuild.isDev   // a test copy never updates itself
     private static let updateRepo = "whisku-app/whisku"
     private static let latestReleaseAPI = "https://api.github.com/repos/\(updateRepo)/releases/latest"
     private static let updatePageURLString = "https://github.com/\(updateRepo)/releases/latest"

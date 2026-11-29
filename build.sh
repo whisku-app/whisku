@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ./build.sh          Whisku.app (app.whisku), the real app
-# ./build.sh --dev    "Whisku Dev.app" (app.whisku.dev), a test build that runs next to the installed
-#                     Whisku with its own settings and permission (see Sources/DevBuild.swift)
+# ./build.sh                Whisku.app (app.whisku), the real app
+# ./build.sh --dev [copy]   a test copy that runs next to the installed Whisku with its own settings and
+#                           permission: dev = "Whisku Dev.app" (the default), arch, test or promo, one per
+#                           agent (see scripts/dev-copy.sh and Sources/DevBuild.swift)
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="Whisku"   # the executable's name, in both builds
+APP_NAME="Whisku"   # the executable's name, in every build
 BUNDLE_ID="app.whisku"
 BUNDLE_NAME="Whisku"
+DEV_COPY=""
 if [ "${1:-}" = "--dev" ]; then
-    BUNDLE_ID="app.whisku.dev"
-    BUNDLE_NAME="Whisku Dev"
+    DEV_COPY="${2:-dev}"
+    source "$ROOT/scripts/dev-copy.sh"
+    dev_copy "$DEV_COPY" || exit 1
+    BUNDLE_ID="$DEV_ID"
+    BUNDLE_NAME="$DEV_NAME"
 fi
 APP_BUNDLE="$ROOT/${BUNDLE_NAME}.app"
 CONTENTS="$APP_BUNDLE/Contents"
@@ -21,10 +26,16 @@ echo "==> Building ${BUNDLE_NAME}.app..."
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
-if [ "$BUNDLE_ID" != "app.whisku" ]; then
+if [ -n "$DEV_COPY" ]; then
     PLIST="$CONTENTS/Info.plist"
+    # The branch and commit it's built from, for Settings › About ("*" = with uncommitted changes).
+    SOURCE="$(git -C "$ROOT" branch --show-current 2>/dev/null || true)"
+    SOURCE="${SOURCE:-detached} $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    git -C "$ROOT" diff --quiet HEAD 2>/dev/null || SOURCE="$SOURCE*"
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" -c "Set :CFBundleName $BUNDLE_NAME" \
-        -c "Set :CFBundleDisplayName $BUNDLE_NAME" -c "Add :WhiskuDevBuild bool true" "$PLIST"
+        -c "Set :CFBundleDisplayName $BUNDLE_NAME" -c "Add :WhiskuDevBuild bool true" \
+        -c "Add :WhiskuDevCopy string $DEV_COPY" -c "Add :WhiskuDevSlot integer $DEV_SLOT" \
+        -c "Add :WhiskuDevSource string $SOURCE" "$PLIST"
 fi
 
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then

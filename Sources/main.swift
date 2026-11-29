@@ -929,7 +929,7 @@ func renderCustomShowcaseVideo(bgPath: String, outDir: String) {
 // Bring earlier settings over once, before anything reads them: Whiskerkey's (Whisku's name and
 // app ID up to 1.1.0) first, then KuroCat's (its name before that).
 if DevBuild.isDev {
-    DevBuild.copyReleaseSettingsOnce()   // Whisku Dev: start from the installed Whisku's settings
+    DevBuild.copyReleaseSettingsOnce()   // a test copy: start from the installed Whisku's settings
 } else {
     KuroCatMigration.importWhiskerkeySettings()
     KuroCatMigration.importSettings()

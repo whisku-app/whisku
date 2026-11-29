@@ -47,17 +47,21 @@ The signing certificate (created by `scripts/create-macos-signing-cert.sh`, back
 signed any other way would make macOS forget the Input Monitoring permission, and the app refuses to
 install it.
 
-## Testing with Whisku Dev (Mac)
+## Testing with the test copies (Mac)
 
-`scripts/dev.sh` builds this folder as **Whisku Dev** (`app.whisku.dev`), installs it as
-`/Applications/Whisku Dev.app` and starts it, next to the installed Whisku. It's a separate app to macOS:
+`scripts/dev.sh <copy>` builds this folder as one of four test copies, one per agent, installs it in
+`/Applications` and starts it, next to the installed Whisku: `dev` is **Whisku Dev** (`app.whisku.dev`, the
+default), `arch` **Whisku Arch**, `test` **Whisku Test** and `promo` **Whisku Promo** (`app.whisku.dev.<copy>`).
+The list is in `scripts/dev-copy.sh`. Each copy is a separate app to macOS:
 
-- its own settings, copied once from Whisku (except Cat Link's code, so the two don't link to each other),
-  and its cat starts to the left of Whisku's;
-- its own Input Monitoring permission (macOS asks once; rebuilds keep it, same certificate);
-- no update checks, no migrations, no automatic Claude Code hook setup, its own start-at-login entry.
-  Claude Code bubbles show on both cats.
-- "DEV" next to its menu bar cat and a 🧪 line in its menu.
+- its own settings, copied once from Whisku (except Cat Link's code, so the copies don't link to each other),
+  and its cat starts one, two, three or four cats to the left of Whisku's;
+- its own Input Monitoring permission (macOS asks once per copy; rebuilds keep it, same certificate);
+- no update checks, no migrations, no automatic Claude Code hook setup, its own start-at-login entry and logs
+  (`~/Library/Logs/<copy name> hooks.log`, `… settings.log`). Claude Code bubbles show on every cat.
+- its label (DEV, ARCH, TEST or PROMO) next to its menu bar cat, a 🧪 line in its menu, and the branch and
+  commit it was built from in Settings › About.
 
-Run `scripts/dev.sh` again after each change. `scripts/dev.sh --remove` moves it to the Trash and deletes its
-settings. A plain `./build.sh` (and `scripts/release.sh`) still builds the real Whisku.app (`app.whisku`).
+Run `scripts/dev.sh <copy>` again after each change. `scripts/dev.sh --stop <copy>` quits it, and
+`scripts/dev.sh --remove <copy>` moves it to the Trash and deletes its settings. A plain `./build.sh` (and
+`scripts/release.sh`) still builds the real Whisku.app (`app.whisku`).

@@ -245,14 +245,14 @@ enum ClaudeHook {
                 "agent": agent.rawValue]
     }
 
-    /// Whisku Dev only: the event's name and its field names (never their values) in
-    /// ~/Library/Logs/Whisku Dev hooks.log, to check what an agent really sends.
+    /// Test copies only: the event's name and its field names (never their values) in
+    /// ~/Library/Logs/"<copy> hooks.log" (e.g. Whisku Dev hooks.log), to check what an agent really sends.
     private static func devLogFields(_ data: Data, agent: CodingAgent) {
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         var line = "\(Date()) \(agent.rawValue) \(obj["hook_event_name"] as? String ?? "?"): \(obj.keys.sorted().joined(separator: ", "))"
         if let input = obj["tool_input"] as? [String: Any] { line += " | tool_input: \(input.keys.sorted().joined(separator: ", "))" }
         if let tool = obj["tool_name"] as? String { line += " | tool_name=\(tool)" }
-        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Whisku Dev hooks.log")
+        let url = DevBuild.logURL("hooks")
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
         if let handle = try? FileHandle(forWritingTo: url) {
             handle.seekToEndOfFile()

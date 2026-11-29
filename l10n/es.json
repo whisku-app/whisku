@@ -2,7 +2,7 @@
   "whiskuKeyboardCat": "Whisku, el gato del teclado",
   "whiskuKeyboardCatCat": "Whisku, el gato del teclado · Cat Link activado (compartir en pausa)",
   "whiskuKeyboardCatCatLink": "Whisku, el gato del teclado · Cat Link activado",
-  "whiskuDevTestBuild": "🧪 Whisku Dev: versión de prueba",
+  "whiskuDevTestBuild": "🧪 {name}: versión de prueba",
   "openSystemSettingsTo": "⚠️ Abrir Ajustes del Sistema para permitir la Monitorización de entrada…",
   "restartWhiskuAfterAllowing": "Reiniciar Whisku (después de permitirlo)",
   "isHidingYourTyping": "⌨️ {holder} oculta lo que escribes (Entrada segura)",

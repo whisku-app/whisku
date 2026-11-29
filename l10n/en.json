@@ -2,7 +2,7 @@
   "whiskuKeyboardCat": "Whisku keyboard cat",
   "whiskuKeyboardCatCat": "Whisku keyboard cat · Cat Link on (sharing paused)",
   "whiskuKeyboardCatCatLink": "Whisku keyboard cat · Cat Link on",
-  "whiskuDevTestBuild": "🧪 Whisku Dev: test build",
+  "whiskuDevTestBuild": "🧪 {name}: test build",
   "openSystemSettingsTo": "⚠️ Open System Settings to allow Input Monitoring…",
   "restartWhiskuAfterAllowing": "Restart Whisku (after allowing it)",
   "isHidingYourTyping": "⌨️ {holder} is hiding your typing (Secure Input)",

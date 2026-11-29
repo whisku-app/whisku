@@ -227,18 +227,22 @@ final class OverlayWindow: NSPanel {
     let catView = CatCanvasView()
     private let positionKey: String
     private let defaultShiftX: CGFloat
+    private let defaultPlacement: ((CGSize) -> CGPoint)?
 
     /// `positionKey` keeps each cat's saved position separate; `defaultShiftX` moves the default
-    /// spot (a friend's cat sits to the left of yours).
-    init(positionKey: String = "Whisku.Pos", defaultShiftX: CGFloat = 0) {
+    /// spot (a friend's cat sits to the left of yours); `defaultPlacement`, if given, picks the default
+    /// spot instead (a test copy's cat sits next to the real cat).
+    init(positionKey: String = "Whisku.Pos", defaultShiftX: CGFloat = 0, defaultPlacement: ((CGSize) -> CGPoint)? = nil) {
         self.positionKey = positionKey
         self.defaultShiftX = defaultShiftX
+        self.defaultPlacement = defaultPlacement
         let scale = CatSettings.shared.scale
         let size = CGSize(
             width: CatPhysics.canvasSize.width * scale,
             height: CatPhysics.canvasSize.height * scale
         )
-        let origin = OverlayWindow.initialOrigin(for: size, key: positionKey, shiftX: defaultShiftX)
+        let origin = OverlayWindow.initialOrigin(for: size, key: positionKey,
+                                                 fallback: defaultPlacement?(size) ?? OverlayWindow.defaultOrigin(for: size, shiftX: defaultShiftX))
 
         super.init(
             contentRect: CGRect(origin: origin, size: size),
@@ -307,13 +311,13 @@ final class OverlayWindow: NSPanel {
     }
 
     func resetPosition() {
-        let origin = OverlayWindow.defaultOrigin(for: frame.size, shiftX: defaultShiftX)
+        let origin = defaultPlacement?(frame.size) ?? OverlayWindow.defaultOrigin(for: frame.size, shiftX: defaultShiftX)
         setFrameOrigin(origin)
         UserDefaults.standard.set(Double(origin.x), forKey: positionKey + "X")
         UserDefaults.standard.set(Double(origin.y), forKey: positionKey + "Y")
     }
 
-    private static func initialOrigin(for size: CGSize, key: String, shiftX: CGFloat) -> CGPoint {
+    private static func initialOrigin(for size: CGSize, key: String, fallback: CGPoint) -> CGPoint {
         let d = UserDefaults.standard
         if d.object(forKey: key + "X") != nil && d.object(forKey: key + "Y") != nil {
             let x = CGFloat(d.double(forKey: key + "X"))
@@ -325,7 +329,7 @@ final class OverlayWindow: NSPanel {
                 return saved
             }
         }
-        return defaultOrigin(for: size, shiftX: shiftX)
+        return fallback
     }
 
     private static func defaultOrigin(for size: CGSize, shiftX: CGFloat = 0) -> CGPoint {

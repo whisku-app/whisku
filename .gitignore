@@ -1,7 +1,7 @@
 .DS_Store
 KuroCat.app/
 Whisku.app/
-Whisku Dev.app/
+Whisku *.app/
 Whiskerkey.app/
 LiveDemos/
 windows/*.exe

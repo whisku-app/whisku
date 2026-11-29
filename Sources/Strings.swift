@@ -36,8 +36,8 @@ enum Loc {
     static var whiskuKeyboardCatCat: String { s(1) }
     /// Whisku keyboard cat · Cat Link on
     static var whiskuKeyboardCatCatLink: String { s(2) }
-    /// 🧪 Whisku Dev: test build
-    static var whiskuDevTestBuild: String { s(3) }
+    /// 🧪 {name}: test build
+    static func whiskuDevTestBuild(_ name: Any) -> String { f(3, [("name", name)]) }
     /// ⚠️ Open System Settings to allow Input Monitoring…
     static var openSystemSettingsTo: String { s(4) }
     /// Restart Whisku (after allowing it)
@@ -625,7 +625,7 @@ enum Loc {
         "Whisku keyboard cat",
         "Whisku keyboard cat · Cat Link on (sharing paused)",
         "Whisku keyboard cat · Cat Link on",
-        "🧪 Whisku Dev: test build",
+        "🧪 {name}: test build",
         "⚠️ Open System Settings to allow Input Monitoring…",
         "Restart Whisku (after allowing it)",
         "⌨️ {holder} is hiding your typing (Secure Input)",
@@ -923,7 +923,7 @@ enum Loc {
         "Whisku 黑猫键盘桌宠",
         "Whisku 黑猫键盘桌宠 · 猫咪连线中（暂停分享）",
         "Whisku 黑猫键盘桌宠 · 猫咪连线中",
-        "🧪 Whisku Dev：测试版",
+        "🧪 {name}：测试版",
         "⚠️ 前往系统设置开启「输入监控」…",
         "重启 Whisku（允许之后点这里）",
         "⌨️ {holder} 正在隐藏你的输入（安全输入）",
@@ -1221,7 +1221,7 @@ enum Loc {
         "Whisku 鍵盤貓",
         "Whisku 鍵盤貓 · 貓咪連線已開啟（暫停分享中）",
         "Whisku 鍵盤貓 · 貓咪連線已開啟",
-        "🧪 Whisku Dev：測試版",
+        "🧪 {name}：測試版",
         "⚠️ 打開系統設定，允許「輸入監控」…",
         "重新啟動 Whisku（允許後再按）",
         "⌨️ {holder} 正在隱藏你的輸入（安全輸入）",
@@ -1519,7 +1519,7 @@ enum Loc {
         "Whisku キーボード猫",
         "Whisku キーボード猫 · 猫リンク使用中（共有一時停止中）",
         "Whisku キーボード猫 · 猫リンク使用中",
-        "🧪 Whisku Dev：テスト版",
+        "🧪 {name}：テスト版",
         "⚠️ システム設定を開いて入力監視を許可…",
         "Whisku を再起動（許可した後）",
         "⌨️ {holder} が入力を隠しています（セキュア入力）",
@@ -1817,7 +1817,7 @@ enum Loc {
         "Whisku 키보드 고양이",
         "Whisku 키보드 고양이 · 캣 링크 켜짐 (공유 일시 정지)",
         "Whisku 키보드 고양이 · 캣 링크 켜짐",
-        "🧪 Whisku Dev: 테스트 빌드",
+        "🧪 {name}: 테스트 빌드",
         "⚠️ 시스템 설정에서 입력 모니터링 허용하기…",
         "Whisku 다시 시작 (허용한 후)",
         "⌨️ {holder}에서 입력을 숨기는 중 (보안 입력)",
@@ -2115,7 +2115,7 @@ enum Loc {
         "Whisku, le chat du clavier",
         "Whisku, le chat du clavier · Cat Link activé (partage suspendu)",
         "Whisku, le chat du clavier · Cat Link activé",
-        "🧪 Whisku Dev : version de test",
+        "🧪 {name} : version de test",
         "⚠️ Ouvrir Réglages Système pour autoriser la Surveillance de l'entrée…",
         "Relancer Whisku (après l'avoir autorisé)",
         "⌨️ {holder} masque votre frappe (saisie sécurisée)",
@@ -2413,7 +2413,7 @@ enum Loc {
         "Whisku, el gato del teclado",
         "Whisku, el gato del teclado · Cat Link activado (compartir en pausa)",
         "Whisku, el gato del teclado · Cat Link activado",
-        "🧪 Whisku Dev: versión de prueba",
+        "🧪 {name}: versión de prueba",
         "⚠️ Abrir Ajustes del Sistema para permitir la Monitorización de entrada…",
         "Reiniciar Whisku (después de permitirlo)",
         "⌨️ {holder} oculta lo que escribes (Entrada segura)",

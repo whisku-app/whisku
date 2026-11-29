@@ -2,7 +2,7 @@
   "whiskuKeyboardCat": "Whisku 키보드 고양이",
   "whiskuKeyboardCatCat": "Whisku 키보드 고양이 · 캣 링크 켜짐 (공유 일시 정지)",
   "whiskuKeyboardCatCatLink": "Whisku 키보드 고양이 · 캣 링크 켜짐",
-  "whiskuDevTestBuild": "🧪 Whisku Dev: 테스트 빌드",
+  "whiskuDevTestBuild": "🧪 {name}: 테스트 빌드",
   "openSystemSettingsTo": "⚠️ 시스템 설정에서 입력 모니터링 허용하기…",
   "restartWhiskuAfterAllowing": "Whisku 다시 시작 (허용한 후)",
   "isHidingYourTyping": "⌨️ {holder}에서 입력을 숨기는 중 (보안 입력)",
