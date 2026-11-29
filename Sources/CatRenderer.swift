@@ -1210,6 +1210,17 @@ enum CatRenderer {
         }
 
         if patterned(coat) {
+            // The arm color (gray or orange) fading in from the chest, then the white sock.
+            let legRect = CGRect(x: bottom.x - 7.5, y: top.y, width: 15.0, height: bottom.y - top.y + 1.0)
+            ctx.saveGState()
+            ctx.addPath(CGPath(roundedRect: legRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
+            ctx.clip()
+            let colors = [limbColor(coat).withAlphaComponent(0).cgColor, limbColor(coat).withAlphaComponent(0.9).cgColor,
+                          limbColor(coat).cgColor] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.05, 0.42, 0.7]) {
+                ctx.drawLinearGradient(grad, start: top, end: CGPoint(x: bottom.x, y: bottom.y + 2), options: [])
+            }
+            ctx.restoreGState()
             ctx.setFillColor(pawColor(coat).cgColor)
             let cuff = CGRect(x: bottom.x - 7.5, y: bottom.y - 13, width: 15, height: 18)
             ctx.addPath(CGPath(roundedRect: cuff, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
@@ -1304,9 +1315,11 @@ enum CatRenderer {
             ctx.setFillColor(limbColor(coat).cgColor)
             ctx.addPath(limbPath)
             if patterned(coat) {
+                // Fade in from the body (like the Siamese arm), so the arm grows out of whatever fur is
+                // behind its shoulder (the white chest, or the gray/orange side).
                 ctx.saveGState(); ctx.clip()
-                let colors = [pawColor(coat).cgColor, limbColor(coat).cgColor] as CFArray
-                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.30]) {
+                let colors = [limbColor(coat).withAlphaComponent(0).cgColor, limbColor(coat).cgColor] as CFArray
+                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.24]) {
                     ctx.drawLinearGradient(gradient, start: start, end: end,
                                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
                 }
@@ -1386,11 +1399,16 @@ enum CatRenderer {
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             let first = Int(CGFloat(steps) * 0.4)
+            let lineAlpha = line.alphaComponent * min(1, coverOutline * 1.4)
             for edge in [leftEdge, rightEdge] {
-                ctx.move(to: edge[first])
-                for pt in edge.dropFirst(first + 1) { ctx.addLine(to: pt) }
-                ctx.strokePath()
+                for i in first..<(edge.count - 1) {   // fades in over the first few segments
+                    let fade = min(1, CGFloat(i - first + 1) / 4)
+                    ctx.setStrokeColor(line.withAlphaComponent(lineAlpha * fade).cgColor)
+                    ctx.move(to: edge[i]); ctx.addLine(to: edge[i + 1])
+                    ctx.strokePath()
+                }
             }
+            ctx.setStrokeColor(line.withAlphaComponent(lineAlpha).cgColor)
             ctx.strokeEllipse(in: pawRect)
             // Toes point mostly up (the paw is raised), leaning a little along the forearm.
             let tan = quadTangent(start, control, end, t: 1)

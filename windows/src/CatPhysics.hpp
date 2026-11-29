@@ -176,7 +176,7 @@ public:
     static constexpr Pt LeftPawRest     = { 164.0f, 235.0f };
     static constexpr Pt RightPawRest    = { 204.0f, 235.0f };
     static constexpr Pt HindFootRest    = { 214.0f, 234.0f };
-    static constexpr Pt MouseBaseCenter = { 78.0f, 258.0f };
+    static constexpr Pt MouseBaseCenter = { 86.0f, 238.0f };   // close to the cat, so the arm on it stays short
 
     Spring2D leftPaw{LeftPawRest};
     Spring2D rightPaw{RightPawRest};
@@ -218,12 +218,12 @@ public:
 
     // Grumpy tail (same as macOS): keep touching the tail for 3 s and the cat gets grumpy. First the tail
     // flicks faster (a warning), from 1.5 s the ears flatten, the eyes narrow and a 💢 appears, from 2 s the
-    // tail lashes even faster (the last warning), and at 3 s the tail tucks out of sight for 10 s. While
+    // tail lashes even faster (the last warning), and at 3 s the tail tucks out of sight for 8 s. While
     // grumpy, petting doesn't make it close its eyes, but calms it down faster.
     static constexpr double GrumpyAnnoyedAfter = 1.5;
     static constexpr double GrumpyLastWarningAfter = 2.0;
     static constexpr double GrumpyAfter = 3.0;
-    static constexpr double GrumpyDuration = 10.0;
+    static constexpr double GrumpyDuration = 8.0;
     /// Seconds of grumpiness each second of petting takes away (on top of time passing).
     static constexpr double GrumpyPetCalming = 2.0;
     /// 0…1: how hard the tail lashes (about half for the warning, all of it for the last warning).
@@ -235,13 +235,15 @@ public:
     bool isGrumpy() const { return nowSeconds() < grumpyUntil_; }
 
     // Idle life (same as macOS). While you're away the cat sometimes plays with a ball of yarn before it dozes
-    // off (at most once per idle stretch; it dozes off 45 s after the game, as after your last input). After
+    // off (at most once per idle stretch; it dozes off 60 s after the game, as after your last input). After
     // 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a minute (maybe the
     // yarn again) and dozes off again. Any key, mouse move or petting ends all of it at once.
     static constexpr double NapWakeMin = 1800.0, NapWakeMax = 2400.0;
     static constexpr double WakeUpDuration = 3.5;       // stretch, then yawn, then eyes open
     static constexpr double LookAroundDuration = 60.0;
-    static constexpr float YarnChanceWhenIdle = 0.4f, YarnChanceAfterNap = 0.5f;
+    static constexpr float YarnChanceWhenIdle = 0.3f, YarnChanceAfterNap = 0.5f;
+    /// The cat dozes off this long after your last input (or the last game of yarn).
+    static constexpr double DozeDelay = 60.0;
     static constexpr float YarnRadius = 10.5f, YarnY = 230.0f, YarnOffstageX = 378.0f, YarnPlayDuration = 7.7f;
     struct YarnBall {
         bool active = false;
@@ -700,9 +702,9 @@ public:
         if (!activeKeys.empty()) mosquitoDemoSleepUntil_ = 0.0;   // typing ends the menu demo
         updateIdleLife(now, dt, lastAny, !activeKeys.empty());
         bool demoSleep = now < mosquitoDemoSleepUntil_ || now < demoNapUntil_;
-        // Dozing starts 45 s after the last input or the last game of yarn (playing resets the clock), and not
+        // Dozing starts 60 s after the last input or the last game of yarn (playing resets the clock), and not
         // before the cat is done waking up.
-        double dozeFrom = std::max(lastAny + 45.0, std::max(awakeUntil_, std::max(yarnEnd_ > 0.0 ? yarnEnd_ + 45.0 : 0.0,
+        double dozeFrom = std::max(lastAny + DozeDelay, std::max(awakeUntil_, std::max(yarnEnd_ > 0.0 ? yarnEnd_ + DozeDelay : 0.0,
                                                                                   yarn.active ? now + 1.0 : 0.0)));
         if ((activeKeys.empty() && lastAny > 0.0 && now > dozeFrom) || demoSleep) {
             float targetSleep = demoSleep ? 1.0f : std::min(1.0f, (float)((now - dozeFrom) / 35.0));
@@ -717,7 +719,7 @@ public:
         } else {
             sleepiness = std::max(0.0f, sleepiness - dt * 5.0f);
         }
-        updateMosquito(now, dt, !demoSleep && (idleSec < 45.0 || !activeKeys.empty() || now < awakeUntil_), settings);
+        updateMosquito(now, dt, !demoSleep && (idleSec < DozeDelay || !activeKeys.empty() || now < awakeUntil_), settings);
 
         updateEarbudPhase(now, dt, settings);
         updateCoverEyes(now, dt);

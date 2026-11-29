@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import math
 ROOT=Path(__file__).resolve().parents[1]
-MILK=0xF2EEE4; GINGER=0xD8AA73; DARK=0x363536
+MILK=0xF2EEE4; GINGER=0xD8AA73; DARK=0x363536; SILVER=0xC2C5C1
 
 def curve(a,b,c,d,t):
     u=1-t
@@ -29,6 +29,12 @@ def artwork(silver):
         for side in [-1,1]:
             stroke(m,False,(side*49,-41),(side*37,-44),(side*33,-35),3.5,DARK,.75)
             stroke(m,False,(side*49,-20),(side*39,-25),(side*35,-14),3.2,DARK,.75)
+        # A gray plate on the face, over the white chest: it turns and nods with the face (like the eyes), so
+        # when the cat lowers its head the chest's white stays below the mouth instead of showing on the face.
+        # Its lower edge curves from under the eyes down to just below the nose.
+        shape(m,True,(-100,-100),[
+            ((100,-100),(-30,-100),(30,-100)),((100,10),(100,-70),(100,-15)),
+            ((-100,10),(32,36),(-32,36)),((-100,-100),(-100,-15),(-100,-70))],SILVER)
     else:
         shape(m,False,(51,-73),[((29,-38),(23,-76),(21,-59)),((47,4),(35,-16),(20,4))],GINGER)
         ellipse(m,False,(-59,-65,28,51),GINGER)
@@ -45,14 +51,9 @@ def artwork(silver):
         shape(m,True,(side*22,-30),[((side*16,-15),(side*24,-23),(side*18,-17)),((side*18,-30),(side*18,-21),(side*20,-24))],col,alpha)
         stroke(m,True,(side*43,3),(side*35,8),(side*29,7),3.2 if silver else 2.1,col,alpha)
         stroke(m,True,(side*43,14),(side*36,16),(side*31,15),2.8 if silver else 1.8,col,alpha)
-    if silver:
-        top=-16; hw=6
-        shape(m,True,(-hw,top),[
-            ((-9,7),(-6,top+(5)),(-6,0)),
-            ((-30,18),(-15,13),(-24,14)),((-18,34),(-32,27),(-24,33)),
-            ((18,34),(-8,35),(8,35)),((30,18),(24,33),(32,27)),((9,7),(24,14),(15,13)),
-            ((hw,top),(6,0),(6,top+(5)))],MILK)
-    else:
+    # The Shorthair's face has no white: its white muzzle (from just under the eyes to the jaw) looked like a
+    # face mask. The white chest still rises to just under the chin.
+    if not silver:
         # The white muzzle becomes a rounded bib extending into the white chest.
         shape(m,True,(0,-24),[
             ((-9,7),(-5,-16),(-4,0)),((-29,20),(-15,13),(-25,14)),

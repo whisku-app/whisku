@@ -3333,7 +3333,7 @@ int runSettingsSelfTest() {
             runFor(1.0, [&] { ++i; p.registerPetStroke({ 172.0f + (i % 2) * 12.0f, 100.0f }, 12.0f, true, cs); });
             check(p.isGrumpy() && p.petHeadIntensity < 0.05f, "Grumpy: petting doesn't make it close its eyes");
             runFor(3.0, [&] { ++i; p.registerPetStroke({ 172.0f + (i % 2) * 12.0f, 100.0f }, 12.0f, true, cs); });
-            check(!p.isGrumpy(), "Grumpy: petting calms it down faster than 10 s");
+            check(!p.isGrumpy(), "Grumpy: petting calms it down faster than 8 s");
             runFor(0.8, nullptr);
             check(p.tailTuck < 0.1f && p.angerLevel < 0.1f, "Grumpy: then the tail comes back");
         }

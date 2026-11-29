@@ -1017,6 +1017,19 @@ private:
         }
 
         if (patterned(coat)) {
+            // The arm color (gray or orange) fading in from the chest, then the white sock.
+            GraphicsPath lp;
+            addRoundedRect(lp, bottom.x - 7.5f, top.y, 15.0f, bottom.y - top.y + 1.0f, 6.5f);
+            float pad = 10.0f;
+            float span = std::max(1.0f, (bottom.y + 2.0f) - top.y);
+            float total = span + pad * 2.0f;
+            Color lc = limbColor(coat), clear(0, lc.GetR(), lc.GetG(), lc.GetB()), mostly(230, lc.GetR(), lc.GetG(), lc.GetB());
+            LinearGradientBrush grad(PointF(bottom.x, top.y - pad), PointF(bottom.x, bottom.y + 2.0f + pad), clear, lc);
+            grad.SetWrapMode(WrapModeTileFlipXY);
+            Color cols[5] = { clear, clear, mostly, lc, lc };
+            REAL pos[5] = { 0.0f, (pad + span * 0.05f) / total, (pad + span * 0.42f) / total, (pad + span * 0.7f) / total, 1.0f };
+            grad.SetInterpolationColors(cols, pos, 5);
+            g.FillPath(&grad, &lp);
             SolidBrush cuff(pawColor(coat));
             g.FillRectangle(&cuff, bottom.x-7.5f, bottom.y-13.0f, 15.0f, 13.0f);
             g.FillEllipse(&cuff, bottom.x-7.5f, bottom.y-5.0f, 15.0f, 10.0f);
@@ -1087,10 +1100,13 @@ private:
         if (coat != CatCoatTheme::Siamese) {
             SolidBrush b(limbColor(coat));
             if (patterned(coat)) {
-                LinearGradientBrush gradient(PointF(start.x,start.y),PointF(end.x,end.y),pawColor(coat),limbColor(coat));
+                // Fade in from the body (like the Siamese arm), so the arm grows out of whatever fur is
+                // behind its shoulder (the white chest, or the gray/orange side).
+                Color lc = limbColor(coat), clear(0, lc.GetR(), lc.GetG(), lc.GetB());
+                LinearGradientBrush gradient(PointF(start.x,start.y),PointF(end.x,end.y),clear,lc);
                 gradient.SetWrapMode(WrapModeTileFlipXY);
-                Color colors[3]={pawColor(coat),limbColor(coat),limbColor(coat)};
-                REAL positions[3]={0,0.30f,1};gradient.SetInterpolationColors(colors,positions,3);
+                Color colors[3]={clear,lc,lc};
+                REAL positions[3]={0,0.24f,1};gradient.SetInterpolationColors(colors,positions,3);
                 g.FillPath(&gradient,&limbPath);
             } else g.FillPath(&b, &limbPath);
             if (!patterned(coat)) g.FillEllipse(&b, pawRect);
@@ -1167,8 +1183,14 @@ private:
             Pen cp(lc, 1.4f);
             cp.SetStartCap(LineCapRound); cp.SetEndCap(LineCapRound); cp.SetLineJoin(LineJoinRound);
             int first = (int)(steps * 0.4f);
-            g.DrawLines(&cp, leftEdge.data() + first, (INT)leftEdge.size() - first);
-            g.DrawLines(&cp, rightEdge.data() + first, (INT)rightEdge.size() - first);
+            for (const auto* edge : { &leftEdge, &rightEdge }) {
+                for (int i = first; i + 1 < (int)edge->size(); ++i) {   // fades in over the first few segments
+                    float fade = std::min(1.0f, (float)(i - first + 1) / 4.0f);
+                    Pen sp(Color((BYTE)(lc.GetA() * fade), lc.GetR(), lc.GetG(), lc.GetB()), 1.4f);
+                    sp.SetStartCap(LineCapRound); sp.SetEndCap(LineCapRound);
+                    g.DrawLine(&sp, (*edge)[i], (*edge)[i + 1]);
+                }
+            }
             g.DrawEllipse(&cp, pawRect);
             // Toes point mostly up (the paw is raised), leaning a little along the forearm.
             Pt tan = quadTangent(start, ctrl, end, 1.0f);

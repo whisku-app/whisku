@@ -241,7 +241,7 @@ final class CatPhysics {
     static let leftPawRest = CGPoint(x: 164, y: 235)
     static let rightPawRest = CGPoint(x: 204, y: 235)
     static let hindFootRest = CGPoint(x: 214, y: 234)
-    static let mouseBaseCenter = CGPoint(x: 78, y: 258)
+    static let mouseBaseCenter = CGPoint(x: 86, y: 238)
 
     // Springs
     var leftPaw = Spring2D(leftPawRest)
@@ -355,12 +355,12 @@ final class CatPhysics {
 
     // Grumpy tail: keep touching the tail for 3 s and the cat gets grumpy. First the tail flicks faster (a
     // warning), from 1.5 s the ears flatten, the eyes narrow and a 💢 appears, and at 3 s the tail tucks out
-    // of sight for 10 s. While grumpy, petting doesn't make it close its eyes, but calms it down faster.
+    // of sight for 8 s. While grumpy, petting doesn't make it close its eyes, but calms it down faster.
     static let grumpyAnnoyedAfter: CFTimeInterval = 1.5
     /// From here the tail lashes even faster and wider: the last warning.
     static let grumpyLastWarningAfter: CFTimeInterval = 2
     static let grumpyAfter: CFTimeInterval = 3
-    static let grumpyDuration: CFTimeInterval = 10
+    static let grumpyDuration: CFTimeInterval = 8
     /// Seconds of grumpiness each second of petting takes away (on top of time passing).
     static let grumpyPetCalming: Double = 2
     private var tailTouchStart: CFTimeInterval = 0   // 0 = not being touched
@@ -477,12 +477,14 @@ final class CatPhysics {
     // MARK: Idle life: a ball of yarn, and waking up from a long nap
 
     // While you're away the cat sometimes plays with a ball of yarn before it dozes off (at most once per idle
-    // stretch; it dozes off 45 s after the game, as after your last input). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a
+    // stretch; it dozes off 60 s after the game, as after your last input). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a
     // minute (maybe the yarn again) and dozes off again. Any key, mouse move or petting ends all of it at once.
     static let napWakeAfter: ClosedRange<Double> = 1800...2400
     static let wakeUpDuration: Double = 3.5        // stretch, then yawn, then eyes open
     static let lookAroundDuration: Double = 60
-    static let yarnChanceWhenIdle = 0.4
+    static let yarnChanceWhenIdle = 0.3
+    /// The cat dozes off this long after your last input (or the last game of yarn).
+    static let dozeDelay: CFTimeInterval = 60
     static let yarnChanceAfterNap = 0.5
 
     struct YarnBall {
@@ -1342,9 +1344,9 @@ final class CatPhysics {
         if !activeKeys.isEmpty { mosquitoDemoSleepUntil = 0 }   // typing ends the menu demo
         updateIdleLife(now: now, dt: dt, lastActivity: lastAnyActivity, keysDown: !activeKeys.isEmpty)
         let demoSleep = now < mosquitoDemoSleepUntil || now < demoNapUntil
-        // Dozing starts 45 s after the last input or the last game of yarn (playing resets the clock), and not
+        // Dozing starts 60 s after the last input or the last game of yarn (playing resets the clock), and not
         // before the cat is done waking up.
-        let dozeFrom = max(lastAnyActivity + 45, max(awakeUntil, max(yarnEnd > 0 ? yarnEnd + 45 : 0, yarn != nil ? now + 1 : 0)))
+        let dozeFrom = max(lastAnyActivity + Self.dozeDelay, max(awakeUntil, max(yarnEnd > 0 ? yarnEnd + Self.dozeDelay : 0, yarn != nil ? now + 1 : 0)))
         if (activeKeys.isEmpty && lastAnyActivity > 0 && now > dozeFrom) || demoSleep {
             let targetSleep = demoSleep ? 1.0 : min(1.0, CGFloat((now - dozeFrom) / 35.0))
             sleepiness += (targetSleep - sleepiness) * dt * (demoSleep ? 3.0 : 1.5)
@@ -1362,7 +1364,7 @@ final class CatPhysics {
         } else {
             sleepiness = max(0, sleepiness - dt * 5.0)
         }
-        updateMosquito(now: now, dt: dt, awake: !demoSleep && (idleSeconds < 45 || !activeKeys.isEmpty || now < awakeUntil))
+        updateMosquito(now: now, dt: dt, awake: !demoSleep && (idleSeconds < Self.dozeDelay || !activeKeys.isEmpty || now < awakeUntil))
 
         updateEarbudPhase(now: now, dt: dt)
         updateCoverEyes(now: now, dt: dt)

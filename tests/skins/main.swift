@@ -50,7 +50,9 @@ func pixels(_ c:CGContext)->[UInt8] {Array(UnsafeBufferPointer(start:c.data!.ass
 func save(_ c:CGContext,_ name:String){let rep=NSBitmapImageRep(cgImage:c.makeImage()!);try! rep.representation(using:.png,properties:[:])!.write(to:output.appendingPathComponent(name))}
 var n=0
 let catRegionBytes = 720 * 460 * 4 // Cat silhouette/head/body above the keyboard (y < 230pt)
-for coat in [CatCoatTheme.classicBlack,.siamese,.shorthair] {
+// The tabby coats changed on purpose in 1.4.4 (idle legs in the arm color, arms fading in from the body,
+// the Shorthair's muzzle running into its chest), so only classic black and Siamese must still match.
+for coat in [CatCoatTheme.classicBlack,.siamese] {
  for eye in [EyeColorTheme.neonChartreuse,.siameseBlue,.warmAmber,.iceCyan] {
   for state in [0,1,2,4,5,6,7] {
    let cur = pixels(frame(coat,eye,state))
