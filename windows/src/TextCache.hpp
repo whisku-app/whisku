@@ -100,6 +100,8 @@ inline const Gdiplus::StringFormat* centered(bool noWrap) {
 
 /// What `g.MeasureString(text, -1, font, PointF(0, 0)[, format], &box)` gives, measured once for each text, font,
 /// format, text hint, page unit and scale, resolution and transform.
+/// `font` and `format` must come from textcache::font and textcache::centered: they are remembered by address, so a
+/// font made elsewhere and freed could be mistaken for a later one at the same address.
 inline Gdiplus::RectF measure(Gdiplus::Graphics& g, const std::wstring& text, const Gdiplus::Font* font,
                               const Gdiplus::StringFormat* format = nullptr) {
     auto measureNow = [&] {
