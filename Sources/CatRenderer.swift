@@ -289,8 +289,9 @@ enum CatRenderer {
         showLegends: Bool
     ) {
         // The keyboard rarely changes, so a saved picture of it is pasted. With no key lit (most frames: awake and
-        // asleep), that is all. While keys are lit, small areas around them are drawn as usual into a second
-        // picture and pasted over the first, so the result is the same as drawing everything.
+        // asleep), that is all. While keys are lit, the keys near them are drawn as usual over a saved picture of
+        // the keyboard's body, and small areas around them are pasted over the first picture, so the result is the
+        // same as drawing everything.
         let keyGlow = physics.keyGlow
         guard let grid = PixelGrid(of: ctx), let saved = savedKeyboard(on: grid, theme: theme, showLegends: showLegends) else {
             drawKeyboardLive(in: ctx, keyGlow: keyGlow, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends)
@@ -303,9 +304,9 @@ enum CatRenderer {
         areas = disjoint(areas)
         // The lit keys, drawn as usual on a picture exactly like the saved one (same pixels, same size): a clip, or a
         // picture's own border, changes how edges near it are smoothed. Keys that can't reach the areas are skipped.
-        let litKeys = areas.isEmpty ? nil : picture(on: grid, covering: saved.deviceRect) { picture in
+        let litKeys = areas.isEmpty ? nil : litKeysPicture(over: saved) { picture in
             drawKeyboardLive(in: picture, keyGlow: keyGlow, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends,
-                             onlyNear: areas, toDevice: grid.toDevice, halos: false)
+                             onlyNear: areas, toDevice: grid.toDevice, halos: false, body: false)
         }
         if !areas.isEmpty && litKeys == nil {
             drawKeyboardLive(in: ctx, keyGlow: keyGlow, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends)
@@ -396,12 +397,25 @@ enum CatRenderer {
     }
 
     /// A saved picture of the resting keyboard: valid for one style, label setting and pixel grid.
-    private struct SavedKeyboard {
+    private final class SavedKeyboard {
         let theme: KeyboardTheme
         let showLegends: Bool
         let grid: PixelGrid
         let image: CGImage
         let deviceRect: CGRect
+        /// The keyboard's body without its keys, the same size: lit keys are drawn over a copy of it.
+        let body: CGImage
+        /// Where lit keys are drawn, kept between frames (made when a key is first lit).
+        var litCanvas: CGContext?
+
+        init(theme: KeyboardTheme, showLegends: Bool, grid: PixelGrid, image: CGImage, deviceRect: CGRect, body: CGImage) {
+            self.theme = theme
+            self.showLegends = showLegends
+            self.grid = grid
+            self.image = image
+            self.deviceRect = deviceRect
+            self.body = body
+        }
     }
 
     /// The newest first. Two cats (Cat Link) each use their own; a few more cover a style or size change.
@@ -416,8 +430,11 @@ enum CatRenderer {
             let deviceRect = keyboardBounds.applying(grid.toDevice).integral
             guard let image = picture(on: grid, covering: deviceRect, draw: { picture in
                 drawKeyboardLive(in: picture, keyGlow: [:], theme: theme, eyeTheme: .neonChartreuse, showLegends: showLegends)
+            }), let body = picture(on: grid, covering: deviceRect, draw: { picture in
+                drawKeyboardLive(in: picture, keyGlow: [:], theme: theme, eyeTheme: .neonChartreuse, showLegends: false,
+                                 onlyNear: [], toDevice: grid.toDevice, halos: false)   // no area, so no key
             }) else { return nil }
-            saved = SavedKeyboard(theme: theme, showLegends: showLegends, grid: grid, image: image, deviceRect: deviceRect)
+            saved = SavedKeyboard(theme: theme, showLegends: showLegends, grid: grid, image: image, deviceRect: deviceRect, body: body)
         }
         savedKeyboards.insert(saved, at: 0)
         if savedKeyboards.count > 4 { savedKeyboards.removeLast() }
@@ -427,17 +444,40 @@ enum CatRenderer {
     /// Draws into a new picture of `deviceRect` (device pixels) on `grid`, the right way up, so every edge is
     /// smoothed exactly as when drawn straight into the destination.
     private static func picture(on grid: PixelGrid, covering deviceRect: CGRect, draw: (CGContext) -> Void) -> CGImage? {
-        guard !deviceRect.isEmpty, deviceRect.width * deviceRect.height <= 4096 * 4096,
-              let picture = CGContext(data: nil, width: Int(deviceRect.width), height: Int(deviceRect.height),
-                                      bitsPerComponent: grid.bitsPerComponent, bytesPerRow: 0, space: grid.space,
-                                      bitmapInfo: grid.bitmapInfo)
-        else { return nil }
-        let wanted = grid.toDevice.concatenating(CGAffineTransform(translationX: -deviceRect.minX, y: -deviceRect.minY))
-        picture.concatenate(wanted.concatenating(picture.userSpaceToDeviceSpaceTransform.inverted()))
-        picture.setAllowsAntialiasing(true)
-        picture.setShouldAntialias(true)
-        draw(picture)
+        guard let picture = canvas(on: grid, covering: deviceRect) else { return nil }
+        drawRightWayUp(in: picture, on: grid, covering: deviceRect, draw: draw)
         return picture.makeImage()
+    }
+
+    private static func canvas(on grid: PixelGrid, covering deviceRect: CGRect) -> CGContext? {
+        guard !deviceRect.isEmpty, deviceRect.width * deviceRect.height <= 4096 * 4096 else { return nil }
+        return CGContext(data: nil, width: Int(deviceRect.width), height: Int(deviceRect.height),
+                         bitsPerComponent: grid.bitsPerComponent, bytesPerRow: 0, space: grid.space, bitmapInfo: grid.bitmapInfo)
+    }
+
+    private static func drawRightWayUp(in canvas: CGContext, on grid: PixelGrid, covering deviceRect: CGRect,
+                                       draw: (CGContext) -> Void) {
+        canvas.saveGState()
+        let wanted = grid.toDevice.concatenating(CGAffineTransform(translationX: -deviceRect.minX, y: -deviceRect.minY))
+        canvas.concatenate(wanted.concatenating(canvas.userSpaceToDeviceSpaceTransform.inverted()))
+        canvas.setAllowsAntialiasing(true)
+        canvas.setShouldAntialias(true)
+        draw(canvas)
+        canvas.restoreGState()
+    }
+
+    /// The keys near the lit ones, drawn over a fresh copy of the keyboard's body in `saved`'s lit-keys canvas:
+    /// the same pixels as drawing the whole keyboard into a new picture, without drawing the body again.
+    private static func litKeysPicture(over saved: SavedKeyboard, draw: (CGContext) -> Void) -> CGImage? {
+        if saved.litCanvas == nil { saved.litCanvas = canvas(on: saved.grid, covering: saved.deviceRect) }
+        guard let canvas = saved.litCanvas else { return nil }
+        canvas.saveGState()
+        canvas.setBlendMode(.copy)   // replaces every pixel, so nothing of the last frame is left
+        canvas.interpolationQuality = .none
+        canvas.draw(saved.body, in: CGRect(x: 0, y: 0, width: canvas.width, height: canvas.height))
+        canvas.restoreGState()
+        drawRightWayUp(in: canvas, on: saved.grid, covering: saved.deviceRect, draw: draw)
+        return canvas.makeImage()
     }
 
     /// Pastes a picture pixel for pixel at `deviceRect`; `clip` may limit it (in device pixels).
@@ -537,7 +577,8 @@ enum CatRenderer {
         showLegends: Bool,
         onlyNear areas: [CGRect]? = nil,
         toDevice: CGAffineTransform = .identity,
-        halos: Bool = true
+        halos: Bool = true,
+        body: Bool = true
     ) {
         let tl = KeyboardLayout.screenQuadPoint(su: -0.012, sv: -0.04)
         let tr = KeyboardLayout.screenQuadPoint(su: 1.012, sv: -0.04)
@@ -546,19 +587,21 @@ enum CatRenderer {
 
         let caseDepth: CGFloat = 4.5
 
-        // Soft ambient drop shadow beneath keyboard
-        ctx.saveGState()
-        let shadowPath = roundedQuadPath(
-            tl: CGPoint(x: tl.x, y: tl.y + caseDepth + 2),
-            tr: CGPoint(x: tr.x, y: tr.y + caseDepth + 2),
-            br: CGPoint(x: br.x, y: br.y + caseDepth + 3),
-            bl: CGPoint(x: bl.x, y: bl.y + caseDepth + 3),
-            radius: 6
-        )
-        ctx.setFillColor(NSColor(calibratedWhite: 0, alpha: 0.22).cgColor)
-        ctx.addPath(shadowPath)
-        ctx.fillPath()
-        ctx.restoreGState()
+        // Soft ambient drop shadow beneath keyboard (with `body` false, the body is already there: see drawKeyboard)
+        if body {
+            ctx.saveGState()
+            let shadowPath = roundedQuadPath(
+                tl: CGPoint(x: tl.x, y: tl.y + caseDepth + 2),
+                tr: CGPoint(x: tr.x, y: tr.y + caseDepth + 2),
+                br: CGPoint(x: br.x, y: br.y + caseDepth + 3),
+                bl: CGPoint(x: bl.x, y: bl.y + caseDepth + 3),
+                radius: 6
+            )
+            ctx.setFillColor(NSColor(calibratedWhite: 0, alpha: 0.22).cgColor)
+            ctx.addPath(shadowPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
 
         // Dark 3D chassis lower lip
         let baseColor: NSColor
@@ -588,21 +631,23 @@ enum CatRenderer {
             accentColor = NSColor(calibratedRed: 0.88, green: 0.42, blue: 0.24, alpha: 1.0)
         }
 
-        let lowerChassis = roundedQuadPath(
-            tl: CGPoint(x: tl.x, y: tl.y + caseDepth),
-            tr: CGPoint(x: tr.x, y: tr.y + caseDepth),
-            br: CGPoint(x: br.x, y: br.y + caseDepth),
-            bl: CGPoint(x: bl.x, y: bl.y + caseDepth),
-            radius: 5.5
-        )
-        ctx.setFillColor(baseColor.cgColor)
-        ctx.addPath(lowerChassis)
-        ctx.fillPath()
+        if body {
+            let lowerChassis = roundedQuadPath(
+                tl: CGPoint(x: tl.x, y: tl.y + caseDepth),
+                tr: CGPoint(x: tr.x, y: tr.y + caseDepth),
+                br: CGPoint(x: br.x, y: br.y + caseDepth),
+                bl: CGPoint(x: bl.x, y: bl.y + caseDepth),
+                radius: 5.5
+            )
+            ctx.setFillColor(baseColor.cgColor)
+            ctx.addPath(lowerChassis)
+            ctx.fillPath()
 
-        let topChassis = roundedQuadPath(tl: tl, tr: tr, br: br, bl: bl, radius: 5.0)
-        ctx.setFillColor(deckColor.cgColor)
-        ctx.addPath(topChassis)
-        ctx.fillPath()
+            let topChassis = roundedQuadPath(tl: tl, tr: tr, br: br, bl: bl, radius: 5.0)
+            ctx.setFillColor(deckColor.cgColor)
+            ctx.addPath(topChassis)
+            ctx.fillPath()
+        }
 
         // Individual keycaps — tight clean mechanical spacing matching the reference video
         let glowBaseColor = eyeTheme.glowColor
