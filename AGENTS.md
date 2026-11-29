@@ -132,9 +132,9 @@ worktrees of one repository, so branches and commits are shared right away.
 
 | Agent | Folder (side by side) | Branch | Focus |
 |---|---|---|---|
-| Feature agent | `Whisku/` | `main`, plus a new branch for each feature | features, translations, releases, merging into `main` |
+| Feature agent | `Whisku/` | `main`, plus a new branch for each feature | features, translations, releases, merging into `main`, reviewing the review agent's branches |
 | Architecture agent | `Whisku-perf/` | `perf` | code structure, speed, CPU, memory and battery use |
-| Review and testing agent | `Whisku-tests/` | `tests` | reviewing branches, writing tests, finding bugs |
+| Review and testing agent | `Whisku-tests/` | `tests` | reviewing the other agents' branches, writing tests, finding bugs |
 | Marketing and product agent | `Whisku-marketing/` (website: `whisku-app.github.io-marketing/`) | `marketing` (in both repos) | the READMEs and their pictures, the GitHub repo page, whisku.app texts and pictures, store descriptions, launch posts, product ideas and priorities |
 
 - **The marketing and product agent doesn't change app code.** Feature ideas go to the user. Text that
