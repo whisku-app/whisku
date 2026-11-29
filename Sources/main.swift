@@ -5,6 +5,11 @@ import AppKit
 // with the rest of Whisku's menu. Turn that off for Whisku only.
 UserDefaults.standard.register(defaults: ["NSMenuEnableActionImages": false])
 
+// `Whisku --bench-render` and `--bench-present`: speed measurements with fixed settings that are never saved
+// (see RenderBenchmark.swift). They run before anything else reads the settings.
+if CommandLine.arguments.contains("--bench-render") { RenderBenchmark.runDrawing() }
+if CommandLine.arguments.contains("--bench-present") { RenderBenchmark.runSending() }
+
 // `Whisku --verify-update <Whisku.app>`: exit 0 if that app is signed like this one, so the
 // in-app updater would install it (used by scripts/release.sh before publishing).
 if let idx = CommandLine.arguments.firstIndex(of: "--verify-update"), idx + 1 < CommandLine.arguments.count {

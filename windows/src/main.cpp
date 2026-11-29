@@ -21,6 +21,8 @@
 #include <cmath>
 #include <cwchar>
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include "KeyMap.hpp"
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
@@ -2523,6 +2525,304 @@ int renderPreviewSheet(const std::wstring& outPath) {
     return ok ? 0 : 1;
 }
 
+// MARK: - Speed benchmark (`--bench-render`, `--bench-present`; nothing here runs in normal use)
+
+namespace bench {
+
+/// Scripted input for one scene, fed to the physics like the real input engine.
+struct Script {
+    InputEngine eng;
+    int frame = 0;
+    Script() { eng.externalFeed = true; eng.lastCursorPos = { 0, 0 }; }
+};
+
+const PhysicalKey typedKeys[] = {
+    PhysicalKey::T, PhysicalKey::H, PhysicalKey::E, PhysicalKey::Space, PhysicalKey::Q, PhysicalKey::U, PhysicalKey::I,
+    PhysicalKey::C, PhysicalKey::K, PhysicalKey::Space, PhysicalKey::B, PhysicalKey::R, PhysicalKey::O, PhysicalKey::W,
+    PhysicalKey::N, PhysicalKey::Space, PhysicalKey::F, PhysicalKey::O, PhysicalKey::X, PhysicalKey::Enter };
+
+/// Awake, nobody typing: the last input was 5 s ago.
+void awakeIdle(Script& s, CatPhysics&, const CatSettings&) {
+    s.eng.activeKeys.clear();
+    s.eng.pressedOrder.clear();
+    s.eng.lastKeyActivityTime = nowSeconds() - 5.0;
+}
+
+/// About 400 keys a minute: a new key every 9 frames, held for 6.
+void typing(Script& s, CatPhysics& p, const CatSettings& st) {
+    const int n = (int)(sizeof(typedKeys) / sizeof(typedKeys[0]));
+    PhysicalKey key = typedKeys[(s.frame / 9) % n];
+    s.eng.activeKeys.clear();
+    s.eng.pressedOrder.clear();
+    if (s.frame % 9 < 6) { s.eng.activeKeys.insert(key); s.eng.pressedOrder.push_back(key); }
+    if (s.frame % 9 == 0) { s.eng.lastKeyActivityTime = nowSeconds(); p.triggerKeyDown(key, st); }
+}
+
+/// No input since the program started. The cat's clock starts at 0, so this scene runs last and first waits in real
+/// time: it dozes off after DozeDelay and is fully asleep about 35 s later (see `realTimeUntil`).
+void asleep(Script& s, CatPhysics&, const CatSettings&) {
+    s.eng.activeKeys.clear();
+    s.eng.pressedOrder.clear();
+    s.eng.lastKeyActivityTime = s.eng.lastMouseMoveTime = 0.001;
+}
+
+struct Scene {
+    const char* name;
+    void (*drive)(Script&, CatPhysics&, const CatSettings&);
+    bool friendCat = false;
+    bool claudeBubbles = false;
+    double realTimeUntil = 0.0;   // step in real time until the clock reads this (the cat's clock starts at 0)
+};
+
+const Scene scenes[] = {
+    { "awake, idle", awakeIdle },
+    { "typing", typing },
+    { "Claude bubbles", awakeIdle, false, true },
+    { "friend's cat", awakeIdle, true },
+    { "asleep", asleep, false, false, CatPhysics::DozeDelay + 40.0 },
+};
+
+int intArgument(const wchar_t* name, int value) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    for (int i = 1; argv && i + 1 < argc; ++i) {
+        if (_wcsicmp(argv[i], name) == 0) { long n = wcstol(argv[i + 1], nullptr, 10); if (n > 0) value = (int)n; }
+    }
+    if (argv) LocalFree(argv);
+    return value;
+}
+
+/// The settings every run uses (the defaults), and the friend's look.
+CatSettings fixedSettings() { return CatSettings(); }
+CatSettings friendSettings() {
+    CatSettings fs;
+    fs.coatTheme = CatCoatTheme::Siamese;
+    fs.keyboardTheme = KeyboardTheme::MidnightHacker;
+    fs.eyeTheme = EyeColorTheme::SiameseBlue;
+    fs.showKeyBadges = false;
+    return fs;
+}
+
+/// A top-down 32-bit DIB, like the cat window's own buffer.
+struct Buffer {
+    HDC dc = nullptr; HBITMAP bmp = nullptr; HGDIOBJ old = nullptr; void* bits = nullptr;
+    Buffer(int w, int h) {
+        HDC screen = GetDC(nullptr);
+        dc = CreateCompatibleDC(screen);
+        ReleaseDC(nullptr, screen);
+        BITMAPINFO bmi = {};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (bmp) old = SelectObject(dc, bmp);
+    }
+    ~Buffer() { if (old) SelectObject(dc, old); if (bmp) DeleteObject(bmp); if (dc) DeleteDC(dc); }
+};
+
+/// Draws one frame exactly as tickAndRender / renderFriendCat do.
+void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings& st, const Scene& scene,
+               const claude::Center& bubbles) {
+    Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(buf.bits));
+    Gdiplus::Graphics g(&bmp);
+    g.Clear(Gdiplus::Color(0, 0, 0, 0));
+    g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
+    CatRenderer::draw(g, p, st);
+    if (scene.friendCat) drawFriendLabel(g, L"Mochi · online", false);
+    if (scene.claudeBubbles) bubbles.draw(g, nowSeconds());
+}
+
+double threadCpuSeconds() {
+    FILETIME c, e, k, u;
+    GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u);
+    auto s = [](FILETIME f) { return (double)(((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e7; };
+    return s(k) + s(u);
+}
+
+double processCpuSeconds() {
+    FILETIME c, e, k, u;
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    auto s = [](FILETIME f) { return (double)(((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e7; };
+    return s(k) + s(u);
+}
+
+void writeLog(const wchar_t* path, const std::string& log) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"wb") == 0 && f) { fwrite(log.data(), 1, log.size(), f); fclose(f); }
+}
+
+std::string line(const char* fmt, ...) {
+    char buf[512];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    return std::string(buf) + "\n";
+}
+
+/// `Whisku.exe --bench-render [--frames N]`: draws fixed scenes offscreen with the cat window's own code, at 2x,
+/// and writes the time per frame to whisku-bench-render.txt.
+int runRender() {
+    const int frames = intArgument(L"--frames", 600);
+    Gdiplus::GdiplusStartupInput in;
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartup(&token, &in, nullptr);
+    l10n::useForTest(L"en");
+    const int w = (int)(CatPhysics::CanvasWidth * 2), h = (int)(CatPhysics::CanvasHeight * 2);
+    const RECT rect = { 600, 300, 600 + w, 300 + h };
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    auto ms = [&](LARGE_INTEGER a, LARGE_INTEGER b) { return (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)freq.QuadPart; };
+
+    std::string log = line("Whisku render benchmark: Windows, %dx%d px (2x), %d frames per scene", w, h, frames);
+    log += line("%-16s%-16s%-8s%-8s%-9s%s", "scene", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps");
+    {
+        Buffer buf(w, h);
+        if (!buf.bits) { writeLog(L"whisku-bench-render.txt", log + "Could not make a drawing buffer\n"); return 1; }
+        for (const Scene& scene : scenes) {
+            const CatSettings st = scene.friendCat ? friendSettings() : fixedSettings();
+            CatPhysics p;
+            Script s;
+            claude::Center bubbles;
+            if (scene.claudeBubbles) {
+                bubbles.receive(claude::Kind::Done, L"whisku-site", L"bench-1", nullptr, nowSeconds());
+                bubbles.receive(claude::Kind::NeedsYou, L"x_project", L"bench-2", nullptr, nowSeconds());
+            }
+            auto prepare = [&] {
+                scene.drive(s, p, st);
+                if (scene.claudeBubbles) {
+                    bubbles.step(nowSeconds());
+                    p.wantsAttention = bubbles.needsAttention();
+                    p.bubblesShowing = !bubbles.alerts.empty();
+                }
+            };
+            while (nowSeconds() < scene.realTimeUntil) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); Sleep(16); ++s.frame; }
+            for (int i = 0; i < 120; ++i, ++s.frame) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); }
+            std::vector<double> draw, step;
+            const double cpu0 = threadCpuSeconds();
+            for (int i = 0; i < frames; ++i, ++s.frame) {
+                LARGE_INTEGER t0, t1, t2;
+                QueryPerformanceCounter(&t0);
+                prepare();
+                p.step(1.0f / 60.0f, rect, s.eng, st);
+                QueryPerformanceCounter(&t1);
+                drawFrame(buf, w, h, p, st, scene, bubbles);
+                QueryPerformanceCounter(&t2);
+                step.push_back(ms(t0, t1));
+                draw.push_back(ms(t1, t2));
+            }
+            const double cpuMsPerFrame = (threadCpuSeconds() - cpu0) * 1000.0 / frames;
+            auto mean = [](const std::vector<double>& v) { double t = 0; for (double x : v) t += x; return v.empty() ? 0.0 : t / v.size(); };
+            const double drawMean = mean(draw), stepMean = mean(step);
+            std::sort(draw.begin(), draw.end());
+            auto pct = [&](double q) { return draw.empty() ? 0.0 : draw[std::min(draw.size() - 1, (size_t)((draw.size() - 1) * q + 0.5))]; };
+            log += line("%-16s%-16.2f%-8.2f%-8.2f%-9.2f%.1f%%", scene.name, pct(0.5), pct(0.95), drawMean, stepMean,
+                        cpuMsPerFrame * 60.0 / 1000.0 * 100.0);
+        }
+    }
+    log += "CPU at 60 fps = this thread's CPU time per frame (moving + drawing) x 60, as a share of one core.\n";
+    log += "Sending frames to the screen is extra: see --bench-present.\n";
+    writeLog(L"whisku-bench-render.txt", log);
+    l10n::useForTest(nullptr);
+    Gdiplus::GdiplusShutdown(token);
+    return 0;
+}
+
+/// `Whisku.exe --bench-present [--seconds N]`: shows a test cat window and writes the CPU this process uses to
+/// send frames to the screen (UpdateLayeredWindow) to whisku-bench-present.txt. Frames are paced like the
+/// app's own loop. Desktop Window Manager's work isn't counted.
+int runPresent() {
+    const double seconds = intArgument(L"--seconds", 10);
+    Gdiplus::GdiplusStartupInput in;
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartup(&token, &in, nullptr);
+    l10n::useForTest(L"en");
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"WhiskuBenchWindow";
+    RegisterClassExW(&wc);
+    const UINT dpi = GetDpiForSystem();
+    const int w = MulDiv((int)CatPhysics::CanvasWidth, dpi, 96), h = MulDiv((int)CatPhysics::CanvasHeight, dpi, 96);
+    const RECT rect = { 40, 40, 40 + w, 40 + h };
+    HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                                wc.lpszClassName, L"", WS_POPUP, rect.left, rect.top, w, h, nullptr, nullptr, inst, nullptr);
+    std::string log = line("Whisku frame-sending benchmark: Windows, a %dx%d px window (%u dpi), 60 fps, %d s per phase", w, h, dpi, (int)seconds);
+    log += "(Only this process: Desktop Window Manager's work to put frames on screen isn't counted.)\n";
+    if (!hwnd) { writeLog(L"whisku-bench-present.txt", log + "Could not make a window\n"); return 1; }
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    {
+        Buffer buf(w, h);
+        const CatSettings st = fixedSettings();
+        claude::Center noBubbles;
+        CatPhysics p;
+        Script s;
+        struct Phase { const char* name; bool draws; bool cat; };
+        const Phase phases[] = { { "frame loop only, nothing sent", false, false },
+                                 { "blank frame each tick", true, false },
+                                 { "cat (awake, idle)", true, true } };
+        for (const Phase& phase : phases) {
+            double phaseStart = nowSeconds(), next = phaseStart + FRAME_INTERVAL, cpu0 = 0.0;
+            bool measuring = false;
+            int sent = 0, tick = 0;
+            while (true) {
+                double now = nowSeconds();
+                if (next > now) MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)((next - now) * 1000.0), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                MSG msg;
+                while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+                now = nowSeconds();
+                if (now < next) continue;
+                next = (now - next < FRAME_INTERVAL) ? next + FRAME_INTERVAL : now + FRAME_INTERVAL;
+                ++tick;
+                if (phase.cat) {
+                    awakeIdle(s, p, st);
+                    p.step(1.0f / 60.0f, rect, s.eng, st);
+                    drawFrame(buf, w, h, p, st, scenes[0], noBubbles);
+                } else if (phase.draws) {
+                    Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(buf.bits));
+                    Gdiplus::Graphics g(&bmp);
+                    g.Clear(Gdiplus::Color(0, 0, 0, 0));
+                    Gdiplus::SolidBrush dot(Gdiplus::Color(128, 0, 0, 0));
+                    g.FillRectangle(&dot, w / 2 + tick % 20, h - 20, 2, 2);
+                }
+                if (phase.draws) {
+                    POINT dst = { rect.left, rect.top }, src = { 0, 0 };
+                    SIZE size = { w, h };
+                    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+                    HDC screen = GetDC(nullptr);
+                    UpdateLayeredWindow(hwnd, screen, &dst, &size, buf.dc, &src, 0, &blend, ULW_ALPHA);
+                    ReleaseDC(nullptr, screen);
+                    ++sent;
+                }
+                const double elapsed = now - phaseStart;
+                if (!measuring && elapsed >= 1.0) {   // one second to settle, then measure
+                    measuring = true;
+                    cpu0 = processCpuSeconds();
+                    sent = 0;
+                    phaseStart = now;
+                } else if (measuring && elapsed >= seconds) {
+                    const double cpu = processCpuSeconds() - cpu0;
+                    log += line("%s: %.1f%% of one core, %.2f ms per frame (%d frames)", phase.name, cpu / elapsed * 100.0,
+                                sent > 0 ? cpu * 1000.0 / sent : 0.0, sent);
+                    break;
+                }
+            }
+        }
+    }
+    DestroyWindow(hwnd);
+    writeLog(L"whisku-bench-present.txt", log);
+    l10n::useForTest(nullptr);
+    Gdiplus::GdiplusShutdown(token);
+    return 0;
+}
+
+}  // namespace bench
+
 // MARK: - Cat Link self-test (run on GitHub Actions by windows/selftest.ps1)
 
 catlink::Event testHello(const char* name, const char* coat) {
@@ -3950,6 +4250,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         if (argv) LocalFree(argv);
         return claude::runHook(TRAY_OWNER_CLASS, manual, agent);
     }
+    if (commandLineHasFlag(L"--bench-render")) return bench::runRender();
+    if (commandLineHasFlag(L"--bench-present")) return bench::runPresent();
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();

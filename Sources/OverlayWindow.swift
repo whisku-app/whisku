@@ -30,6 +30,11 @@ final class CatCanvasView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        drawContents(in: ctx, showPermissionPill: !isRemote && InputEngine.shared.status == .needsPermission)
+    }
+
+    /// Everything the window shows. `--bench-render` draws through here too.
+    func drawContents(in ctx: CGContext, showPermissionPill showPill: Bool) {
         ctx.clear(bounds)
 
         let scaleX = bounds.width / CatPhysics.canvasSize.width
@@ -37,7 +42,6 @@ final class CatCanvasView: NSView {
         ctx.saveGState()
         ctx.scaleBy(x: scaleX, y: scaleY)
 
-        let showPill = !isRemote && InputEngine.shared.status == .needsPermission
         CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: showPill)
         if let label = nameLabel { drawNameLabel(label, in: ctx) }
         if isShowingBreakBubble {
