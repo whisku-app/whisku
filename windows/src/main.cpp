@@ -3393,6 +3393,7 @@ int runSettingsSelfTest() {
             runQ(1.0);
             check(q.sleepiness < 0.1f, "Wake-up: it stays awake to look around");
         }
+        check(GetDlgItem(w, ui::IdDonate) != nullptr, "About: the Donate button is there");
         ui::showTab(ui::Cat);
         HWND coat = GetDlgItem(w, ui::IdCoat);
         SendMessageW(coat, CB_SETCURSEL, 1, 0);

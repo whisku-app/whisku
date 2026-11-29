@@ -32,7 +32,7 @@ enum Id : int {
     IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
     IdServer, IdLinkDemo, IdLinkExplain,
-    IdCheckUpdate, IdLinks,
+    IdCheckUpdate, IdLinks, IdDonate,
 };
 
 constexpr UINT_PTR RefreshTimer = 1;
@@ -445,6 +445,10 @@ inline void buildAbout(AppState& app, Builder& b) {
                        + L"</a>      <a href=\"https://github.com/whisku-app/whisku\">" + tr(L"GitHub 上的 Whisku", L"Whisku on GitHub") + L"</a>";
     b.make(WC_LINK, links, WS_TABSTOP, b.left(), b.y(), b.width(), px(22), IdLinks);
     b.space(30);
+    b.labelButton(tr(L"请猫咪吃个小鱼干", L"Buy the cat a treat"), tr(L"赞助", L"Donate"), IdDonate);
+    b.note(tr(L"Whisku 是免费的。喜欢的话，可以在网站上用微信、支付宝或 Ko-fi 支持一下。捐不捐，它都一样好用。",
+              L"Whisku is free. If you enjoy it, you can chip in on the website by card, PayPal, WeChat Pay or Alipay. It works the same either way."));
+    b.space(14);
     b.note(tr(L"Whisku 基于 chanke17 的 KuroCat v1.3.3，美短和橘白猫两款皮肤由 andyforfun168 制作。",
               L"Whisku started from KuroCat v1.3.3 by chanke17, with the Shorthair and Orange & white coats by andyforfun168."));
 }
@@ -735,6 +739,9 @@ inline void onCommand(AppState& app, int id, int notification) {
             if (!app.availableUpdateVersion.empty()) startInAppUpdate(app);
             else if (app.menuOwnerHwnd) startAsyncUpdateCheck(app.menuOwnerHwnd, true, 0);
             break;
+        case IdDonate:
+            ShellExecuteW(st.hwnd, L"open", tr(L"https://whisku.app/zh/donate/", L"https://whisku.app/donate/"), nullptr, nullptr, SW_SHOWNORMAL);
+            return;
         default:
             return;
     }

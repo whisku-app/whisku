@@ -815,6 +815,15 @@ private struct AboutTab: View {
                 Link(tr("GitHub 上的 Whisku", "Whisku on GitHub"), destination: URL(string: "https://github.com/whisku-app/whisku")!)
             }
             Section {
+                LabeledContent(tr("请猫咪吃个小鱼干", "Buy the cat a treat")) {
+                    Button(tr("赞助", "Donate")) {
+                        NSWorkspace.shared.open(URL(string: tr("https://whisku.app/zh/donate/", "https://whisku.app/donate/"))!)
+                    }
+                }
+                Note(tr("Whisku 是免费的。喜欢的话，可以在网站上用微信、支付宝或 Ko-fi 支持一下。捐不捐，它都一样好用。",
+                        "Whisku is free. If you enjoy it, you can chip in on the website by card, PayPal, WeChat Pay or Alipay. It works the same either way."))
+            }
+            Section {
                 Note(tr("Whisku 基于 chanke17 的 KuroCat v1.3.3，美短和橘白猫两款皮肤由 andyforfun168 制作。",
                         "Whisku started from KuroCat v1.3.3 by chanke17, with the Shorthair and Orange & white coats by andyforfun168."))
             }
