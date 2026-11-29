@@ -288,6 +288,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             guard let self, let app else { return }
             let info = note.userInfo ?? [:]
             if info["close"] != nil { Self.devLog("-- close"); self.window?.performClose(nil); return }
+            if info["menu"] != nil { Self.devLog("menu: " + app.buildMenu().items.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: " | ")); return }
             if let demo = info["demo"] as? String, let physics = app.overlayWindow?.catView.physics {
                 // Run a habit's demo and take pictures of the cat (its own window) every 0.2 s for 3 s.
                 switch demo {
@@ -298,6 +299,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 case "grumpy": physics.demoGrumpyTail()
                 case "yarn": physics.demoYarn()
                 case "wake": physics.demoWakeUp()
+                case "password": physics.demoCoverEyes()
                 default: app.runMosquitoDemo()
                 }
                 if let folder = info["snap"] as? String, let number = app.overlayWindow?.windowNumber {
@@ -646,6 +648,7 @@ private struct FunTab: View {
                 habit(tr("一直摸它的尾巴会生气 💢", "Gets grumpy if you keep touching its tail 💢")) { physics?.demoGrumpyTail() }
                 habit(tr("你不在时，偶尔玩毛线球 🧶", "Plays with a ball of yarn while you're away 🧶")) { physics?.demoYarn() }
                 habit(tr("睡 30–40 分钟后醒来，伸懒腰、打哈欠", "Wakes up after a 30–40 minute nap: stretches and yawns")) { physics?.demoWakeUp() }
+                habit(tr("你输入密码时，它捂住眼睛 🙈", "Covers its eyes while you type a password 🙈")) { physics?.demoCoverEyes() }
             }
         }
     }

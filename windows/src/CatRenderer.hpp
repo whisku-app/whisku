@@ -812,6 +812,18 @@ private:
             return;
         }
 
+        // Mode 0b: closed while the paws cover them (a password field); the line peeks out beside the paw.
+        if (physics.coverLevel > 0.55f) {
+            Color lineCol = coat == CatCoatTheme::OrangeWhite ? rgb(0x6B4426) : coat == CatCoatTheme::Shorthair ? rgb(0x45484A) : eyeCol;
+            GraphicsPath cp;
+            addQuadBezier(cp, {-10.5f, 0.5f}, {0.0f, 3.0f}, {10.5f, 0.5f});
+            Pen p(lineCol, 2.6f);
+            p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound);
+            g.DrawPath(&p, &cp);
+            g.Restore(st);
+            return;
+        }
+
         // Mode 1: Happy closed glowing curved line eyes (petting head!)
         if (physics.isHappyClosedEyes()) {
             GraphicsPath hp;
@@ -949,6 +961,22 @@ private:
             return {seatX+x*sx*c+43*sy*s, std::max(seatY+x*sx*s-43*sy*c,floor)};
         };
         Pt leftShoulder=shoulder(-20), rightShoulder=shoulder(20);
+        // Covering its eyes (a password field): slim arms, elbows a little out, normal-sized paws over the
+        // closed eyes (the eyes may peek out around them).
+        float cover = physics.coverLevel;
+        auto coverElbow = [&](Pt mid, Pt sh, Pt paw, float sign) -> Pt {
+            if (cover <= 0.001f) return mid;
+            Pt elbow{ sign < 0 ? std::min(sh.x, paw.x) - 14.0f : std::max(sh.x, paw.x) + 14.0f, (sh.y + paw.y) * 0.5f + 6.0f };
+            return { mid.x + (elbow.x - mid.x) * cover, mid.y + (elbow.y - mid.y) * cover };
+        };
+        float pawWidth = 13.5f, armWidth = 19.0f - 4.5f * cover;
+        // A raised arm starts partway up from the chest (so the forearm stays short) and out toward the side
+        // (so the two arms don't crowd the face).
+        auto coverRoot = [&](Pt sh, Pt paw, float sign) -> Pt {
+            float k = 0.32f * cover;
+            return { sh.x + (paw.x - sh.x) * k + sign * 12.0f * cover, sh.y + (paw.y - sh.y) * k };
+        };
+        Pt leftRoot = coverRoot(leftShoulder, lPos, -1.0f), rightRoot = coverRoot(rightShoulder, rPos, 1.0f);
 
         if (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping) {
             drawIdleFrontLeg(g, { seatX - 18.0f, seatY - 30.0f }, { seatX - 16.0f, seatY + 12.0f }, true, coat);
@@ -957,7 +985,7 @@ private:
                 ? Pt{ std::min(leftShoulder.x, lPos.x) - 22.0f, (leftShoulder.y + lPos.y) * 0.5f }
                 : Pt{ (leftShoulder.x + lPos.x) * 0.5f - (physics.leftPawOnMouse ? 8.0f : 4.0f),
                       (leftShoulder.y + lPos.y) * 0.5f - 6.0f };
-            drawLimb(g, leftShoulder, mid, lPos, 19.0f, 13.5f, false, 0.78f, coat);
+            drawLimb(g, leftRoot, coverElbow(mid, leftRoot, lPos, -1.0f), lPos, armWidth, pawWidth, false, 0.78f, coat, cover);
         }
 
         if (rDist < 6.0f && !physics.rightPawTyping) {
@@ -966,7 +994,7 @@ private:
             Pt mid = physics.isEarbudGesture()
                 ? Pt{ std::max(rightShoulder.x, rPos.x) + 22.0f, (rightShoulder.y + rPos.y) * 0.5f }
                 : Pt{ (rightShoulder.x + rPos.x) * 0.5f + 4.0f, (rightShoulder.y + rPos.y) * 0.5f - 6.0f };
-            drawLimb(g, rightShoulder, mid, rPos, 19.0f, 13.5f, true, 0.78f, coat);
+            drawLimb(g, rightRoot, coverElbow(mid, rightRoot, rPos, 1.0f), rPos, armWidth, pawWidth, true, 0.78f, coat, cover);
         }
     }
 
@@ -1023,7 +1051,7 @@ private:
         }
     }
 
-    static void drawLimb(Gdiplus::Graphics& g, Pt start, Pt ctrl, Pt end, float startW, float endW, bool outlineOnLeft, float outlineAlpha, CatCoatTheme coat) {
+    static void drawLimb(Gdiplus::Graphics& g, Pt start, Pt ctrl, Pt end, float startW, float endW, bool outlineOnLeft, float outlineAlpha, CatCoatTheme coat, float coverOutline = 0.0f) {
         using namespace Gdiplus;
         constexpr int steps = 14;
         std::vector<PointF> leftEdge, rightEdge;
@@ -1129,6 +1157,30 @@ private:
             Pen hp(sc, 1.35f);
             hp.SetStartCap(LineCapRound); hp.SetEndCap(LineCapRound); hp.SetLineJoin(LineJoinRound);
             g.DrawLines(&hp, hiEdge.data() + startIdx, endIdx - startIdx + 1);
+        }
+
+        // Covering its eyes: the raised forearm and paw are in front of the face, so outline them (in the
+        // coat's leg-line color) and add two toe lines, or a black paw would vanish against a black face.
+        if (coverOutline > 0.01f) {
+            Color base = coat == CatCoatTheme::Siamese ? siameseOutline() : (patterned(coat) ? creaseColor(coat) : contourMint());
+            Color lc((BYTE)(base.GetA() * std::min(1.0f, coverOutline * 1.4f)), base.GetR(), base.GetG(), base.GetB());
+            Pen cp(lc, 1.4f);
+            cp.SetStartCap(LineCapRound); cp.SetEndCap(LineCapRound); cp.SetLineJoin(LineJoinRound);
+            int first = (int)(steps * 0.4f);
+            g.DrawLines(&cp, leftEdge.data() + first, (INT)leftEdge.size() - first);
+            g.DrawLines(&cp, rightEdge.data() + first, (INT)rightEdge.size() - first);
+            g.DrawEllipse(&cp, pawRect);
+            // Toes point mostly up (the paw is raised), leaning a little along the forearm.
+            Pt tan = quadTangent(start, ctrl, end, 1.0f);
+            float len = std::max(0.001f, std::hypot(tan.x, tan.y));
+            Pt raw{ tan.x / len * 0.35f, tan.y / len * 0.35f - 0.65f };
+            float rl = std::max(0.001f, std::hypot(raw.x, raw.y));
+            Pt dir{ raw.x / rl, raw.y / rl }, perp{ -dir.y, dir.x };
+            for (float k : { -1.0f, 1.0f }) {
+                PointF tip(end.x + dir.x * pawR * 0.80f + perp.x * k * pawR * 0.34f,
+                           end.y + dir.y * pawR * 0.80f + perp.y * k * pawR * 0.34f);
+                g.DrawLine(&cp, tip, PointF(tip.X - dir.x * pawR * 0.42f, tip.Y - dir.y * pawR * 0.42f));
+            }
         }
     }
 

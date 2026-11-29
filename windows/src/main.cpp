@@ -1351,7 +1351,7 @@ void startLinkDemo(AppState& app) {
     auto hello = [&](bool hpOn) {
         catlink::Event e;
         e.k = "hello"; e.coat = coatName(coat); e.kb = "classicMilk";
-        e.eye = coat == CatCoatTheme::Siamese ? "siameseBlue" : "softAmber";
+        e.eye = eyeName(defaultEyeFor(coat));
         e.hp = hpOn; e.pl = hpOn;
         return e;
     };
@@ -1771,6 +1771,8 @@ void tickAndRender(AppState& app) {
         app.physics.wantsAttention = app.claude.needsAttention() || app.breaks.isWaving(t);
         app.physics.bubblesShowing = !app.claude.alerts.empty() || app.breaks.isShowingBubble();
     }
+    // A password field has focus: the cat hides every key and covers its eyes.
+    app.physics.passwordFocused = g_passwordWatcher.isPassword.load();
     app.physics.step(dt, wr, app.input, app.settings);
     if (!physicsLooksSane(app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
@@ -2294,7 +2296,7 @@ int renderPreviewSheet(const std::wstring& outPath) {
     {   // resting paws on every coat
         for (CatCoatTheme coat : { CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::Shorthair, CatCoatTheme::OrangeWhite }) {
             CatSettings cs = st; cs.coatTheme = coat;
-            cs.eyeTheme = coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue : coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse : EyeColorTheme::SoftAmber;
+            cs.eyeTheme = defaultEyeFor(coat);
             CatPhysics p; InputEngine eng = feed();
             eng.lastMouseMoveTime = nowSeconds() - 10;
             run(p, eng, cs, 0.6, nullptr);
@@ -2329,7 +2331,7 @@ int renderPreviewSheet(const std::wstring& outPath) {
         snap(p, st, L"AirPods off 42%");
     }
     {   // a friend's cat with a name tag, wearing AirPods, music note
-        CatSettings fs = st; fs.coatTheme = CatCoatTheme::OrangeWhite; fs.eyeTheme = EyeColorTheme::SoftAmber; fs.showKeyBadges = false;
+        CatSettings fs = st; fs.coatTheme = CatCoatTheme::OrangeWhite; fs.eyeTheme = defaultEyeFor(CatCoatTheme::OrangeWhite); fs.showKeyBadges = false;
         CatPhysics p; InputEngine eng = feed();
         eng.lastMouseMoveTime = nowSeconds() - 10;
         p.setHeadphonesConnected(true, false, fs);
@@ -2445,7 +2447,7 @@ int renderPreviewSheet(const std::wstring& outPath) {
     {   // Waking up: stretch and yawn (black, Siamese, orange tabby)
         for (CatCoatTheme coat : { CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::OrangeWhite }) {
             CatSettings cs = st; cs.coatTheme = coat;
-            cs.eyeTheme = coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue : coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse : EyeColorTheme::SoftAmber;
+            cs.eyeTheme = defaultEyeFor(coat);
             CatPhysics p; InputEngine eng = feed();
             eng.lastMouseMoveTime = nowSeconds() - 10;
             run(p, eng, cs, 0.2, nullptr);
@@ -2460,6 +2462,17 @@ int renderPreviewSheet(const std::wstring& outPath) {
             }
             runUntil([&] { return p.yawnLevel > 0.97f; });
             snap(p, cs, L"wake-up: yawn");
+        }
+    }
+    {   // A password field: covering its eyes (every coat)
+        for (CatCoatTheme coat : { CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::Shorthair, CatCoatTheme::OrangeWhite }) {
+            CatSettings cs = st; cs.coatTheme = coat;
+            cs.eyeTheme = defaultEyeFor(coat);
+            CatPhysics p; InputEngine eng = feed();
+            run(p, eng, cs, 0.3, nullptr);
+            p.passwordFocused = true;
+            run(p, eng, cs, 1.4, nullptr);
+            snap(p, cs, L"password: covers its eyes");
         }
     }
 
@@ -3277,6 +3290,7 @@ int runSettingsSelfTest() {
         SendMessageW(GetDlgItem(w, ui::IdDemoGrumpy), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoYarn), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoWake), BM_CLICK, 0, 0);
+        SendMessageW(GetDlgItem(w, ui::IdDemoCover), BM_CLICK, 0, 0);
         app.settings.saveToRegistry();
         CatSettings loaded;
         loaded.footEasterEgg = loaded.petInteraction = loaded.earbudAnimation = loaded.mosquitoVisits = false;
@@ -3392,6 +3406,43 @@ int runSettingsSelfTest() {
             check(mostOpen < 0.3f && q.sleepiness < 0.1f, "Wake-up: then its eyes are open");
             runQ(1.0);
             check(q.sleepiness < 0.1f, "Wake-up: it stays awake to look around");
+
+            {   // A password field: it covers its eyes and hides every key
+                CatPhysics pw;
+                InputEngine e3; e3.externalFeed = true;
+                e3.lastMouseMoveTime = nowSeconds();
+                double lastPw = nowSeconds();
+                auto runPw = [&](double seconds) {
+                    double end = nowSeconds() + seconds;
+                    while (nowSeconds() < end) {
+                        double t = nowSeconds();
+                        pw.step((float)(t - lastPw), r, e3, cs);
+                        lastPw = t;
+                        Sleep(16);
+                    }
+                };
+                runPw(0.3);
+                pw.passwordFocused = true;
+                pw.keyGlow.clear(); pw.floatingKeycaps.clear();
+                pw.triggerKeyDown(PhysicalKey::P, cs);
+                e3.activeKeys.insert(PhysicalKey::A); e3.pressedOrder.push_back(PhysicalKey::A);
+                e3.lastKeyActivityTime = nowSeconds();
+                runPw(1.3);
+                check(pw.keyGlow.empty() && pw.floatingKeycaps.empty(), "Password: no key lights up and no key bubble appears");
+                Pt l = pw.coverPawPoint(true), lp = pw.leftPaw.point(), rr = pw.coverPawPoint(false), rp = pw.rightPaw.point();
+                check(pw.coverLevel > 0.95f && std::hypot(l.x - lp.x, l.y - lp.y) < 3.0f && std::hypot(rr.x - rp.x, rr.y - rp.y) < 3.0f,
+                      "Password: both paws cover the eyes");
+                check(pw.effectiveEyeClosure() > 0.95f, "Password: its eyes are shut underneath");
+                e3.activeKeys.clear(); e3.pressedOrder.clear();
+                pw.passwordFocused = false;
+                runPw(1.0);
+                check(pw.coverLevel < 0.02f, "Password: after the field, the paws come down");
+                pw.triggerKeyDown(PhysicalKey::K, cs);
+                check(!pw.keyGlow.empty(), "Password: after the field, keys show again");
+                pw.demoCoverEyes();
+                runPw(1.2);
+                check(pw.coverLevel > 0.95f, "Password: the demo covers its eyes");
+            }
         }
         check(GetDlgItem(w, ui::IdDonate) != nullptr, "About: the Donate button is there");
         ui::showTab(ui::Cat);

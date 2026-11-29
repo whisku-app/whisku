@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Carbon   // IsSecureEventInputEnabled
 import Security
 import CryptoKit
 
@@ -8,6 +9,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var overlayWindow: OverlayWindow!
     private var renderTimer: Timer?
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
+    private var lastSecureInputCheck: CFTimeInterval = 0
+    /// Since when Secure Input has been on (0 = off). After a while, the menu says which app has it.
+    private var secureInputSince: CFTimeInterval = 0
+    static let secureInputNoticeDelay: CFTimeInterval = 15
     private(set) var isPetVisible = true
     private(set) var availableUpdateVersion: String?
     private var availableUpdateURL: URL?
@@ -230,6 +235,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             breaks.step()
             self.overlayWindow.catView.physics.wantsAttention = claude.needsAttention || breaks.isWaving
             self.overlayWindow.catView.physics.bubblesShowing = !claude.alerts.isEmpty || breaks.isShowingBubble
+            // A password field turns on Secure Input: the cat hides every key and covers its eyes.
+            if now - self.lastSecureInputCheck > 0.25 {
+                self.lastSecureInputCheck = now
+                let secure = IsSecureEventInputEnabled()
+                self.overlayWindow.catView.physics.passwordFocused = secure
+                if !secure { self.secureInputSince = 0 } else if self.secureInputSince == 0 { self.secureInputSince = now }
+            }
             if self.isPetVisible {
                 let view = self.overlayWindow.catView
                 view.physics.step(dt: dt, windowFrameInScreen: self.overlayWindow.frame)
@@ -295,6 +307,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
+        // An app has kept Secure Input on for a while: macOS hides all typing from the cat until it lets go.
+        if let holder = secureInputHolderName {
+            menu.addItem(actionItem(tr("⌨️ \(holder) 正在隐藏你的输入（安全输入）", "⌨️ \(holder) is hiding your typing (Secure Input)"),
+                                    #selector(explainSecureInput)))
+            menu.addItem(.separator())
+        }
+
         let keys = NumberFormatter.localizedString(from: NSNumber(value: engine.totalKeystrokesToday), number: .decimal)
         menu.addItem(disabledItem(tr("⌨️ 今日击键 \(keys)", "⌨️ Keys today \(keys)")))
         if let text = BreakReminderCenter.shared.menuText {
@@ -339,6 +358,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(actionItem(tr("设置（猫咪连线等）…", "Settings (Cat Link and more)…"), #selector(openSettings)))
         menu.addItem(actionItem(tr("退出 Whisku", "Quit Whisku"), #selector(quitApp)))
         return menu
+    }
+
+    /// The app that has kept Secure Input on for a while (nil while it's off, or only briefly on, as when
+    /// you type a password). macOS reports the app that owns the process that turned it on.
+    var secureInputHolderName: String? {
+        guard secureInputSince > 0, CACurrentMediaTime() - secureInputSince >= Self.secureInputNoticeDelay,
+              IsSecureEventInputEnabled() else { return nil }
+        let pid = (CGSessionCopyCurrentDictionary() as? [String: Any])?["kCGSSessionSecureInputPID"] as? Int
+        if let pid, pid_t(pid) == ProcessInfo.processInfo.processIdentifier { return nil }
+        // Whisku never turns Secure Input on; a command-line tool that does gets credited to some other app.
+        guard let app = pid.flatMap({ NSRunningApplication(processIdentifier: pid_t($0)) }), let name = app.localizedName,
+              !(app.bundleIdentifier ?? "").hasPrefix("app.whisku") else { return tr("另一个应用", "Another app") }
+        return name
+    }
+
+    @objc func explainSecureInput() {
+        let name = secureInputHolderName ?? tr("另一个应用", "Another app")
+        let alert = NSAlert()
+        alert.messageText = tr("\(name) 打开了「安全输入」", "\(name) has Secure Input on")
+        alert.informativeText = tr(
+            "安全输入打开时，macOS 会对其他所有应用隐藏你的输入，所以小猫看不到你打字。\n\n通常是 \(name) 里有个密码框正被选中：点一下密码框外面，或者关掉那个登录页面。还不行的话，退出 \(name) 再重新打开。在终端（Terminal、iTerm）里，也可能是菜单里的「安全键盘输入」开着。",
+            "While Secure Input is on, macOS hides your typing from every other app, so the cat can't see what you press.\n\nIt usually means a password box is focused in \(name): click outside the password box, or close that login page. If that doesn't help, quit \(name) and open it again. In Terminal or iTerm, it can also be the Secure Keyboard Entry menu item.")
+        alert.addButton(withTitle: tr("好", "OK"))
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     private func actionItem(_ title: String, _ action: Selector, on: Bool? = nil) -> NSMenuItem {
@@ -467,15 +511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Picking a coat also picks its own eye color (which can still be changed afterwards).
     func setCoat(_ coat: CatCoatTheme) {
         CatSettings.shared.coatTheme = coat
-        // Auto-pair signature eye color (still freely overridable via 瞳色切换!)
-        switch coat {
-        case .classicBlack:
-            CatSettings.shared.eyeTheme = .neonChartreuse
-        case .siamese:
-            CatSettings.shared.eyeTheme = .siameseBlue
-        case .shorthair, .orangeWhite:
-            CatSettings.shared.eyeTheme = .softAmber
-        }
+        CatSettings.shared.eyeTheme = coat.defaultEye   // still freely changeable afterwards
         catLink.profileChanged()
     }
 

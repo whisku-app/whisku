@@ -320,7 +320,7 @@ final class CatLinkController: NSObject {
         let others = CatCoatTheme.allCases.filter { $0 != CatSettings.shared.coatTheme }
         let coat = others.randomElement() ?? .siamese
         script.append((0, CatLinkEvent(k: "hello", coat: CatLinkEvent.themeName(coat), kb: "classicMilk",
-                                       eye: coat == .siamese ? "siameseBlue" : "softAmber", hp: false, pl: false)))
+                                       eye: CatLinkEvent.themeName(coat.defaultEye), hp: false, pl: false)))
         // 0.5–5 s: typing bursts with both paws
         var t: CFTimeInterval = 0.5, id = 1
         while t < 5 {
@@ -343,9 +343,9 @@ final class CatLinkController: NSObject {
         script.append((11.12, CatLinkEvent(k: "c", b: 0, d: 0)))
         // 12.5 s: puts on headphones and plays music, 21 s: takes them off
         script.append((12.5, CatLinkEvent(k: "hello", coat: CatLinkEvent.themeName(coat), kb: "classicMilk",
-                                          eye: coat == .siamese ? "siameseBlue" : "softAmber", hp: true, pl: true)))
+                                          eye: CatLinkEvent.themeName(coat.defaultEye), hp: true, pl: true)))
         script.append((21, CatLinkEvent(k: "hello", coat: CatLinkEvent.themeName(coat), kb: "classicMilk",
-                                        eye: coat == .siamese ? "siameseBlue" : "softAmber", hp: false, pl: false)))
+                                        eye: CatLinkEvent.themeName(coat.defaultEye), hp: false, pl: false)))
         for (at, event) in script {
             DispatchQueue.main.asyncAfter(deadline: .now() + at) { [weak self] in self?.applyFriend(event) }
         }

@@ -27,7 +27,7 @@ enum Id : int {
     IdTabs = 5000,
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
     IdCoat, IdEye, IdKeyboard, IdSize,
-    IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoWake,
+    IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoWake, IdDemoCover,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
     IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
@@ -348,6 +348,7 @@ inline void buildFun(AppState& app, Builder& b) {
         b.labelButton(tr(L"一直摸它的尾巴会生气", L"Gets grumpy if you keep touching its tail"), demo, IdDemoGrumpy);
         b.labelButton(tr(L"你不在时，偶尔玩毛线球", L"Plays with a ball of yarn while you're away"), demo, IdDemoYarn);
         b.labelButton(tr(L"睡 30–40 分钟后醒来，伸懒腰、打哈欠", L"Wakes up after a 30–40 minute nap: stretches and yawns"), demo, IdDemoWake);
+        b.labelButton(tr(L"你输入密码时，它捂住眼睛", L"Covers its eyes while you type a password"), demo, IdDemoCover);
     });
 }
 
@@ -653,8 +654,7 @@ inline void onCommand(AppState& app, int id, int notification) {
         case IdCoat: {
             auto coat = (CatCoatTheme)std::clamp(chosen(id), 0, 3);
             app.settings.coatTheme = coat;   // a new coat comes with its own eye color
-            app.settings.eyeTheme = coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse
-                                  : coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue : EyeColorTheme::SoftAmber;
+            app.settings.eyeTheme = defaultEyeFor(coat);
             app.settings.saveToRegistry();
             app.link.profileChanged();
             break;
@@ -688,6 +688,7 @@ inline void onCommand(AppState& app, int id, int notification) {
         case IdDemoGrumpy: app.physics.demoGrumpyTail(); break;
         case IdDemoYarn: app.physics.demoYarn(); break;
         case IdDemoWake: app.physics.demoWakeUp(); break;
+        case IdDemoCover: app.physics.demoCoverEyes(); break;
         case IdClaudeOn:
             app.claude.enabled = checked(id);
             if (!app.claude.enabled) app.claude.alerts.clear();

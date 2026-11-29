@@ -33,6 +33,15 @@ enum CatCoatTheme: String, CaseIterable {
         case .orangeWhite: return tr(rawValue, "Orange & white")
         }
     }
+
+    /// The eye color a coat comes with (picking a coat picks it; it can be changed afterwards).
+    var defaultEye: EyeColorTheme {
+        switch self {
+        case .classicBlack, .orangeWhite: return .neonChartreuse
+        case .siamese: return .siameseBlue
+        case .shorthair: return .softAmber
+        }
+    }
 }
 
 enum EyeColorTheme: String, CaseIterable {
@@ -378,7 +387,7 @@ final class CatPhysics {
     var effectiveEyeClosure: CGFloat {
         let petClose = max(petHeadIntensity * 1.0, petBodyIntensity * 0.62)
         let sleepClose = sleepiness * 0.92
-        return min(1.0, max(blinkProgress, max(petClose, max(max(sleepClose, wakeDrowsy * 0.92), angerLevel * 0.42))))
+        return min(1.0, max(max(blinkProgress, coverLevel), max(petClose, max(max(sleepClose, wakeDrowsy * 0.92), angerLevel * 0.42))))
     }
 
     /// True when eyes should draw the signature glowing lime horizontal closed-eye lines
@@ -577,7 +586,7 @@ final class CatPhysics {
 
     private var yarnBlocked: Bool {
         wantsAttention || bubblesShowing || isCheering || isGrumpy || isEarbudGesture || mosquito != nil
-            || sleepiness > 0.3 || angerLevel > 0.05
+            || sleepiness > 0.3 || angerLevel > 0.05 || coverLevel > 0.01
     }
 
     /// Sleep, waking up and the yarn. Returns whether the cat should be dozing now, and from when.
@@ -720,15 +729,13 @@ final class CatPhysics {
 
     /// Headphones "connected" and music playing for a moment: the cat puts its AirPods in, wears them for
     /// 3 seconds, then takes them out again (or keeps them, if real headphones are connected).
-    func demoEarbuds() {
-        let wasConnected = headphonesConnected, wasPlaying = headphonesPlaying
-        setHeadphonesConnected(true)
-        headphonesPlaying = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + CatPhysics.earbudPutOnDuration + 3) { [weak self] in
-            self?.setHeadphonesConnected(wasConnected)
-            self?.headphonesPlaying = wasPlaying
-        }
+    /// The demo has its own clock and never touches the real headphone state: it used to save and restore
+    /// that state, so clicking the demo again within 4 seconds "restored" the demo's pretend headphones, and
+    /// the cat kept its AirPods on for good.
+    func demoEarbuds(at timestamp: CFTimeInterval? = nil) {
+        demoEarbudsUntil = (timestamp ?? CACurrentMediaTime()) + CatPhysics.earbudPutOnDuration + 3
     }
+    private var demoEarbudsUntil: CFTimeInterval = 0
 
     func summonMosquito(now: CFTimeInterval = CACurrentMediaTime()) {
         mosquitoDemoSleepUntil = now + 60
@@ -914,9 +921,79 @@ final class CatPhysics {
         petBodyIntensity > 0.35 && !isHappyClosedEyes
     }
 
+    // MARK: - Password fields: covering its eyes
+
+    /// Set by the app while a password field has focus (macOS Secure Input, Windows UI Automation). The cat
+    /// then ignores every key (no paw on the key, no glow, no bubble), so nothing on screen hints at what's
+    /// typed, and it covers its eyes with both paws.
+    var passwordFocused = false
+    /// 0…1: both paws over the eyes.
+    private(set) var coverLevel: CGFloat = 0
+    private var coverSpring = Spring1D(0)
+    private var passwordSince: CFTimeInterval = 0
+    private var coverDemoUntil: CFTimeInterval = 0
+    /// Some apps leave Secure Input on (Terminal's Secure Keyboard Entry, a stuck password manager), so
+    /// the paws come down after this long. Keys stay hidden for as long as the field has focus.
+    static let coverEyesMaxDuration: CFTimeInterval = 60
+    /// Keys are hidden from the cat right now.
+    var hidesKeys: Bool { passwordFocused }
+
+    /// Demo: the cat covers its eyes for a few seconds.
+    func demoCoverEyes(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        sleepiness = 0
+        coverDemoUntil = now + 3.5
+        earTwitch.velocity += 14
+    }
+
+    private func updateCoverEyes(now: CFTimeInterval, dt: CGFloat) {
+        if passwordFocused {
+            if passwordSince == 0 {
+                passwordSince = now
+                sleepiness = 0
+                earTwitch.velocity += 14
+            }
+        } else {
+            passwordSince = 0
+        }
+        let covering = (passwordFocused && now - passwordSince < Self.coverEyesMaxDuration) || now < coverDemoUntil
+        coverSpring.target = covering ? 1 : 0
+        coverSpring.step(dt: dt, stiffness: 150, damping: 19)
+        coverLevel = max(0, min(1, coverSpring.value))
+    }
+
+    /// Both paws rise to the eyes (after every other paw target, so it wins).
+    private func applyCoverEyesPaws() {
+        let c = coverLevel
+        guard c > 0.001 else { return }
+        let l = coverPawPoint(isLeft: true), r = coverPawPoint(isLeft: false)
+        let lt = leftPaw.target, rt = rightPaw.target
+        leftPaw.target = CGPoint(x: lt.x + (l.x - lt.x) * c, y: lt.y + (l.y - lt.y) * c)
+        rightPaw.target = CGPoint(x: rt.x + (r.x - rt.x) * c, y: rt.y + (r.y - rt.y) * c)
+        leftPawTyping = false
+        leftPawOnMouse = false
+        rightPawTyping = false
+    }
+
+    /// Where a paw rests while covering: on the inner half of its eye, so the closed eye peeks out beside it.
+    func coverPawPoint(isLeft: Bool) -> CGPoint {
+        let e = eyeCanvasPoint(isLeft: isLeft)
+        return CGPoint(x: e.x + (isLeft ? 2 : -2), y: e.y + 1.5)
+    }
+
+    /// Canvas point at the middle of an eye, as CatRenderer.drawEye3D places it.
+    func eyeCanvasPoint(isLeft: Bool) -> CGPoint {
+        let sign: CGFloat = isLeft ? -1 : 1
+        let p = CatRenderer.projectHead3D(x: sign * 17.2, y: -2, z: 27.5,
+                                          yawRad: headYaw.value * 0.5, pitchRad: headPitch.value * 0.36).pt
+        let a = headTilt.value, hc = headCenter
+        return CGPoint(x: hc.x + p.x * cos(a) - p.y * sin(a), y: hc.y + p.x * sin(a) + p.y * cos(a))
+    }
+
     // MARK: - Input Hooks
 
     func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil) {
+        guard !hidesKeys else { return }   // a password field: the cat doesn't see which key
         let now = timestamp ?? CACurrentMediaTime()
         let vk = key.visualKey
         keyGlow[vk] = 1.0
@@ -1096,7 +1173,8 @@ final class CatPhysics {
     }
 
     private func updateEarbudPhase(now: CFTimeInterval, dt: CGFloat) {
-        let wants = headphonesConnected && CatSettings.shared.earbudAnimation
+        let demo = now < demoEarbudsUntil
+        let wants = (headphonesConnected || demo) && CatSettings.shared.earbudAnimation
         switch earbudPhase {
         case .off where wants, .on where !wants:
             earbudPhase = wants ? .puttingOn : .takingOff
@@ -1127,7 +1205,7 @@ final class CatPhysics {
         }
 
         // Music notes drift out of the ears while something is playing through the headphones.
-        if earbudPhase == .on && headphonesPlaying && sleepiness < 0.5 {
+        if earbudPhase == .on && (headphonesPlaying || demo) && sleepiness < 0.5 {
             musicNoteCooldown -= dt
             if musicNoteCooldown <= 0 {
                 musicNoteCooldown = CGFloat.random(in: 1.5...2.6)
@@ -1225,8 +1303,8 @@ final class CatPhysics {
 
         let now = scripted?.now ?? CACurrentMediaTime()
         let demoKeysHeld = scripted == nil && now < demoKeysUntil   // a Demo button is "holding" keys
-        let activeKeys = scripted?.activeKeys ?? (demoKeysHeld ? Set(demoKeys) : engine.activeKeys)
-        let orderedKeys = scripted?.orderedKeys ?? (demoKeysHeld ? demoKeys : engine.pressedOrder)
+        let activeKeys = hidesKeys ? [] : (scripted?.activeKeys ?? (demoKeysHeld ? Set(demoKeys) : engine.activeKeys))
+        let orderedKeys = hidesKeys ? [] : (scripted?.orderedKeys ?? (demoKeysHeld ? demoKeys : engine.pressedOrder))
         let curMouseVel = scripted?.mouseVelocity ?? engine.mouseVelocity
         let curMouseLoc = scripted?.mouseScreenPos ?? engine.lastMouseLocation
         let curLeftMouse = scripted?.leftMouseDown ?? engine.leftMouseDown
@@ -1287,6 +1365,7 @@ final class CatPhysics {
         updateMosquito(now: now, dt: dt, awake: !demoSleep && (idleSeconds < 45 || !activeKeys.isEmpty || now < awakeUntil))
 
         updateEarbudPhase(now: now, dt: dt)
+        updateCoverEyes(now: now, dt: dt)
 
         // 2b. Fast Mouse Movement -> Hunting / Stalking Mode (dilated round boba pupils + low crouch!)
         let mouseSpeed = hypot(curMouseVel.dx, curMouseVel.dy)
@@ -1438,6 +1517,7 @@ final class CatPhysics {
         updateClaudeReactions(now: now, dt: dt)
         applyMosquitoSwat()
         applyIdleLifePaws()
+        applyCoverEyesPaws()
 
         // Hind foot target (3rd simultaneous key!)
         if let fk = footKey {
@@ -1561,6 +1641,11 @@ final class CatPhysics {
             // Waking up: head low for the stretch, thrown back for the yawn.
             headYaw.target = 0
             headPitch.target = 0.4 * stretchLevel - 0.45 * yawnLevel + 0.25 * wakeDrowsy * (1 - stretchLevel) * (1 - yawnLevel)
+        }
+        if coverLevel > 0.001 {
+            // Covering its eyes: face forward, head bowed a little.
+            headYaw.target *= 1 - coverLevel
+            headPitch.target += (0.22 - headPitch.target) * coverLevel
         }
         let headStiff: CGFloat = 88 + hunt * 75
         let headDamp: CGFloat = 14.5 + hunt * 4.5

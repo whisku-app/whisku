@@ -32,6 +32,15 @@ enum class EyeColorTheme : int {
     ReferenceHazel = 5
 };
 
+/// The eye color a coat comes with (picking a coat picks it; it can be changed afterwards).
+inline EyeColorTheme defaultEyeFor(CatCoatTheme coat) {
+    switch (coat) {
+        case CatCoatTheme::Siamese: return EyeColorTheme::SiameseBlue;
+        case CatCoatTheme::Shorthair: return EyeColorTheme::SoftAmber;
+        default: return EyeColorTheme::NeonChartreuse;   // classic black, orange & white
+    }
+}
+
 struct CatSettings {
     bool showKeyBadges = true;
     bool showMouseBadges = true;
@@ -254,7 +263,7 @@ public:
     float effectiveEyeClosure() const {
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
         float sleepClose = sleepiness * 0.92f;
-        return std::min(1.0f, std::max(blinkProgress_, std::max(petClose, std::max(std::max(sleepClose, wakeDrowsy_ * 0.92f), angerLevel * 0.42f))));
+        return std::min(1.0f, std::max(std::max(blinkProgress_, coverLevel), std::max(petClose, std::max(std::max(sleepClose, wakeDrowsy_ * 0.92f), angerLevel * 0.42f))));
     }
 
     bool isHappyClosedEyes() const { return petHeadIntensity > 0.45f || isCheering(); }
@@ -376,6 +385,44 @@ public:
         }
     }
     bool isBlissfulSquint() const { return petBodyIntensity > 0.35f && !isHappyClosedEyes(); }
+
+    // Password fields: covering its eyes (same as macOS).
+    /// Set by the app while a password field has focus (UI Automation). The cat then ignores every key (no
+    /// paw on the key, no glow, no bubble), so nothing on screen hints at what's typed, and it covers its
+    /// eyes with both paws.
+    bool passwordFocused = false;
+    /// 0..1: both paws over the eyes.
+    float coverLevel = 0.0f;
+    /// The paws come down after this long (keys stay hidden for as long as the field has focus).
+    static constexpr double CoverEyesMaxDuration = 60.0;
+    bool hidesKeys() const { return passwordFocused; }
+
+    /// The cat covers its eyes for a few seconds.
+    void demoCoverEyes(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        sleepiness = 0.0f;
+        coverDemoUntil_ = now + 3.5;
+        earTwitch.velocity += 14.0f;
+    }
+
+    /// Where a paw rests while covering: on the inner half of its eye, so the closed eye peeks out beside it.
+    Pt coverPawPoint(bool isLeft) const {
+        Pt e = eyeCanvasPoint(isLeft);
+        return { e.x + (isLeft ? 2.0f : -2.0f), e.y + 1.5f };
+    }
+
+    /// Canvas point at the middle of an eye, as CatRenderer::drawEye3D places it.
+    Pt eyeCanvasPoint(bool isLeft) const {
+        float sign = isLeft ? -1.0f : 1.0f;
+        float yaw = headYaw.value * 0.50f, pitch = headPitch.value * 0.36f;
+        float x = sign * 17.2f, y = -2.0f, z = 27.5f;
+        float x1 = x * std::cos(yaw) + z * std::sin(yaw);
+        float z1 = -x * std::sin(yaw) + z * std::cos(yaw);
+        float y2 = y * std::cos(pitch) + z1 * std::sin(pitch);
+        float a = headTilt.value;
+        Pt hc = headCenter();
+        return { hc.x + x1 * std::cos(a) - y2 * std::sin(a), hc.y + x1 * std::sin(a) + y2 * std::cos(a) };
+    }
 
     // Petting must be deliberate: ~1 s of stroking (and some distance) before the cat reacts.
     static constexpr double PetEngageDuration = 1.0;
@@ -518,6 +565,7 @@ public:
     }
 
     void triggerKeyDown(PhysicalKey key, const CatSettings& settings) {
+        if (hidesKeys()) return;   // a password field: the cat doesn't see which key
         double now = nowSeconds();
         PhysicalKey vk = visualKeyOf(key);
         keyGlow[vk] = 1.0f;
@@ -617,8 +665,8 @@ public:
 
         double now = nowSeconds();
         const bool demoKeysHeld = now < demoKeysUntil_;   // a Demo button is "holding" keys
-        const auto& activeKeys = demoKeysHeld ? demoActiveKeys_ : engine.activeKeys;
-        const auto& orderedKeys = demoKeysHeld ? demoKeys_ : engine.pressedOrder;
+        const auto& activeKeys = hidesKeys() ? noKeys_ : (demoKeysHeld ? demoActiveKeys_ : engine.activeKeys);
+        const auto& orderedKeys = hidesKeys() ? noKeyOrder_ : (demoKeysHeld ? demoKeys_ : engine.pressedOrder);
         if (demoPetStart_ > 0.0) {   // the petting demo strokes the head back and forth for 2.5 s
             double t = now - demoPetStart_;
             if (t > 2.5) demoPetStart_ = 0.0;
@@ -672,6 +720,7 @@ public:
         updateMosquito(now, dt, !demoSleep && (idleSec < 45.0 || !activeKeys.empty() || now < awakeUntil_), settings);
 
         updateEarbudPhase(now, dt, settings);
+        updateCoverEyes(now, dt);
 
         // 2b. Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
         float mouseSpeed = std::hypot(engine.mouseVelocity.x, engine.mouseVelocity.y);
@@ -810,6 +859,7 @@ public:
         updateClaudeReactions(now, dt);
         applyMosquitoSwat();
         applyIdleLifePaws();
+        applyCoverEyesPaws();
 
         if (footKey != PhysicalKey::None) {
             hindFoot.setTarget(KeyboardLayout::canvasPointForKey(footKey));
@@ -923,6 +973,11 @@ public:
             headYaw.target = 0.0f;
             headPitch.target = 0.4f * stretchLevel - 0.45f * yawnLevel + 0.25f * wakeDrowsy_ * (1.0f - stretchLevel) * (1.0f - yawnLevel);
         }
+        if (coverLevel > 0.001f) {
+            // Covering its eyes: face forward, head bowed a little.
+            headYaw.target *= 1.0f - coverLevel;
+            headPitch.target += (0.22f - headPitch.target) * coverLevel;
+        }
         float headStiff = 88.0f + hunt * 75.0f;
         float headDamp  = 14.5f + hunt * 4.5f;
         headYaw.step(dt, headStiff, headDamp);
@@ -1022,6 +1077,11 @@ private:
     bool headphonesConnected_ = false;
     std::vector<PhysicalKey> demoKeys_;
     std::unordered_set<PhysicalKey> demoActiveKeys_;
+    static inline const std::unordered_set<PhysicalKey> noKeys_{};
+    static inline const std::vector<PhysicalKey> noKeyOrder_{};
+    Spring1D coverSpring_{0.0f};
+    double passwordSince_ = 0.0;
+    double coverDemoUntil_ = 0.0;
     double demoKeysUntil_ = 0.0;
     double demoPetStart_ = 0.0;
     double demoEarbudsUntil_ = 0.0;
@@ -1121,7 +1181,34 @@ private:
 
     bool yarnBlocked() const {
         return wantsAttention || bubblesShowing || isCheering() || isGrumpy() || isEarbudGesture() || mosquito.active
-            || sleepiness > 0.3f || angerLevel > 0.05f;
+            || sleepiness > 0.3f || angerLevel > 0.05f || coverLevel > 0.01f;
+    }
+
+    void updateCoverEyes(double now, float dt) {
+        if (passwordFocused) {
+            if (passwordSince_ == 0.0) {
+                passwordSince_ = now;
+                sleepiness = 0.0f;
+                earTwitch.velocity += 14.0f;
+            }
+        } else {
+            passwordSince_ = 0.0;
+        }
+        bool covering = (passwordFocused && now - passwordSince_ < CoverEyesMaxDuration) || now < coverDemoUntil_;
+        coverSpring_.target = covering ? 1.0f : 0.0f;
+        coverSpring_.step(dt, 150.0f, 19.0f);
+        coverLevel = std::clamp(coverSpring_.value, 0.0f, 1.0f);
+    }
+
+    /// Both paws rise to the eyes (after every other paw target, so it wins).
+    void applyCoverEyesPaws() {
+        float c = coverLevel;
+        if (c <= 0.001f) return;
+        Pt l = coverPawPoint(true), r = coverPawPoint(false);
+        Pt lt{ leftPaw.x.target, leftPaw.y.target }, rt{ rightPaw.x.target, rightPaw.y.target };
+        leftPaw.setTarget({ lt.x + (l.x - lt.x) * c, lt.y + (l.y - lt.y) * c });
+        rightPaw.setTarget({ rt.x + (r.x - rt.x) * c, rt.y + (r.y - rt.y) * c });
+        leftPawTyping = leftPawOnMouse = rightPawTyping = false;
     }
 
     /// Sleep, waking up and the yarn.

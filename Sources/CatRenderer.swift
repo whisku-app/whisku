@@ -920,6 +920,19 @@ enum CatRenderer {
             return
         }
 
+        // Mode 0b: closed while the paws cover them (a password field); the line peeks out beside the paw.
+        if physics.coverLevel > 0.55 {
+            let lineColor = coat == .orangeWhite ? rgb(0x6B4426) : coat == .shorthair ? rgb(0x45484A) : eyeColor
+            ctx.setStrokeColor(lineColor.cgColor)
+            ctx.setLineWidth(2.6)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: -10.5, y: 0.5))
+            ctx.addQuadCurve(to: CGPoint(x: 10.5, y: 0.5), control: CGPoint(x: 0, y: 3.0))
+            ctx.strokePath()
+            ctx.restoreGState()
+            return
+        }
+
         // Mode 1: Happy closed glowing lime-green curved line eyes (petting head!)
         if physics.isHappyClosedEyes {
             ctx.setStrokeColor(eyeColor.cgColor)
@@ -1098,27 +1111,47 @@ enum CatRenderer {
         }
         let leftShoulder = shoulder(-20)
         let rightShoulder = shoulder(20)
+        // Covering its eyes (a password field): slim arms, elbows a little out, normal-sized paws over the
+        // closed eyes (the eyes may peek out around them).
+        let cover = physics.coverLevel
+        func coverElbow(_ mid: CGPoint, shoulder: CGPoint, paw: CGPoint, sign: CGFloat) -> CGPoint {
+            guard cover > 0.001 else { return mid }
+            let elbow = CGPoint(x: sign < 0 ? min(shoulder.x, paw.x) - 14 : max(shoulder.x, paw.x) + 14,
+                                y: (shoulder.y + paw.y) * 0.5 + 6)
+            return CGPoint(x: mid.x + (elbow.x - mid.x) * cover, y: mid.y + (elbow.y - mid.y) * cover)
+        }
+        let pawWidth: CGFloat = 13.5
+        let armWidth = 19.0 - 4.5 * cover
+        // A raised arm starts partway up from the chest (so the forearm stays short) and out toward the side
+        // (so the two arms don't crowd the face).
+        func coverRoot(_ shoulder: CGPoint, paw: CGPoint, sign: CGFloat) -> CGPoint {
+            let k = 0.32 * cover
+            return CGPoint(x: shoulder.x + (paw.x - shoulder.x) * k + sign * 12 * cover,
+                           y: shoulder.y + (paw.y - shoulder.y) * k)
+        }
+        let leftRoot = coverRoot(leftShoulder, paw: lPos, sign: -1), rightRoot = coverRoot(rightShoulder, paw: rPos, sign: 1)
 
         // Left arm
         if lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping {
             drawIdleFrontLeg(in: ctx, top: CGPoint(x: seatX - 18, y: seatY - 30), bottom: CGPoint(x: seatX - 16, y: seatY + 12), isLeft: true, coat: coat)
         } else {
-            let mid = physics.isEarbudGesture
+            let mid = coverElbow(physics.isEarbudGesture
                 ? CGPoint(x: min(leftShoulder.x, lPos.x) - 22, y: (leftShoulder.y + lPos.y) * 0.5)
                 : CGPoint(
                     x: (leftShoulder.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 8 : 4),
                     y: (leftShoulder.y + lPos.y) * 0.5 - 6
-                )
+                ), shoulder: leftRoot, paw: lPos, sign: -1)
             drawLimb(
                 in: ctx,
-                start: leftShoulder,
+                start: leftRoot,
                 control: mid,
                 end: lPos,
-                startWidth: 19.0,
-                endWidth: 13.5,
+                startWidth: armWidth,
+                endWidth: pawWidth,
                 outlineOnLeftSide: false,
                 outlineAlpha: 0.78,
-                coat: coat
+                coat: coat,
+                coverOutline: cover
             )
         }
 
@@ -1126,22 +1159,23 @@ enum CatRenderer {
         if rDist < 6.0 && !physics.rightPawTyping {
             drawIdleFrontLeg(in: ctx, top: CGPoint(x: seatX + 18, y: seatY - 30), bottom: CGPoint(x: seatX + 16, y: seatY + 12), isLeft: false, coat: coat)
         } else {
-            let mid = physics.isEarbudGesture
+            let mid = coverElbow(physics.isEarbudGesture
                 ? CGPoint(x: max(rightShoulder.x, rPos.x) + 22, y: (rightShoulder.y + rPos.y) * 0.5)
                 : CGPoint(
                     x: (rightShoulder.x + rPos.x) * 0.5 + 4,
                     y: (rightShoulder.y + rPos.y) * 0.5 - 6
-                )
+                ), shoulder: rightRoot, paw: rPos, sign: 1)
             drawLimb(
                 in: ctx,
-                start: rightShoulder,
+                start: rightRoot,
                 control: mid,
                 end: rPos,
-                startWidth: 19.0,
-                endWidth: 13.5,
+                startWidth: armWidth,
+                endWidth: pawWidth,
                 outlineOnLeftSide: true,
                 outlineAlpha: 0.78,
-                coat: coat
+                coat: coat,
+                coverOutline: cover
             )
         }
     }
@@ -1232,7 +1266,8 @@ enum CatRenderer {
         endWidth: CGFloat,
         outlineOnLeftSide: Bool,
         outlineAlpha: CGFloat,
-        coat: CatCoatTheme
+        coat: CatCoatTheme,
+        coverOutline: CGFloat = 0
     ) {
         let steps = 14
         var leftEdge: [CGPoint] = []
@@ -1340,6 +1375,36 @@ enum CatRenderer {
                 ctx.addLine(to: highlightEdge[idx])
             }
             ctx.strokePath()
+        }
+
+        // Covering its eyes: the raised forearm and paw are in front of the face, so outline them (in the
+        // coat's leg-line color) and add two toe lines, or a black paw would vanish against a black face.
+        if coverOutline > 0.01 {
+            let line = (coat == .siamese ? siameseOutline : creaseColor(coat))
+            ctx.setStrokeColor(line.withAlphaComponent(line.alphaComponent * min(1, coverOutline * 1.4)).cgColor)
+            ctx.setLineWidth(1.4)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            let first = Int(CGFloat(steps) * 0.4)
+            for edge in [leftEdge, rightEdge] {
+                ctx.move(to: edge[first])
+                for pt in edge.dropFirst(first + 1) { ctx.addLine(to: pt) }
+                ctx.strokePath()
+            }
+            ctx.strokeEllipse(in: pawRect)
+            // Toes point mostly up (the paw is raised), leaning a little along the forearm.
+            let tan = quadTangent(start, control, end, t: 1)
+            let len = max(0.001, hypot(tan.x, tan.y))
+            let raw = CGPoint(x: tan.x / len * 0.35, y: tan.y / len * 0.35 - 0.65)
+            let rl = max(0.001, hypot(raw.x, raw.y))
+            let dir = CGPoint(x: raw.x / rl, y: raw.y / rl), perp = CGPoint(x: -dir.y, y: dir.x)
+            for k in [-1.0, 1.0] as [CGFloat] {
+                let tip = CGPoint(x: end.x + dir.x * pawR * 0.80 + perp.x * k * pawR * 0.34,
+                                  y: end.y + dir.y * pawR * 0.80 + perp.y * k * pawR * 0.34)
+                ctx.move(to: tip)
+                ctx.addLine(to: CGPoint(x: tip.x - dir.x * pawR * 0.42, y: tip.y - dir.y * pawR * 0.42))
+                ctx.strokePath()
+            }
         }
         ctx.restoreGState()
     }
