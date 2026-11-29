@@ -176,7 +176,8 @@ worktrees of one repository, so branches and commits are shared right away.
     anything big.
 - **Getting a branch into `main`:**
   1. The owner pushes the branch (with the user's OK, like every push). CI runs on every push.
-  2. The review agent reviews it and tells the user and the owner which commit it checked.
+  2. The review agent reviews it and tells the user and the owner which commit it checked. The review
+     agent's own branches (`tests`) are reviewed by the feature agent instead.
   3. On the user's OK, the owner moves the branch onto the latest `main` and pushes it. CI runs again, and
      this run decides the merge.
   4. On the user's OK, the feature agent merges it, only if CI passed on that exact commit, and pushes
