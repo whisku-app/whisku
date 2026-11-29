@@ -1,5 +1,7 @@
 #pragma once
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include "Localization.hpp"
 #include <windows.h>
 #include <cmath>

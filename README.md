@@ -126,6 +126,6 @@ Whisku is free, with no ads and no account. If the cat keeps you company and you
 
 ## Credits and license
 
-Whisku started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17, with the Shorthair and Orange & white coats by andyforfun168. It was called KuroCat until v1.3.3-mmccqq.8, and Whiskerkey until v1.0.2. Upstream KuroCat also has a Linux version; the `linux/` folder here is upstream's code, unchanged.
+Whisku started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17, with the Shorthair and Orange & white coats by andyforfun168. It was called KuroCat until v1.3.3-mmccqq.8, and Whiskerkey until v1.0.2. Upstream KuroCat also has a Linux version, which Whisku doesn't include.
 
 This project is licensed under the [GNU General Public License v3.0](LICENSE). Everything added or changed after KuroCat v1.3.3, in every version from v1.3.3-mmccqq.1 on, is Copyright (C) 2026 mmccqq. The code it started from is MIT-licensed and keeps its [MIT notice](LICENSE-MIT), which covers only that code.

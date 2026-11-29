@@ -1,6 +1,13 @@
+// The build scripts may define these already.
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #include <windows.h>
 #include <shellapi.h>
 #include <commctrl.h>
@@ -24,6 +31,19 @@
 #include <UIAutomation.h>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
+
+#if defined(__MINGW32__) && !defined(__IAudioMeterInformation_INTERFACE_DEFINED__)
+// MinGW's endpointvolume.h names this interface but leaves it out, so define it as the Windows SDK does
+// (it tells whether sound is playing). The MSVC build doesn't use this.
+MIDL_INTERFACE("C02216F6-8C67-4B5B-9D00-D008E73E0064")
+IAudioMeterInformation : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float* pfPeak) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetMeteringChannelCount(UINT* pnChannelCount) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetChannelsPeakValues(UINT32 u32ChannelCount, float* afPeakValues) = 0;
+    virtual HRESULT STDMETHODCALLTYPE QueryHardwareSupport(DWORD* pdwHardwareSupportMask) = 0;
+};
+__CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b, 0x9d, 0x00, 0xd0, 0x08, 0xe7, 0x3e, 0x00, 0x64)
+#endif
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "comctl32.lib")
@@ -2513,7 +2533,7 @@ int renderPreviewSheet(const std::wstring& outPath) {
     return ok ? 0 : 1;
 }
 
-// MARK: - Cat Link self-test (run by .github/workflows/catlink-selftest.yml on a real Windows machine)
+// MARK: - Cat Link self-test (run on GitHub Actions by windows/selftest.ps1)
 
 catlink::Event testHello(const char* name, const char* coat) {
     catlink::Event e;

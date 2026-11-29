@@ -10,9 +10,6 @@ windows/*.obj
 windows/*.res
 windows/*.o
 windows/*.pdb
-linux/kurocat
-linux/*.deb
-linux/*.tar.gz
 preview.png
 preview_siamese.png
 *.log

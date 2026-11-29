@@ -126,6 +126,6 @@ Whisku 免费，没有广告，也不用注册账号。如果这只猫陪你工�
 
 ## 致谢与许可证
 
-Whisku 基于 chanke17 的 [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3，其中美短和橘白猫两款皮肤由 andyforfun168 制作。v1.3.3-mmccqq.8 之前它叫 KuroCat，v1.0.2 之前叫 Whiskerkey。上游 KuroCat 还有 Linux 版；这里的 `linux/` 文件夹是上游原样的代码。
+Whisku 基于 chanke17 的 [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3，其中美短和橘白猫两款皮肤由 andyforfun168 制作。v1.3.3-mmccqq.8 之前它叫 KuroCat，v1.0.2 之前叫 Whiskerkey。上游 KuroCat 还有 Linux 版，但 Whisku 不包含它。
 
 本项目采用 [GNU 通用公共许可证 v3.0（GPL-3.0）](LICENSE)。KuroCat v1.3.3 之后新增或修改的全部内容（从 v1.3.3-mmccqq.1 起的每个版本），版权归 mmccqq 所有（Copyright (C) 2026 mmccqq）。项目最初基于的代码采用 MIT 许可证，保留其 [MIT 声明](LICENSE-MIT)，MIT 许可证只适用于这部分代码。

@@ -2,7 +2,9 @@
 // Cat Link (Windows): two Whiskus show each other's cat. Mirrors Sources/CatLink.swift; the wire
 // format is docs/cat-link-protocol.md. Only built-in Windows APIs are used: BCrypt (HKDF via HMAC,
 // AES-GCM), WinHTTP (secure WebSocket) and a tiny JSON reader/writer, so Whisku.exe stays one file.
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <winhttp.h>
 #include <bcrypt.h>

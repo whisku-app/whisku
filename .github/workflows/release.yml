@@ -37,14 +37,8 @@ jobs:
           call build.bat
 
       - name: Self-tests
-        shell: cmd
-        run: |
-          cd windows
-          start "" /wait Whisku.exe --claude-selftest
-          if errorlevel 1 (type whisku-claude-selftest.txt & exit /b 1)
-          start "" /wait Whisku.exe --update-selftest
-          if errorlevel 1 (type whisku-update-selftest.txt & exit /b 1)
-          echo self-tests passed
+        shell: pwsh
+        run: windows/selftest.ps1
 
       - name: Store the Windows build
         shell: bash

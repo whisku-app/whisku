@@ -20,7 +20,6 @@ is GPL-3.0 (`LICENSE`).
 | `scripts/` | Build, dev install, release, code generators, checks |
 | `tests/` | Pixel-regression programs used by the check scripts |
 | `docs/` | `releasing.md` (how a release works), `cat-link-protocol.md` |
-| `linux/` | The old KuroCat Linux build. It isn't part of Whisku, so leave it alone |
 
 **Don't edit generated files by hand.** Change the source, then run the generator:
 
@@ -46,22 +45,29 @@ is GPL-3.0 (`LICENSE`).
   bash scripts/check-eye-closure.sh
   ```
 
+- If you changed anything the Windows app uses (`windows/`, `shared/`, `l10n/`), also run
+  `bash scripts/check-windows.sh`. It compiles the Windows app on this Mac with MinGW
+  (`brew install mingw-w64`) in under a minute, so most build errors show up before you push. The real
+  build and the self-tests still run only on GitHub Actions.
+
 ### Windows (only on GitHub Actions)
 
-There is no Windows machine. To build and test the Windows app, push your branch, then:
+There is no Windows machine. `build.yml` runs on every push to any branch (pushing still needs the
+user's OK). It builds both apps, runs the Mac checks, and runs the Windows self-tests with
+`windows/selftest.ps1`: Cat Link (retried once, because it uses a public server), the Claude Code hooks,
+the break reminder, updates, and the Settings window (with screenshots in every language). It also renders
+a preview sheet. The self-tests are `--*-selftest` options in `windows/src/main.cpp`.
 
 ```bash
-gh workflow run catlink-selftest.yml -R whisku-app/whisku --ref <branch>
-gh run list -R whisku-app/whisku --workflow catlink-selftest.yml --limit 3
-gh run download <run-id> -R whisku-app/whisku -D <empty folder>
+gh run list -R whisku-app/whisku --workflow build.yml --branch <branch> --limit 3
+gh run download <run-id> -R whisku-app/whisku -n Whisku-Windows-x64 -D <empty folder>
 ```
 
-That workflow builds `Whisku.exe` and runs its self-tests: Cat Link, the Claude Code hooks, the break
-reminder, updates, and the Settings window (with screenshots in every language). It also renders a preview
-sheet. The self-tests are `--*-selftest` options in `windows/src/main.cpp`.
+To test Cat Link with a real Mac, start a run by hand with the pairing code the Mac joined:
+`gh workflow run build.yml -R whisku-app/whisku --ref <branch> -f code=<code>`. The workflow hides the
+code in its log; don't print it anywhere else.
 
-`build.yml` builds both apps on every push and pull request to `main`. `release.yml` runs only for
-release tags.
+`release.yml` runs only for release tags. It builds `Whisku.exe` and runs the same self-tests.
 
 ## Rules
 
@@ -96,7 +102,7 @@ worktrees of one repository, so branches and commits are shared right away.
 
 | Agent | Folder (side by side) | Branch | Focus |
 |---|---|---|---|
-| Feature agent | `Whisku/` | `localization`, later new feature branches | features, translations, releases, merging into `main` |
+| Feature agent | `Whisku/` | `main`, plus a new branch for each feature | features, translations, releases, merging into `main` |
 | Architecture agent | `Whisku-perf/` | `perf` | code structure, speed, CPU, memory and battery use |
 | Review and testing agent | `Whisku-tests/` | `tests` | reviewing branches, writing tests, finding bugs |
 
@@ -126,7 +132,5 @@ worktrees of one repository, so branches and commits are shared right away.
 ### Right now (after v1.5.0)
 
 - v1.5.0 (7 languages) is released. It was merged into `main` as one commit.
-- **Architecture agent and review and testing agent:** move your branch onto the new `main`:
-  `git rebase --onto main localization <your-branch>`. Tell the user when you have, because `localization`
-  is kept until both branches have moved.
+- `perf` and `tests` are on the new `main`. The `localization` branch is deleted.
 - **Architecture agent:** the code changes from your plan can start now, in small steps, each one reviewed.

@@ -1,0 +1,58 @@
+name: Benchmarks (Windows)
+
+# Speed numbers for the drawing code: `Whisku.exe --bench-render` and `--bench-present`. Started by hand only:
+#   gh workflow run bench.yml -R whisku-app/whisku --ref <branch>
+# A branch without the benchmark code only builds (the benchmark steps are skipped).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC Developer Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build standalone Whisku.exe
+        id: build
+        shell: cmd
+        run: |
+          cd windows
+          call build.bat
+          dir Whisku.exe
+
+      # Drawing time per frame. The "asleep" scene first waits ~100 s (the cat's clock starts at 0).
+      - name: Render benchmark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && hashFiles('Sources/RenderBenchmark.swift') != '' }}
+        timeout-minutes: 5
+        shell: cmd
+        run: |
+          cd windows
+          start "" /wait Whisku.exe --bench-render
+          if exist whisku-bench-render.txt type whisku-bench-render.txt
+
+      # CPU used to send frames to the screen (UpdateLayeredWindow).
+      - name: Frame-sending benchmark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && hashFiles('Sources/RenderBenchmark.swift') != '' }}
+        timeout-minutes: 5
+        shell: cmd
+        run: |
+          cd windows
+          start "" /wait Whisku.exe --bench-present
+          if exist whisku-bench-present.txt type whisku-bench-present.txt
+
+      - name: Upload the results
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && hashFiles('Sources/RenderBenchmark.swift') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Whisku-Windows-bench
+          path: windows/whisku-bench-*.txt
