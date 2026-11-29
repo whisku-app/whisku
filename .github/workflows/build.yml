@@ -44,6 +44,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check the app's text in every language
+        run: python3 scripts/generate-strings.py --check
+
       - name: Check coat artwork and native action regressions
         run: bash scripts/check-skins.sh
 

@@ -23,10 +23,12 @@ A release is "newer" when its tag has larger numbers: `v1.0.1` > `v1.0.0`. KuroC
    (1.4.0 → 1.4.1 → 1.4.2 …); a big update raises the middle one (1.3.0 → 1.4.0, the settings window):
    - `Resources/Info.plist` → `CFBundleShortVersionString` (edit the text; `PlistBuddy -c Set` reformats the file)
    - `windows/src/main.cpp` → `APP_VERSION`
-2. Add a `## v<version> — <date>` section at the top of **both** `CHANGELOG.md` (中文) and
-   `CHANGELOG.en.md` (English). It becomes the release notes, which people see when they click
-   「打开下载页」 in the update prompt. The README lists only the key features, so put the details here.
-   If the section is already there as `— unreleased` (`— 未发布`), replace that with the date.
+2. Add a `## v<version> — <date>` section at the top of `RELEASE_NOTES.md`: a short, general summary in 中文,
+   then English after a `---` line. It becomes the release notes, which people see when they click
+   「打开下载页」 in the update prompt, so keep it general (no step-by-step details). If the section is already
+   there as `— unreleased`, replace that with the date.
+   The detailed `CHANGELOG.md` (中文) and `CHANGELOG.en.md` (English) are kept up to date too, but only on
+   this Mac: they're in `.gitignore`.
 3. Commit, merge to `main` and push.
 4. On the Mac that holds the "Whisku Code Signing" certificate, run:
 

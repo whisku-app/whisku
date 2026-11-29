@@ -263,7 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
             button.image = makeMenuBarCatIcon()
-            button.toolTip = tr("Whisku 黑猫键盘桌宠", "Whisku keyboard cat")
+            button.toolTip = Loc.whiskuKeyboardCat
         }
         updateLinkIndicator(false)   // Whisku Dev shows "DEV" next to its cat
         let menu = NSMenu()
@@ -278,9 +278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
         button.title = title
         button.imagePosition = title.isEmpty ? .imageOnly : .imageLeft
-        button.toolTip = !linked ? tr("Whisku 黑猫键盘桌宠", "Whisku keyboard cat")
-            : catLink.isSharingPaused ? tr("Whisku 黑猫键盘桌宠 · 猫咪连线中（暂停分享）", "Whisku keyboard cat · Cat Link on (sharing paused)")
-            : tr("Whisku 黑猫键盘桌宠 · 猫咪连线中", "Whisku keyboard cat · Cat Link on")
+        button.toolTip = !linked ? Loc.whiskuKeyboardCat
+            : catLink.isSharingPaused ? Loc.whiskuKeyboardCatCat
+            : Loc.whiskuKeyboardCatCatLink
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -297,25 +297,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         let engine = InputEngine.shared
 
-        if DevBuild.isDev { menu.addItem(disabledItem(tr("🧪 Whisku Dev：测试版", "🧪 Whisku Dev: test build"))) }
+        if DevBuild.isDev { menu.addItem(disabledItem(Loc.whiskuDevTestBuild)) }
 
         // Only while the keyboard permission is missing: how to fix it, then a restart to pick it up.
         if engine.status == .needsPermission {
-            menu.addItem(actionItem(tr("⚠️ 前往系统设置开启「输入监控」…", "⚠️ Open System Settings to allow Input Monitoring…"),
+            menu.addItem(actionItem(Loc.openSystemSettingsTo,
                                     #selector(openInputMonitoringSettings)))
-            menu.addItem(actionItem(tr("重启 Whisku（允许之后点这里）", "Restart Whisku (after allowing it)"), #selector(relaunchApp)))
+            menu.addItem(actionItem(Loc.restartWhiskuAfterAllowing, #selector(relaunchApp)))
             menu.addItem(.separator())
         }
 
         // An app has kept Secure Input on for a while: macOS hides all typing from the cat until it lets go.
         if let holder = secureInputHolderName {
-            menu.addItem(actionItem(tr("⌨️ \(holder) 正在隐藏你的输入（安全输入）", "⌨️ \(holder) is hiding your typing (Secure Input)"),
+            menu.addItem(actionItem(Loc.isHidingYourTyping(holder),
                                     #selector(explainSecureInput)))
             menu.addItem(.separator())
         }
 
         let keys = NumberFormatter.localizedString(from: NSNumber(value: engine.totalKeystrokesToday), number: .decimal)
-        menu.addItem(disabledItem(tr("⌨️ 今日击键 \(keys)", "⌨️ Keys today \(keys)")))
+        menu.addItem(disabledItem(Loc.keysToday(keys)))
         if let text = BreakReminderCenter.shared.menuText {
             // One item, two lines: the working time and, under it, the next break.
             let item = actionItem("", #selector(openAlertsSettings))
@@ -329,34 +329,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // independently, or both at once.
         if catLink.isOn {
             let showMenu = NSMenu()
-            showMenu.addItem(actionItem(tr("我的猫", "My cat"), #selector(toggleVisibility), on: isPetVisible))
-            showMenu.addItem(actionItem(tr("朋友的猫", "Friend's cat"), #selector(toggleFriendVisibility), on: catLink.showFriendCat))
+            showMenu.addItem(actionItem(Loc.myCat, #selector(toggleVisibility), on: isPetVisible))
+            showMenu.addItem(actionItem(Loc.friendSCat, #selector(toggleFriendVisibility), on: catLink.showFriendCat))
             showMenu.addItem(.separator())
-            showMenu.addItem(actionItem(tr("全部显示", "Show all"), #selector(showAllCats)))
-            showMenu.addItem(actionItem(tr("全部隐藏", "Hide all"), #selector(hideAllCats)))
-            let showParent = NSMenuItem(title: tr("显示的猫咪", "Cats to show"), action: nil, keyEquivalent: "")
+            showMenu.addItem(actionItem(Loc.showAll, #selector(showAllCats)))
+            showMenu.addItem(actionItem(Loc.hideAll, #selector(hideAllCats)))
+            let showParent = NSMenuItem(title: Loc.catsToShow, action: nil, keyEquivalent: "")
             showParent.submenu = showMenu
             menu.addItem(showParent)
         } else {
-            menu.addItem(actionItem(tr("显示我的猫", "Show my cat"), #selector(toggleVisibility), on: isPetVisible))
+            menu.addItem(actionItem(Loc.showMyCat, #selector(toggleVisibility), on: isPetVisible))
         }
-        menu.addItem(actionItem(tr("猫咪皮肤 🐱", "Cat coat 🐱"), #selector(openCatSettings)))   // coat, eyes, keyboard, size
+        menu.addItem(actionItem(Loc.catCoat, #selector(openCatSettings)))   // coat, eyes, keyboard, size
         if catLink.isOn {
-            menu.addItem(actionItem(tr("⏸ 暂停分享我的猫", "⏸ Pause sharing my cat"), #selector(toggleSharingPaused), on: catLink.isSharingPaused))
+            menu.addItem(actionItem(Loc.pauseSharingMyCat, #selector(toggleSharingPaused), on: catLink.isSharingPaused))
         }
-        menu.addItem(actionItem(tr("移回右下角", "Move to corner"), #selector(resetPosition)))
+        menu.addItem(actionItem(Loc.moveToCorner, #selector(resetPosition)))
         menu.addItem(.separator())
 
         if let ver = availableUpdateVersion {
-            let item = actionItem(isUpdating ? tr("⏳ 正在下载更新 \(ver)...", "⏳ Downloading update \(ver)...")
-                                             : tr("🆕 发现新版本 \(ver) — 点击自动更新", "🆕 New version \(ver) — click to update"),
+            let item = actionItem(isUpdating ? Loc.downloadingUpdate(ver)
+                                             : Loc.newVersionClickTo(ver),
                                   #selector(openUpdateDownload))
             item.isEnabled = !isUpdating
             menu.addItem(item)
         }
         // No ⌘ shortcuts shown: they'd widen the menu, and a pop-up menu can't use them anyway.
-        menu.addItem(actionItem(tr("设置（猫咪连线等）…", "Settings (Cat Link and more)…"), #selector(openSettings)))
-        menu.addItem(actionItem(tr("退出 Whisku", "Quit Whisku"), #selector(quitApp)))
+        menu.addItem(actionItem(Loc.settingsCatLinkAnd, #selector(openSettings)))
+        menu.addItem(actionItem(Loc.quitWhisku, #selector(quitApp)))
         return menu
     }
 
@@ -369,18 +369,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let pid, pid_t(pid) == ProcessInfo.processInfo.processIdentifier { return nil }
         // Whisku never turns Secure Input on; a command-line tool that does gets credited to some other app.
         guard let app = pid.flatMap({ NSRunningApplication(processIdentifier: pid_t($0)) }), let name = app.localizedName,
-              !(app.bundleIdentifier ?? "").hasPrefix("app.whisku") else { return tr("另一个应用", "Another app") }
+              !(app.bundleIdentifier ?? "").hasPrefix("app.whisku") else { return Loc.anotherApp }
         return name
     }
 
     @objc func explainSecureInput() {
-        let name = secureInputHolderName ?? tr("另一个应用", "Another app")
+        let name = secureInputHolderName ?? Loc.anotherApp
         let alert = NSAlert()
-        alert.messageText = tr("\(name) 打开了「安全输入」", "\(name) has Secure Input on")
-        alert.informativeText = tr(
-            "安全输入打开时，macOS 会对其他所有应用隐藏你的输入，所以小猫看不到你打字。\n\n通常是 \(name) 里有个密码框正被选中：点一下密码框外面，或者关掉那个登录页面。还不行的话，退出 \(name) 再重新打开。在终端（Terminal、iTerm）里，也可能是菜单里的「安全键盘输入」开着。",
-            "While Secure Input is on, macOS hides your typing from every other app, so the cat can't see what you press.\n\nIt usually means a password box is focused in \(name): click outside the password box, or close that login page. If that doesn't help, quit \(name) and open it again. In Terminal or iTerm, it can also be the Secure Keyboard Entry menu item.")
-        alert.addButton(withTitle: tr("好", "OK"))
+        alert.messageText = Loc.hasSecureInputOn(name)
+        alert.informativeText = Loc.whileSecureInputIs(name)
+        alert.addButton(withTitle: Loc.ok)
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
@@ -646,9 +644,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .found(let info):
                 self.handleUpdateResult(info, manual: manual)
             case .noRelease:
-                if manual { self.showInfoAlert(title: tr("已是最新版本", "Up to date"), message: tr("当前版本 v\(self.currentAppVersion)，还没有发布更新的版本。", "You have v\(self.currentAppVersion). No newer version has been published yet.")) }
+                if manual { self.showInfoAlert(title: Loc.upToDate, message: Loc.youHaveVNo(self.currentAppVersion)) }
             case .failed:
-                if manual { self.showInfoAlert(title: tr("检查更新失败", "Couldn't check for updates"), message: tr("无法连接到 GitHub，请稍后重试或检查网络连接。", "Couldn't reach GitHub. Please try again later or check your network connection.")) }
+                if manual { self.showInfoAlert(title: Loc.couldnTCheckFor, message: Loc.couldnTReachGitHub) }
             }
         }
     }
@@ -657,7 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard Self.isWhiskerkeyRelease(info.tag) else {
             availableUpdateVersion = nil
             if manual {
-                showInfoAlert(title: tr("已是最新版本", "Up to date"), message: tr("当前版本 v\(currentAppVersion) 已是最新版本。", "v\(currentAppVersion) is the latest version."))
+                showInfoAlert(title: Loc.upToDate, message: Loc.vIsTheLatest(currentAppVersion))
             }
             return
         }
@@ -667,10 +665,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.alertStyle = .informational
-            alert.messageText = tr("你已经下载了新版本 v\(local.version)", "You've already downloaded v\(local.version)")
-            alert.informativeText = tr("但现在运行的还是旧版 v\(currentAppVersion)：\n\(Bundle.main.bundlePath)\n\n新版本位置：\n\(local.url.path)\n\n点击「切换到新版本」会关闭旧版并打开新版。建议把新版拖进「应用程序」文件夹并删除旧版。", "But the old v\(currentAppVersion) is still running:\n\(Bundle.main.bundlePath)\n\nThe new version is at:\n\(local.url.path)\n\n“Switch to the new version” quits the old one and opens the new one. It's best to drag the new one into Applications and delete the old one.")
-            alert.addButton(withTitle: tr("切换到新版本", "Switch to the new version"))
-            alert.addButton(withTitle: tr("稍后再说", "Later"))
+            alert.messageText = Loc.youVeAlreadyDownloaded(local.version)
+            alert.informativeText = Loc.butTheOldV(currentAppVersion, Bundle.main.bundlePath, local.url.path)
+            alert.addButton(withTitle: Loc.switchToTheNew)
+            alert.addButton(withTitle: Loc.later)
             if alert.runModal() == .alertFirstButtonReturn {
                 switchToDownloadedCopy(local.url)
             }
@@ -690,7 +688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             availableUpdateVersion = nil
             if manual {
-                showInfoAlert(title: tr("已是最新版本", "Up to date"), message: tr("当前版本 v\(currentAppVersion) 已是最新版本。", "v\(currentAppVersion) is the latest version."))
+                showInfoAlert(title: Loc.upToDate, message: Loc.vIsTheLatest(currentAppVersion))
             }
         }
     }
@@ -786,11 +784,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = tr("发现 Whisku 新版本 \(latestTag)", "Whisku \(latestTag) is available")
-        alert.informativeText = tr("当前版本：v\(currentAppVersion)\n最新版本：\(latestTag)\n当前运行位置：\(Bundle.main.bundlePath)\n\n点击「立即更新」将在后台自动下载安装包并重启应用。", "Current version: v\(currentAppVersion)\nLatest version: \(latestTag)\nRunning from: \(Bundle.main.bundlePath)\n\n“Update now” downloads it in the background and restarts Whisku.")
-        alert.addButton(withTitle: tr("立即更新", "Update now"))
-        alert.addButton(withTitle: tr("打开下载页", "Open download page"))
-        alert.addButton(withTitle: tr("稍后再说", "Later"))
+        alert.messageText = Loc.whiskuIsAvailable(latestTag)
+        alert.informativeText = Loc.currentVersionVLatest(currentAppVersion, latestTag, Bundle.main.bundlePath)
+        alert.addButton(withTitle: Loc.updateNow)
+        alert.addButton(withTitle: Loc.openDownloadPage)
+        alert.addButton(withTitle: Loc.later)
         let resp = alert.runModal()
         if resp == .alertFirstButtonReturn {
             performInAppUpdate()
@@ -804,10 +802,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = tr("没有安装这个更新", "This update wasn't installed")
-        alert.informativeText = tr("下载的新版本和当前 Whisku 的签名证书不一致，为了安全没有替换。可以打开下载页手动下载。", "The downloaded version isn't signed with the same certificate as this Whisku, so for safety it wasn't installed. You can download it from the download page instead.")
-        alert.addButton(withTitle: tr("打开下载页", "Open download page"))
-        alert.addButton(withTitle: tr("取消", "Cancel"))
+        alert.messageText = Loc.thisUpdateWasnT
+        alert.informativeText = Loc.theDownloadedVersionIsn
+        alert.addButton(withTitle: Loc.openDownloadPage)
+        alert.addButton(withTitle: Loc.cancel)
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(availableUpdateURL ?? URL(string: Self.updatePageURLString)!)
         }
@@ -939,10 +937,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = tr("自动更新失败", "Update failed")
-        alert.informativeText = tr("下载或替换安装包时出错，是否打开下载页手动下载？", "Something went wrong while downloading or installing the update. Open the download page to download it manually?")
-        alert.addButton(withTitle: tr("打开下载页", "Open download page"))
-        alert.addButton(withTitle: tr("取消", "Cancel"))
+        alert.messageText = Loc.updateFailed
+        alert.informativeText = Loc.somethingWentWrongWhile
+        alert.addButton(withTitle: Loc.openDownloadPage)
+        alert.addButton(withTitle: Loc.cancel)
         if alert.runModal() == .alertFirstButtonReturn {
             let fallback = URL(string: Self.updatePageURLString)!
             NSWorkspace.shared.open(availableUpdateURL ?? fallback)
@@ -955,7 +953,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.alertStyle = .informational
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: tr("好", "OK"))
+        alert.addButton(withTitle: Loc.ok)
         alert.runModal()
     }
 

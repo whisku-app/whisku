@@ -13,12 +13,12 @@ enum Tab { General, Cat, Fun, Alerts, CatLink, About, TabCount };
 
 inline const wchar_t* tabTitle(int tab) {
     switch (tab) {
-        case General: return tr(L"通用", L"General");
-        case Cat: return tr(L"猫咪", L"Cat");
-        case Fun: return tr(L"趣味", L"Fun");
-        case Alerts: return tr(L"提醒", L"Alerts");
-        case CatLink: return tr(L"猫咪连线", L"Cat Link");
-        default: return tr(L"关于", L"About");
+        case General: return Loc::general();
+        case Cat: return Loc::cat();
+        case Fun: return Loc::fun();
+        case Alerts: return Loc::alerts();
+        case CatLink: return Loc::catLink();
+        default: return Loc::about();
     }
 }
 
@@ -69,7 +69,7 @@ inline int px(int dip) { return MulDiv(dip, (int)state().dpi, 96); }
 /// The things that change which controls a page has; the window is rebuilt when one of them changes.
 inline std::wstring shapeOf(AppState& app) {
     std::wstring s;
-    s += l10n::isChinese() ? L"zh;" : L"en;";
+    s += Loc::languages[Loc::current()]; s += L";";
     s += app.isElevated ? L"admin;" : L"user;";
     s += app.link.status() != catlink::Status::Off ? L"linkOn;" : L"linkOff;";
     s += app.savedLinkCode.empty() ? L"" : L"saved;";
@@ -254,23 +254,23 @@ private:
 
 inline std::wstring linkStatusText(AppState& app) {
     std::string fname = app.link.friendName();
-    std::wstring friendW = fname.empty() ? tr(L"朋友", L"your friend") : catlink::widen(fname);
+    std::wstring friendW = fname.empty() ? Loc::yourFriend() : catlink::widen(fname);
     switch (app.link.status()) {
-        case catlink::Status::Off: return tr(L"未连线", L"Not linked");
-        case catlink::Status::Connecting: return tr(L"正在连接服务器…", L"Connecting to the server…");
-        case catlink::Status::WaitingForFriend: return tr(L"已连接，等待朋友输入配对码", L"Connected, waiting for your friend to enter the code");
-        case catlink::Status::Linked: return tr(L"已和 ", L"Linked with ") + friendW + tr(L" 连线 ●", L" ●");
-        case catlink::Status::FriendOffline: return friendW + tr(L" 已离线，等待对方回来", L" is offline, waiting for them to come back");
-        case catlink::Status::Reconnecting: return tr(L"网络中断，正在重新连接…", L"Network lost, reconnecting…");
-        case catlink::Status::FriendPaused: return friendW + tr(L" 暂停了分享，暂时看不到 TA 的猫", L" paused sharing, so their cat is hidden");
+        case catlink::Status::Off: return Loc::notLinked();
+        case catlink::Status::Connecting: return Loc::connectingToTheServer();
+        case catlink::Status::WaitingForFriend: return Loc::connectedWaitingForYour();
+        case catlink::Status::Linked: return Loc::linkedWithDot(friendW);
+        case catlink::Status::FriendOffline: return Loc::isOfflineWaitingFor(friendW);
+        case catlink::Status::Reconnecting: return Loc::networkLostReconnecting();
+        case catlink::Status::FriendPaused: return Loc::pausedSharingSoTheir(friendW);
     }
     return L"";
 }
 
 inline std::wstring keyboardStatusText(AppState& app) {
     return app.input.isRawInputRegistered
-        ? tr(L"● 硬件级全状态监听中 (Raw Input 游戏/打字)", L"● Hardware-level listening (Raw Input, typing and games)")
-        : tr(L"⚠ Raw Input 未启动", L"⚠ Raw Input not running");
+        ? Loc::hardwareLevelListeningRaw()
+        : Loc::rawInputNotRunning();
 }
 
 inline int sizeIndex(float scale) {
@@ -286,138 +286,140 @@ inline int breakIndex(int minutes) {
 
 inline void buildGeneral(AppState& app, Builder& b) {
     State& st = state();
-    b.group(tr(L"键盘", L"Keyboard"), [&] {
-        st.keyboardStatus = b.value(tr(L"键盘监听", L"Listening"), keyboardStatusText(app));
+    b.group(Loc::keyboard2(), [&] {
+        st.keyboardStatus = b.value(Loc::listening(), keyboardStatusText(app));
         if (app.isElevated) {
-            b.value(tr(L"管理员权限", L"Administrator"), tr(L"✓ 已以管理员身份运行", L"✓ Running as administrator"));
+            b.value(Loc::administrator(), Loc::runningAsAdministrator());
         } else {
-            b.labelButton(tr(L"游戏里键盘没反应时", L"If keys don't show in a game"), tr(L"以管理员身份重新启动", L"Restart as administrator"), IdRestartAdmin);
+            b.labelButton(Loc::ifKeysDonT(), Loc::restartAsAdministrator(), IdRestartAdmin);
         }
-        b.check(tr(L"每次启动都以管理员身份运行", L"Always run as administrator"), IdRunAsAdmin, app.settings.runAsAdmin);
+        b.check(Loc::alwaysRunAsAdministrator(), IdRunAsAdmin, app.settings.runAsAdmin);
     });
-    b.group(tr(L"窗口", L"Window"), [&] {
-        int lang = (int)l10n::current();
-        b.choice(L"语言 / Language", IdLanguage, { L"跟随系统 / System", L"中文", L"English" }, lang);
-        b.check(tr(L"开机自动启动", L"Start with Windows"), IdStartWithWindows, isAutoStartEnabled());
-        b.check(tr(L"窗口置顶显示", L"Always on top"), IdAlwaysOnTop, app.settings.alwaysOnTop);
-        b.check(tr(L"在全屏游戏和应用上方显示", L"Show over full-screen games and apps"), IdFullScreenOverlay, app.settings.fullScreenOverlay);
-        b.check(tr(L"完全鼠标穿透", L"Full click-through"), IdClickThrough, app.settings.fullClickThrough);
-        b.note(tr(L"点击会穿过小猫。按 Ctrl+Alt+Shift+P 开关它；按住 Alt 仍可右键或拖动小猫。",
-                  L"Clicks go through the cat. Ctrl+Alt+Shift+P turns it on or off; hold Alt to right-click or drag the cat anyway."));
-        b.buttons({ { tr(L"移回右下角", L"Move to the bottom-right corner"), IdMoveToCorner } });
+    b.group(Loc::window(), [&] {
+        auto langs = l10n::choices();
+        std::vector<std::wstring> names;
+        int lang = 0;
+        for (size_t i = 0; i < langs.size(); ++i) {
+            names.push_back(langs[i].name);
+            if (langs[i].language == l10n::current()) lang = (int)i;
+        }
+        b.choice(Loc::language(), IdLanguage, names, lang);
+        b.check(Loc::startWithWindows(), IdStartWithWindows, isAutoStartEnabled());
+        b.check(Loc::alwaysOnTop(), IdAlwaysOnTop, app.settings.alwaysOnTop);
+        b.check(Loc::showOverFullScreen(), IdFullScreenOverlay, app.settings.fullScreenOverlay);
+        b.check(Loc::fullClickThrough(), IdClickThrough, app.settings.fullClickThrough);
+        b.note(Loc::clicksGoThroughTheCat());
+        b.buttons({ { Loc::moveToTheBottom(), IdMoveToCorner } });
     });
 }
 
 inline void buildCat(AppState& app, Builder& b) {
-    b.group(tr(L"外观", L"Look"), [&] {
-        b.choice(tr(L"皮肤", L"Coat"), IdCoat, {
-            tr(L"经典小黑猫 (原版)", L"Classic black cat (original)"), tr(L"挖煤暹罗猫", L"Seal-point Siamese"),
-            tr(L"美短（银虎斑加白）", L"American Shorthair (silver tabby & white)"), tr(L"橘白猫", L"Orange & white") },
+    b.group(Loc::look(), [&] {
+        b.choice(Loc::coat(), IdCoat, {
+            Loc::classicBlackCatOriginal(), Loc::sealPointSiamese(),
+            Loc::americanShorthairSilverTabby(), Loc::orangeWhite() },
             (int)app.settings.coatTheme);
-        b.note(tr(L"换皮肤时会换上它自己的瞳色，之后还可以再改。", L"A new coat comes with its own eye color, which you can change afterwards."));
-        b.choice(tr(L"瞳色", L"Eye color"), IdEye, {
-            tr(L"经典荧光黄绿 (原版)", L"Classic neon chartreuse (original)"), tr(L"暹罗宝石蓝", L"Siamese sapphire blue"),
-            tr(L"琥珀金瞳", L"Amber gold"), tr(L"冰晶浅蓝", L"Ice blue"), tr(L"柔和琥珀", L"Soft amber"), tr(L"淡金青绿", L"Pale gold-green") },
+        b.note(Loc::aNewCoatComes());
+        b.choice(Loc::eyeColor(), IdEye, {
+            Loc::classicNeonChartreuseOriginal(), Loc::siameseSapphireBlue(),
+            Loc::amberGold(), Loc::iceBlue(), Loc::softAmber(), Loc::paleGoldGreen() },
             (int)app.settings.eyeTheme);
-        b.choice(tr(L"键盘配色", L"Keyboard colors"), IdKeyboard, {
-            tr(L"经典奶白暖黄 (原版)", L"Classic cream & warm yellow (original)"), tr(L"暗夜极客黑", L"Midnight hacker black"),
-            tr(L"复古奶油灰", L"Retro cream grey") },
+        b.choice(Loc::keyboardColors(), IdKeyboard, {
+            Loc::classicCreamWarmYellow(), Loc::midnightHackerBlack(),
+            Loc::retroCreamGrey() },
             (int)app.settings.keyboardTheme);
     });
-    b.group(tr(L"大小", L"Size"), [&] {
-        b.choice(tr(L"尺寸", L"Size"), IdSize, {
-            tr(L"迷你 (0.65x)", L"Mini (0.65x)"), tr(L"偏小 (0.85x)", L"Small (0.85x)"), tr(L"标准 (1x)", L"Standard (1x)"),
-            tr(L"偏大 (1.25x)", L"Large (1.25x)"), tr(L"超大 (1.5x)", L"Extra large (1.5x)") },
+    b.group(Loc::size2(), [&] {
+        b.choice(Loc::size(), IdSize, {
+            Loc::mini065x(), Loc::small085x(), Loc::standard1x(),
+            Loc::large125x(), Loc::extraLarge15x() },
             sizeIndex(app.settings.scale));
     });
 }
 
 inline void buildFun(AppState& app, Builder& b) {
-    b.group(tr(L"气泡和键盘", L"Bubbles and keyboard"), [&] {
-        b.check(tr(L"显示按键气泡 ([S] [W] [⇧])", L"Show key bubbles ([S] [W] [⇧])"), IdKeyBubbles, app.settings.showKeyBadges);
-        b.check(tr(L"显示鼠标点击气泡 ([左键] [右键])", L"Show mouse click bubbles ([Left] [Right])"), IdMouseBubbles, app.settings.showMouseBadges);
-        b.check(tr(L"显示键盘字符", L"Show key labels"), IdKeyLabels, app.settings.showKeyLegends);
+    b.group(Loc::bubblesAndKeyboard(), [&] {
+        b.check(Loc::showKeyBubblesS(), IdKeyBubbles, app.settings.showKeyBadges);
+        b.check(Loc::showMouseClickBubbles(), IdMouseBubbles, app.settings.showMouseBadges);
+        b.check(Loc::showKeyLabels(), IdKeyLabels, app.settings.showKeyLegends);
     });
-    b.group(tr(L"小猫的小动作", L"The cat's habits"), [&] {
-        const wchar_t* demo = tr(L"演示", L"Demo");
-        b.labelButton(tr(L"你按键时，它跟着打字", L"Types when you press keys"), demo, IdDemoTyping);
-        b.labelButton(tr(L"3 键同时按时，用脚按其中一个", L"3 keys at once: presses one with a foot"), demo, IdDemoFoot);
-        b.labelButton(tr(L"摸头、摸背时闭眼", L"Closes its eyes when petted"), demo, IdDemoPet);
-        b.labelButton(tr(L"连接耳机时戴上 AirPods", L"Wears AirPods with headphones"), demo, IdDemoEarbuds);
-        b.labelButton(tr(L"睡着时会有蚊子来捣乱", L"A mosquito visits while it sleeps"), demo, IdDemoMosquito);
-        b.labelButton(tr(L"一直摸它的尾巴会生气", L"Gets grumpy if you keep touching its tail"), demo, IdDemoGrumpy);
-        b.labelButton(tr(L"你不在时，偶尔玩毛线球", L"Plays with a ball of yarn while you're away"), demo, IdDemoYarn);
-        b.labelButton(tr(L"睡 30–40 分钟后醒来，伸懒腰、打哈欠", L"Wakes up after a 30–40 minute nap: stretches and yawns"), demo, IdDemoWake);
-        b.labelButton(tr(L"你输入密码时，它捂住眼睛", L"Covers its eyes while you type a password"), demo, IdDemoCover);
+    b.group(Loc::theCatSHabits(), [&] {
+        const wchar_t* demo = Loc::demo();
+        b.labelButton(Loc::typesWhenYouPress(), demo, IdDemoTyping);
+        b.labelButton(Loc::n3KeysAtOncePresses(), demo, IdDemoFoot);
+        b.labelButton(Loc::closesItsEyesWhen(), demo, IdDemoPet);
+        b.labelButton(Loc::wearsAirPodsWithHeadphones2(), demo, IdDemoEarbuds);
+        b.labelButton(Loc::aMosquitoVisitsWhileIt(), demo, IdDemoMosquito);
+        b.labelButton(Loc::getsGrumpyIfYouKeep(), demo, IdDemoGrumpy);
+        b.labelButton(Loc::playsWithABallOf(), demo, IdDemoYarn);
+        b.labelButton(Loc::wakesUpAfterA(), demo, IdDemoWake);
+        b.labelButton(Loc::coversItsEyesWhileYou(), demo, IdDemoCover);
     });
 }
 
 inline void buildAlerts(AppState& app, Builder& b) {
     State& st = state();
-    b.group(tr(L"AI 助手提醒", L"AI agent alerts"), [&] {
-        b.check(tr(L"会话完成或等你确认时提醒", L"Alert when a session is done or needs you"), IdClaudeOn, app.claude.enabled);
-        b.check(tr(L"提示音", L"Sound"), IdClaudeSound, app.claude.sound);
-        b.buttons({ { tr(L"试一下「完成了」", L"Try “done”"), IdTryDone }, { tr(L"试一下「等你确认」", L"Try “needs you”"), IdTryNeeds } });
-        b.labelButtons(L"Claude Code", { { tr(L"设置钩子", L"Set up hooks"), IdSetUpHooks }, { tr(L"复制钩子设置", L"Copy hook settings"), IdCopyHooks } });
-        b.labelButtons(L"Codex", { { tr(L"设置钩子", L"Set up hooks"), IdSetUpCodex }, { tr(L"复制钩子设置", L"Copy hook settings"), IdCopyCodex } });
-        b.note(tr(L"Codex 要你先信任一次新钩子才会运行：ChatGPT 应用的「设置 → Hooks」，或 Codex 命令行的 /hooks。",
-                  L"Codex runs a new hook only after you trust it once: Settings \u2192 Hooks in the ChatGPT app, or /hooks in the Codex CLI."));
-        b.note(tr(L"AI 助手提醒只在本机显示，不会通过猫咪连线发给朋友。", L"AI agent alerts stay on this computer and never go over Cat Link."));
+    b.group(Loc::aiAgentAlerts2(), [&] {
+        b.check(Loc::alertWhenASession(), IdClaudeOn, app.claude.enabled);
+        b.check(Loc::sound(), IdClaudeSound, app.claude.sound);
+        b.buttons({ { Loc::tryDone(), IdTryDone }, { Loc::tryNeedsYou(), IdTryNeeds } });
+        b.labelButtons(L"Claude Code", { { Loc::setUpHooks(), IdSetUpHooks }, { Loc::copyHookSettings(), IdCopyHooks } });
+        b.labelButtons(L"Codex", { { Loc::setUpHooks(), IdSetUpCodex }, { Loc::copyHookSettings(), IdCopyCodex } });
+        b.note(Loc::codexRunsANewHook());
+        b.note(Loc::aiAgentAlertsStay());
     });
-    b.group(tr(L"休息提醒", L"Break reminder"), [&] {
+    b.group(Loc::breakReminder2(), [&] {
         std::vector<std::wstring> items;
-        for (int m : breaks::Center::Choices) items.push_back(m == 0 ? std::wstring(tr(L"关闭", L"Off")) : breaks::duration(m * 60.0));
-        b.choice(tr(L"工作多久后提醒", L"Remind me after working"), IdBreakMinutes, items, breakIndex(app.breaks.minutes));
+        for (int m : breaks::Center::Choices) items.push_back(m == 0 ? std::wstring(Loc::off()) : breaks::duration(m * 60.0));
+        b.choice(Loc::remindMeAfterWorking(), IdBreakMinutes, items, breakIndex(app.breaks.minutes));
         if (app.breaks.minutes > 0) {
             double now = breaks::clock();
-            st.breakNow = b.value(tr(L"现在", L"Now"), app.breaks.statusText(now));
-            st.breakNext = b.value(tr(L"下次提醒", L"Next reminder"), app.breaks.nextBreakText(now));
+            st.breakNow = b.value(Loc::now2(), app.breaks.statusText(now));
+            st.breakNext = b.value(Loc::nextReminder(), app.breaks.nextBreakText(now));
         }
-        b.buttons({ { tr(L"预览提醒", L"Preview the reminder"), IdBreakPreview } });
-        b.note(tr(L"离开 15 分钟、点「好的」后离开 2 分钟，或锁屏 2 分钟，都算休息。",
-                  L"A break is 15 minutes without the mouse or keyboard, 2 minutes away after you click OK, or 2 minutes with the screen locked."));
+        b.buttons({ { Loc::previewTheReminder(), IdBreakPreview } });
+        b.note(Loc::aBreakIs15());
     });
 }
 
 inline void buildCatLink(AppState& app, Builder& b) {
     State& st = state();
     bool on = app.link.status() != catlink::Status::Off;
-    b.group(tr(L"连线", L"Link"), [&] {
-        st.linkStatus = b.value(tr(L"状态", L"Status"), linkStatusText(app));
+    b.group(Loc::link(), [&] {
+        st.linkStatus = b.value(Loc::status(), linkStatusText(app));
         if (app.link.status() == catlink::Status::Reconnecting && !app.link.lastError().empty()) {
-            st.linkReason = b.value(tr(L"原因", L"Reason"), app.link.lastError());
+            st.linkReason = b.value(Loc::reason(), app.link.lastError());
         }
         if (on) {
             std::wstring code = app.link.code() ? app.link.code()->display() : L"";
-            b.value(tr(L"配对码", L"Pairing code"), code);
-            b.buttons({ { tr(L"复制配对码", L"Copy code"), IdCopyCode }, { tr(L"断开连线", L"Disconnect"), IdDisconnect } });
+            b.value(Loc::pairingCode(), code);
+            b.buttons({ { Loc::copyCode(), IdCopyCode }, { Loc::disconnect(), IdDisconnect } });
         } else {
-            b.buttons({ { tr(L"创建配对码，邀请朋友…", L"Create a pairing code to invite a friend…"), IdCreateCode } });
-            b.wideField(tr(L"或者输入朋友的配对码：", L"Or enter a friend's pairing code:"), st.joinText,
-                        L"WK-C-XXXX-XXXX-XXXX-XXXX-XXXX", IdJoinCode, 40, tr(L"连线", L"Link"), IdJoin);
+            b.buttons({ { Loc::createAPairingCode(), IdCreateCode } });
+            b.wideField(Loc::orEnterAFriend(), st.joinText,
+                        L"WK-C-XXXX-XXXX-XXXX-XXXX-XXXX", IdJoinCode, 40, Loc::link(), IdJoin);
             if (st.codeError) {
-                b.note(tr(L"配对码不对：请检查是否完整复制（WK- 开头，共 5 组 4 个字符）。",
-                          L"That code isn't right: check that you copied all of it (it starts with WK- and has 5 groups of 4 characters)."));
+                b.note(Loc::thatCodeIsnT());
             }
             if (!app.savedLinkCode.empty()) {
-                b.buttons({ { tr(L"重新连线（", L"Reconnect (") + app.savedLinkCode + tr(L"）", L")"), IdReconnect } });
+                b.buttons({ { Loc::reconnectCode(app.savedLinkCode), IdReconnect } });
             }
         }
     });
-    b.group(tr(L"分享", L"Sharing"), [&] {
-        b.check(tr(L"暂停分享我的猫", L"Pause sharing my cat"), IdPause, app.link.paused());
-        if (app.link.paused()) b.note(tr(L"朋友看不到你的猫，也收不到你的任何动作。", L"Your friend can't see your cat or any of your activity."));
-        b.check(tr(L"显示朋友的猫", L"Show my friend's cat"), IdShowFriend, app.showFriendCat);
+    b.group(Loc::sharing(), [&] {
+        b.check(Loc::pauseSharingMyCat2(), IdPause, app.link.paused());
+        if (app.link.paused()) b.note(Loc::yourFriendCanT());
+        b.check(Loc::showMyFriendS(), IdShowFriend, app.showFriendCat);
     });
-    b.group(tr(L"我的猫", L"My cat"), [&] {
+    b.group(Loc::myCat(), [&] {
         if (!st.nicknameLoaded) { st.nicknameText = app.nickname; st.nicknameLoaded = true; }
-        b.field(tr(L"我的昵称", L"My nickname"), st.nicknameText, tr(L"未设置", L"Not set"), IdNickname, 16);
-        b.choice(tr(L"新配对码使用的服务器", L"Server for new pairing codes"), IdServer,
-                 { tr(L"EMQX 国际（美国）", L"EMQX global (US)"), tr(L"EMQX 中国（上海）", L"EMQX China (Shanghai)") },
+        b.field(Loc::myNickname(), st.nicknameText, Loc::notSet(), IdNickname, 16);
+        b.choice(Loc::serverForNewPairing(), IdServer,
+                 { Loc::emqxGlobalUS(), Loc::emqxChinaShanghai() },
                  app.linkServer == 'C' ? 1 : 0);
-        b.note(tr(L"昵称会显示在朋友屏幕上你的猫的上方，最多 16 个字。", L"Your nickname shows above your cat on your friend's screen (up to 16 characters)."));
+        b.note(Loc::yourNicknameShowsAbove());
     });
-    b.buttons({ { tr(L"演示：模拟一位朋友", L"Demo: pretend friend"), IdLinkDemo }, { tr(L"对方能看到什么？", L"What does my friend see?"), IdLinkExplain } });
+    b.buttons({ { Loc::demoPretendFriend3(), IdLinkDemo }, { Loc::whatDoesMyFriend(), IdLinkExplain } });
 }
 
 inline void buildAbout(AppState& app, Builder& b) {
@@ -429,29 +431,27 @@ inline void buildAbout(AppState& app, Builder& b) {
     int x = b.left() + px(72);
     HWND name = b.make(L"STATIC", L"Whisku", SS_LEFT | SS_NOPREFIX, x, top + px(4), px(300), px(30));
     SendMessageW(name, WM_SETFONT, (WPARAM)st.titleFont, FALSE);
-    std::wstring version = tr(L"版本 ", L"Version ") + std::wstring(APP_VERSION);
+    std::wstring version = Loc::version(APP_VERSION);
     HWND ver = b.make(L"STATIC", version, SS_LEFT | SS_NOPREFIX, x, top + px(34), px(300), px(20));
     st.notes.push_back(ver);
     b.setY(top + px(68));
     if (!app.availableUpdateVersion.empty()) {
-        std::wstring text = app.isUpdating ? tr(L"⏳ 正在下载 ", L"⏳ Downloading ") + app.availableUpdateVersion + L"…"
-                                           : tr(L"\U0001F195 更新到 ", L"\U0001F195 Update to ") + app.availableUpdateVersion;
+        std::wstring text = app.isUpdating ? Loc::downloading(app.availableUpdateVersion)
+                                           : Loc::updateTo(app.availableUpdateVersion);
         std::vector<HWND> made;
         b.buttons({ { text, IdCheckUpdate } }, &made);
         if (app.isUpdating && !made.empty()) EnableWindow(made[0], FALSE);
     } else {
-        b.buttons({ { tr(L"检查更新", L"Check for updates"), IdCheckUpdate } });
+        b.buttons({ { Loc::checkForUpdates(), IdCheckUpdate } });
     }
-    std::wstring links = std::wstring(L"<a href=\"https://github.com/whisku-app/whisku/releases\">") + tr(L"更新记录", L"What's new")
-                       + L"</a>      <a href=\"https://github.com/whisku-app/whisku\">" + tr(L"GitHub 上的 Whisku", L"Whisku on GitHub") + L"</a>";
+    std::wstring links = std::wstring(L"<a href=\"https://github.com/whisku-app/whisku/releases\">") + Loc::whatSNew()
+                       + L"</a>      <a href=\"https://github.com/whisku-app/whisku\">" + Loc::whiskuOnGitHub() + L"</a>";
     b.make(WC_LINK, links, WS_TABSTOP, b.left(), b.y(), b.width(), px(22), IdLinks);
     b.space(30);
-    b.labelButton(tr(L"请猫咪吃个小鱼干", L"Buy the cat a treat"), tr(L"赞助", L"Donate"), IdDonate);
-    b.note(tr(L"Whisku 是免费的。喜欢的话，可以在网站上用微信、支付宝或 Ko-fi 支持一下。捐不捐，它都一样好用。",
-              L"Whisku is free. If you enjoy it, you can chip in on the website by card, PayPal, WeChat Pay or Alipay. It works the same either way."));
+    b.labelButton(Loc::buyTheCatA(), Loc::donate(), IdDonate);
+    b.note(Loc::whiskuIsFreeIf());
     b.space(14);
-    b.note(tr(L"Whisku 基于 chanke17 的 KuroCat v1.3.3，美短和橘白猫两款皮肤由 andyforfun168 制作。",
-              L"Whisku started from KuroCat v1.3.3 by chanke17, with the Shorthair and Orange & white coats by andyforfun168."));
+    b.note(Loc::whiskuStartedFromKuroCat());
 }
 
 /// Destroys and rebuilds every page (after a language, DPI or layout change), keeping the shown tab.
@@ -712,11 +712,8 @@ inline void onCommand(AppState& app, int id, int notification) {
             writeClipboardText(st.hwnd, claude::settingsSnippet(currentExePath(), agent));
             std::wstring where = agentHooksShownPath(agent);
             MessageBoxW(st.hwnd,
-                (tr(L"把它合并到 ", L"Merge it into the \"hooks\" section of ") + where
-                 + tr(L" 的 \"hooks\" 里。之后每当一个会话完成，或者等你确认时，小猫都会提醒你；你回应后，气泡就会消失。\n\n",
-                      L". From then on, the cat tells you whenever a session finishes or needs your OK, and closes the bubble once you answer.\n\n")
-                 + afterHookSetupNote(agent)).c_str(),
-                (tr(L"已复制 ", L"") + std::wstring(claude::agentName(agent)) + tr(L" 钩子设置", L" hook settings copied")).c_str(), MB_OK | MB_ICONINFORMATION);
+                (Loc::mergeItIntoThe(where) + L"\n\n" + afterHookSetupNote(agent)).c_str(),
+                Loc::hookSettingsCopied(claude::agentName(agent)).c_str(), MB_OK | MB_ICONINFORMATION);
             break;
         }
         case IdBreakMinutes: {
@@ -741,7 +738,7 @@ inline void onCommand(AppState& app, int id, int notification) {
             else if (app.menuOwnerHwnd) startAsyncUpdateCheck(app.menuOwnerHwnd, true, 0);
             break;
         case IdDonate:
-            ShellExecuteW(st.hwnd, L"open", tr(L"https://whisku.app/zh/donate/", L"https://whisku.app/donate/"), nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(st.hwnd, L"open", Loc::httpsWhiskuAppDonate(), nullptr, nullptr, SW_SHOWNORMAL);
             return;
         default:
             return;
@@ -840,7 +837,7 @@ inline void open(AppState& app, int tab = -1) {
     HMONITOR mon = MonitorFromPoint(st.lastTopLeft.x != LONG_MIN ? st.lastTopLeft : cursor, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi = { sizeof(mi) };
     GetMonitorInfoW(mon, &mi);
-    st.hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, WindowClass, tr(L"Whisku 设置", L"Whisku Settings"),
+    st.hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, WindowClass, Loc::whiskuSettings(),
                               // No WS_CLIPCHILDREN: group boxes don't paint their inside, so the window must (and
                               // must repaint where a hidden page's controls were).
                               WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
@@ -859,11 +856,12 @@ inline void open(AppState& app, int tab = -1) {
 }
 
 inline void languageChosen(AppState& app, int index) {
-    l10n::set(index == 1 ? l10n::Language::Chinese : index == 2 ? l10n::Language::English : l10n::Language::System);
+    auto langs = l10n::choices();
+    l10n::set(index >= 0 && index < (int)langs.size() ? langs[index].language : l10n::Language::System);
     setTrayTip(app, linkTrayTip(app));
     updateFriendLabel(app);
     State& st = state();
-    SetWindowTextW(st.hwnd, tr(L"Whisku 设置", L"Whisku Settings"));
+    SetWindowTextW(st.hwnd, Loc::whiskuSettings());
     rebuild(app);
     showTab(st.tab);
 }

@@ -169,9 +169,8 @@ enum ClaudeHook {
         let result = installHooks(agent: agent, settingsURL: settingsURL)
         guard showNote, case .added = result else { return result }
         let alert = NSAlert()
-        alert.messageText = tr("Whisku 已连上 \(agent.name)", "Whisku is now connected to \(agent.name)")
-        alert.informativeText = tr("Whisku 在 \(agent.settingsPath) 里加了它的钩子：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。",
-                                   "Whisku added its hooks to \(agent.settingsPath): the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.")
+        alert.messageText = Loc.whiskuIsNowConnected(agent.name)
+        alert.informativeText = Loc.whiskuAddedItsHooks(agent.settingsPath)
             + "\n\n" + ClaudeAlertMenuActions.afterSetupNote(agent)
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
@@ -305,7 +304,7 @@ struct ClaudeAlert {
 
     var text: String {
         let name = agent.bubblePrefix + (project.count > 18 ? String(project.prefix(17)) + "…" : project)
-        return kind == .done ? tr("✓ \(name) 完成了", "✓ \(name) done") : tr("\(name) 等你确认", "\(name) needs you")
+        return kind == .done ? Loc.done2(name) : Loc.needsYou(name)
     }
 }
 
@@ -508,11 +507,9 @@ final class ClaudeAlertCenter {
         let backup = agent.settingsURL.lastPathComponent + ".before-whisku-hooks"
         switch agent {
         case .claude:
-            return tr("已经打开的 Claude Code 如果没有反应，重新打开一次。原文件保留为 \(backup)。只在本机，不会通过猫咪连线发给朋友。",
-                      "If a Claude Code session that's already open doesn't show them, reopen it. Your old file is kept as \(backup). It stays on this computer and never goes over Cat Link.")
+            return Loc.ifAClaudeCode(backup)
         case .codex:
-            return tr("Codex 要你先信任一次新的钩子才会运行：在 ChatGPT 应用里打开「设置 → Hooks」（或在输入框上方点「Review hooks」），在 Codex 命令行里输入 /hooks。原来的文件（如果有）保留为 \(backup)。只在本机，不会通过猫咪连线发给朋友。",
-                      "Codex runs a new hook only after you trust it once: in the ChatGPT app, open Settings → Hooks (or Review hooks above the message box); in the Codex CLI, type /hooks. Your old file, if there was one, is kept as \(backup). It stays on this computer and never goes over Cat Link.")
+            return Loc.codexRunsANew(backup)
         }
     }
 
@@ -520,17 +517,16 @@ final class ClaudeAlertCenter {
         let alert = NSAlert()
         switch result {
         case .added:
-            alert.messageText = tr("\(agent.name) 钩子设置好了", "\(agent.name) hooks are set up")
-            alert.informativeText = tr("会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。", "The cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.")
+            alert.messageText = Loc.hooksAreSetUp(agent.name)
+            alert.informativeText = Loc.theCatTellsYou
                 + "\n\n" + Self.afterSetupNote(agent)
         case .alreadySetUp:
-            alert.messageText = tr("\(agent.name) 钩子已经设置好了", "\(agent.name) hooks are already set up")
-            alert.informativeText = tr("\(agent.settingsPath) 里已经有 Whisku 需要的全部钩子。", "\(agent.settingsPath) already has every hook Whisku needs.")
+            alert.messageText = Loc.hooksAreAlreadySet(agent.name)
+            alert.informativeText = Loc.alreadyHasEveryHook(agent.settingsPath)
                 + (agent == .codex ? "\n\n" + Self.afterSetupNote(agent) : "")
         case .unreadable:
-            alert.messageText = tr("没能修改 \(agent.settingsPath)", "Couldn't change \(agent.settingsPath)")
-            alert.informativeText = tr("这个文件不是 Whisku 能读懂的 JSON，所以没有改动它。可以用「复制钩子设置」，自己把钩子合并进去。",
-                                       "It isn't JSON that Whisku can read, so it was left as it is. Use “Copy hook settings” to add the hooks yourself.")
+            alert.messageText = Loc.couldnTChange(agent.settingsPath)
+            alert.informativeText = Loc.itIsnTJSON
         }
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
@@ -542,9 +538,8 @@ final class ClaudeAlertCenter {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(ClaudeHook.snippet(for: agent), forType: .string)
         let alert = NSAlert()
-        alert.messageText = tr("已复制 \(agent.name) 钩子设置", "\(agent.name) hook settings copied")
-        alert.informativeText = tr("把它合并到 \(agent.settingsPath) 的 \"hooks\" 里。之后每当一个会话完成，或者等你确认时，小猫都会提醒你；你回应后，气泡就会消失。",
-                                   "Merge it into the \"hooks\" section of \(agent.settingsPath). From then on, the cat tells you whenever a session finishes or needs your OK, and closes the bubble once you answer.")
+        alert.messageText = Loc.hookSettingsCopied(agent.name)
+        alert.informativeText = Loc.mergeItIntoThe(agent.settingsPath)
             + "\n\n" + Self.afterSetupNote(agent)
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()

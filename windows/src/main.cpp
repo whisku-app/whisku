@@ -46,7 +46,7 @@ void setUpHooksOnFirstRun(HWND owner);
 namespace {
 
 // Whisku's version; release tags are "v" + it (keep in step with Resources/Info.plist CFBundleShortVersionString).
-constexpr const wchar_t* APP_VERSION = L"1.4.4";
+constexpr const wchar_t* APP_VERSION = L"1.5.0";
 constexpr const wchar_t* VERSION_PROP = L"WhiskuVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"WhiskuTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"WhiskuOverlayWindowClass";
@@ -120,9 +120,6 @@ enum MenuCmd : UINT {
     CMD_HIDE_ALL,
     CMD_TOGGLE_MOSQUITO,
     CMD_MOSQUITO_DEMO,
-    CMD_LANG_SYSTEM,
-    CMD_LANG_CHINESE,
-    CMD_LANG_ENGLISH,
     CMD_CLAUDE_TOGGLE,
     CMD_CLAUDE_SOUND,
     CMD_CLAUDE_TEST_DONE,
@@ -725,7 +722,7 @@ void registerTrayIcon(AppState& app) {
     app.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     app.nid.uCallbackMessage = WM_TRAYICON;
     app.nid.hIcon = app.trayIcon;
-    wcscpy_s(app.nid.szTip, tr(L"Whisku \u9ED1\u732B\u952E\u76D8\u684C\u5BA0 (\u53F3\u952E/\u5DE6\u952E\u6253\u5F00\u83DC\u5355)", L"Whisku keyboard cat (click for the menu)"));
+    wcscpy_s(app.nid.szTip, Loc::whiskuKeyboardCatClick());
     Shell_NotifyIconW(NIM_ADD, &app.nid);
 }
 
@@ -893,8 +890,8 @@ void housekeeping(AppState& app) {
             if (fullscreenFg && !app.warnedElevatedForeground) {
                 app.warnedElevatedForeground = true;
                 showTrayBalloon(app,
-                    tr(L"Whisku 听不到这个游戏的键盘", L"Whisku can't hear this game's keyboard"),
-                    tr(L"该游戏以管理员权限运行，Windows 会拦截它的键盘输入。右键小猫/托盘图标 →「以管理员身份重新启动」即可恢复。", L"This game runs as administrator, so Windows hides its keyboard input. Right-click the cat or the tray icon \u2192 \u201CRestart as administrator\u201D to fix it."));
+                    Loc::whiskuCanTHear(),
+                    Loc::thisGameRunsAs());
             }
         }
     }
@@ -1059,11 +1056,11 @@ bool promptText(HWND owner, const wchar_t* title, const wchar_t* prompt, std::ws
     dword(DS_MODALFRAME | DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU); dword(WS_EX_TOPMOST);
     t.push_back(4); t.push_back(0); t.push_back(0); t.push_back(220); t.push_back(78);
     t.push_back(0); t.push_back(0); str(L"");
-    t.push_back(9); str(L"Microsoft YaHei UI");
+    t.push_back(9); str(l10n::drawingFont());
     item(SS_LEFT, 8, 8, 204, 20, 102, 0x0082, L"");
     item(WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 8, 32, 204, 14, 101, 0x0081, L"");
-    item(BS_DEFPUSHBUTTON | WS_TABSTOP, 100, 56, 54, 16, IDOK, 0x0080, tr(L"\u4FDD\u5B58", L"Save"));       // 保存
-    item(BS_PUSHBUTTON | WS_TABSTOP, 158, 56, 54, 16, IDCANCEL, 0x0080, tr(L"\u53D6\u6D88", L"Cancel"));      // 取消
+    item(BS_DEFPUSHBUTTON | WS_TABSTOP, 100, 56, 54, 16, IDOK, 0x0080, Loc::save());       // 保存
+    item(BS_PUSHBUTTON | WS_TABSTOP, 158, 56, 54, 16, IDCANCEL, 0x0080, Loc::cancel());      // 取消
     PromptData data{ title, prompt, text };
     if (DialogBoxIndirectParamW(GetModuleHandleW(nullptr), reinterpret_cast<LPCDLGTEMPLATEW>(t.data()), owner,
                                 promptProc, reinterpret_cast<LPARAM>(&data)) != IDOK) return false;
@@ -1073,16 +1070,12 @@ bool promptText(HWND owner, const wchar_t* title, const wchar_t* prompt, std::ws
 
 /// What a Cat Link friend can see, in the UI language.
 const wchar_t* linkWhatIsShared() {
-    return tr(L"对方会看到：你在打字（只知道是左手还是右手在敲，不知道按了哪个键）、鼠标的移动、点击和滚动（包括光标在屏幕上的大致位置）、是否戴着耳机、你的猫咪皮肤和昵称。你们也能隔空摸对方的猫。\n"
-              L"输入密码时会自动暂停发送键盘动作。所有内容都用配对码加密，中转服务器也看不到内容。",
-              L"Your friend sees: that you're typing (only whether your left or right paw is typing, never which key), mouse movement, clicks and scrolling (including roughly where the cursor is on your screen), whether you're wearing headphones, and your cat's coat and nickname. You can also pet each other's cats from afar.\n"
-              L"Keyboard activity pauses while you type a password. Everything is encrypted with the pairing code, so the relay server can't read it.");
+    return Loc::catLinkWhatIsShared();
 }
 
 /// What pausing and disconnecting do (shown in "What does my friend see?").
 const wchar_t* linkPauseAndDisconnect() {
-    return tr(L"\n\n打开「暂停分享我的猫」后（在菜单或设置里），你的猫会从朋友的屏幕上消失，你的任何动作都不再发送，只发一个“已暂停”的信号，让对方知道你们还连着；你仍然能看到朋友的猫。断开连线后就不再发送任何内容。",
-              L"\n\nWith Pause sharing my cat on (in the menu or Settings), your cat disappears from your friend's screen and none of your activity is sent, only a \"paused\" signal so their app knows you're still linked. You still see their cat. Nothing is sent after you disconnect.");
+    return Loc::withPauseSharingMy();
 }
 
 std::wstring regReadString(const wchar_t* name) {
@@ -1162,14 +1155,14 @@ void applyFriendProfile(AppState& app) {
 
 void updateFriendLabel(AppState& app) {
     auto& f = app.friendCat;
-    if (nowSeconds() < app.demoUntil) { f.label = tr(L"演示 · 模拟的朋友", L"Demo \u00B7 pretend friend"); f.labelDim = false; return; }
+    if (nowSeconds() < app.demoUntil) { f.label = Loc::demoPretendFriend(); f.labelDim = false; return; }
     std::string name = app.link.friendName();
-    std::wstring who = name.empty() ? tr(L"朋友的猫", L"Friend's cat") : catlink::widen(name) + tr(L" 的猫", L"'s cat");
+    std::wstring who = name.empty() ? Loc::friendSCat() : Loc::sCat(catlink::widen(name));
     switch (app.link.status()) {
-        case catlink::Status::Linked: f.label = who + tr(L" · 在线", L" \u00B7 online"); f.labelDim = false; break;
-        case catlink::Status::FriendOffline: f.label = who + tr(L" · 离线", L" \u00B7 offline"); f.labelDim = true; break;
+        case catlink::Status::Linked: f.label = Loc::friendLabelOnline(who); f.labelDim = false; break;
+        case catlink::Status::FriendOffline: f.label = Loc::friendLabelOffline(who); f.labelDim = true; break;
         case catlink::Status::Connecting:
-        case catlink::Status::Reconnecting: f.label = who + tr(L" · 正在重新连接…", L" \u00B7 reconnecting\u2026"); f.labelDim = true; break;
+        case catlink::Status::Reconnecting: f.label = Loc::friendLabelReconnecting(who); f.labelDim = true; break;
         default: f.label = who; f.labelDim = true; break;
     }
 }
@@ -1185,10 +1178,10 @@ void setTrayTip(AppState& app, const wchar_t* tip) {
 const wchar_t* linkTrayTip(AppState& app) {
     catlink::Status st = app.link.status();
     if (st != catlink::Status::Linked && st != catlink::Status::FriendPaused) {
-        return tr(L"Whisku 黑猫键盘桌宠 (右键/左键打开菜单)", L"Whisku keyboard cat (click for the menu)");
+        return Loc::whiskuKeyboardCatClick();
     }
-    return app.link.paused() ? tr(L"Whisku 黑猫桌宠 · 猫咪连线中（暂停分享）", L"Whisku \u00B7 Cat Link on (sharing paused)")
-                             : tr(L"Whisku 黑猫桌宠 · 猫咪连线中", L"Whisku \u00B7 Cat Link on");
+    return app.link.paused() ? Loc::whiskuCatLinkOn()
+                             : Loc::whiskuCatLinkOn2();
 }
 
 void showFriendWindow(AppState& app, bool show) {
@@ -1227,8 +1220,8 @@ void onLinkStatusChanged(AppState& app, catlink::Status before, catlink::Status 
     if (now == Status::Off || now == Status::FriendPaused) showFriendWindow(app, false);
     if (now == Status::Linked && before != Status::Linked) {
         std::string name = app.link.friendName();
-        std::wstring body = (name.empty() ? std::wstring(tr(L"朋友", L"Your friend")) : catlink::widen(name)) + tr(L" 的猫出现在你的桌面上了，它会跟着对方一起打字、动鼠标。", L"'s cat is on your desktop now. It types and moves the mouse along with them.");
-        showTrayBalloon(app, tr(L"🔗 猫咪连线成功", L"\U0001F517 Cat Link connected"), body.c_str());
+        std::wstring body = Loc::catLinkFriendArrived(name.empty() ? std::wstring(Loc::yourFriend2()) : catlink::widen(name));
+        showTrayBalloon(app, Loc::catLinkConnected(), body.c_str());
     }
     setTrayTip(app, linkTrayTip(app));
     updateFriendLabel(app);
@@ -1387,21 +1380,19 @@ void handleLinkCommand(AppState& app, UINT cmd) {
             catlink::Code code = catlink::Code::generate(app.linkServer);
             startLink(app, code);
             writeClipboardText(owner, code.display());
-            std::wstring msg = tr(L"配对码已复制到剪贴板：\n\n    ", L"The pairing code is copied to the clipboard:\n\n    ") + code.display()
-                + tr(L"\n\n把它发给你的朋友（比如用微信）。朋友在 Whisku 的「设置 → 猫咪连线」里粘贴它，你们的猫就会出现在对方的屏幕上。", L"\n\nSend it to your friend (for example on WeChat). When they paste it in Whisku's Settings → Cat Link, your cats appear on each other's screens.")
-                + tr(L"\n配对码就是你们的密钥，请只发给这位朋友。\n\n", L"\nThe code is your shared key, so send it only to this friend.\n\n") + linkWhatIsShared();
-            MessageBoxW(nullptr, msg.c_str(), tr(L"Whisku 猫咪连线", L"Whisku Cat Link"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+            std::wstring msg = Loc::pairingCodeCopied(code.display()) + L"\n\n" + linkWhatIsShared();
+            MessageBoxW(nullptr, msg.c_str(), Loc::whiskuCatLink(), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
             break;
         }
         case CMD_LINK_JOIN: {
             auto code = catlink::Code::parse(readClipboardText(owner));
             if (!code) {
-                MessageBoxW(nullptr, tr(L"剪贴板里没有找到配对码。\n\n请先复制朋友发来的配对码（形如 WK-C-XXXX-XXXX-XXXX-XXXX-XXXX），再点这里。", L"No pairing code found on the clipboard.\n\nCopy the code your friend sent you (it looks like WK-C-XXXX-XXXX-XXXX-XXXX-XXXX), then click here."),
-                            tr(L"Whisku 猫咪连线", L"Whisku Cat Link"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
+                MessageBoxW(nullptr, Loc::noPairingCodeFound(),
+                            Loc::whiskuCatLink(), MB_OK | MB_ICONWARNING | MB_TOPMOST);
                 break;
             }
-            std::wstring msg = tr(L"要和这个配对码连线吗？\n\n    ", L"Link with this pairing code?\n\n    ") + code->display() + L"\n\n" + linkWhatIsShared();
-            if (MessageBoxW(nullptr, msg.c_str(), tr(L"Whisku 猫咪连线", L"Whisku Cat Link"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK) {
+            std::wstring msg = Loc::linkWithThisCode(code->display()) + L"\n\n" + linkWhatIsShared();
+            if (MessageBoxW(nullptr, msg.c_str(), Loc::whiskuCatLink(), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK) {
                 startLink(app, *code);
             }
             break;
@@ -1430,7 +1421,7 @@ void handleLinkCommand(AppState& app, UINT cmd) {
             break;
         case CMD_LINK_NICKNAME: {
             std::wstring name = app.nickname;
-            if (promptText(owner, tr(L"你的昵称", L"Your nickname"), tr(L"会显示在朋友屏幕上你的猫的上方。", L"Shown above your cat on your friend's screen."), name)) {
+            if (promptText(owner, Loc::yourNickname(), Loc::shownAboveYourCat(), name)) {
                 while (!name.empty() && iswspace(name.back())) name.pop_back();
                 while (!name.empty() && iswspace(name.front())) name.erase(name.begin());
                 if (name.size() > 16) name.resize(16);
@@ -1450,7 +1441,7 @@ void handleLinkCommand(AppState& app, UINT cmd) {
             break;
         case CMD_LINK_EXPLAIN: {
             std::wstring msg = std::wstring(linkWhatIsShared()) + linkPauseAndDisconnect();
-            MessageBoxW(nullptr, msg.c_str(), tr(L"猫咪连线会分享什么？", L"What does Cat Link share?"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+            MessageBoxW(nullptr, msg.c_str(), Loc::whatDoesCatLink(), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
             break;
         }
         default:
@@ -1485,15 +1476,15 @@ std::wstring groupedNumber(long long n) {
 /// The short menu's Cat Link line ("🔗 Linked with Mia"), or empty while Cat Link is off.
 std::wstring linkMenuLine(AppState& app) {
     std::string fname = app.link.friendName();
-    std::wstring friendW = fname.empty() ? tr(L"朋友", L"your friend") : catlink::widen(fname);
+    std::wstring friendW = fname.empty() ? Loc::yourFriend() : catlink::widen(fname);
     switch (app.link.status()) {
         case catlink::Status::Off: return L"";
         case catlink::Status::Connecting:
-        case catlink::Status::Reconnecting: return tr(L"\U0001F517 猫咪连线：正在连接…", L"\U0001F517 Cat Link: connecting…");
-        case catlink::Status::WaitingForFriend: return tr(L"\U0001F517 猫咪连线：等待朋友加入", L"\U0001F517 Cat Link: waiting for your friend");
-        case catlink::Status::Linked: return tr(L"\U0001F517 已和 ", L"\U0001F517 Linked with ") + friendW + tr(L" 连线", L"");
-        case catlink::Status::FriendOffline: return L"\U0001F517 " + friendW + tr(L" 已离线", L" is offline");
-        case catlink::Status::FriendPaused: return L"\U0001F517 " + friendW + tr(L" 暂停了分享", L" paused sharing");
+        case catlink::Status::Reconnecting: return Loc::catLinkConnecting();
+        case catlink::Status::WaitingForFriend: return Loc::catLinkWaitingFor();
+        case catlink::Status::Linked: return Loc::linkedWith2(friendW);
+        case catlink::Status::FriendOffline: return Loc::isOffline(friendW);
+        case catlink::Status::FriendPaused: return Loc::pausedSharing(friendW);
     }
     return L"";
 }
@@ -1504,16 +1495,16 @@ HMENU buildContextMenu(AppState& app) {
     HMENU menu = CreatePopupMenu();
     bool warned = false;
     if (!app.input.isRawInputRegistered) {
-        AppendMenuW(menu, MF_STRING, CMD_SETTINGS_GENERAL, tr(L"\u26A0 Raw Input 未启动（点这里查看设置）", L"\u26A0 Raw Input not running (see Settings)"));
+        AppendMenuW(menu, MF_STRING, CMD_SETTINGS_GENERAL, Loc::rawInputNotRunningSee());
         warned = true;
     }
     if (!app.isElevated && app.lastBlockedForegroundTime > 0.0 && nowSeconds() - app.lastBlockedForegroundTime < 600.0) {
-        AppendMenuW(menu, MF_STRING, CMD_RELAUNCH_ADMIN, tr(L"\u26A0 刚才的游戏以管理员权限运行：点这里以管理员身份重启", L"\u26A0 The last game ran as administrator: click to restart as administrator"));
+        AppendMenuW(menu, MF_STRING, CMD_RELAUNCH_ADMIN, Loc::theLastGameRan());
         warned = true;
     }
     if (warned) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, (tr(L"\u2328 今日击键 ", L"\u2328 Keys today ") + groupedNumber(app.input.totalKeystrokesToday)).c_str());
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, Loc::keysTodayWin(groupedNumber(app.input.totalKeystrokesToday)).c_str());
     // The break timer. (A Windows menu item has one line, so this is two items, both opening Settings › Alerts.)
     double t = breaks::clock();
     std::wstring status = app.breaks.statusText(t);
@@ -1523,7 +1514,7 @@ HMENU buildContextMenu(AppState& app) {
             AppendMenuW(menu, MF_STRING, CMD_SETTINGS_ALERTS, (L"\u2615 " + status).c_str());
         } else {
             AppendMenuW(menu, MF_STRING, CMD_SETTINGS_ALERTS, (L"\u23F1 " + status).c_str());
-            AppendMenuW(menu, MF_STRING, CMD_SETTINGS_ALERTS, (L"\u2615 " + std::wstring(tr(L"下次提醒 ", L"Next break at ")) + next).c_str());
+            AppendMenuW(menu, MF_STRING, CMD_SETTINGS_ALERTS, (L"\u2615 " + std::wstring(Loc::nextBreakAt2()) + next).c_str());
         }
     }
     std::wstring linkLine = linkMenuLine(app);
@@ -1534,30 +1525,30 @@ HMENU buildContextMenu(AppState& app) {
     bool linkOn = app.link.status() != catlink::Status::Off;
     if (linkOn) {
         HMENU showMenu = CreatePopupMenu();
-        AppendMenuW(showMenu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, tr(L"我的猫", L"My cat"));
-        AppendMenuW(showMenu, MF_STRING | (app.showFriendCat ? MF_CHECKED : 0), CMD_LINK_SHOW_FRIEND, tr(L"朋友的猫", L"Friend's cat"));
+        AppendMenuW(showMenu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, Loc::myCat());
+        AppendMenuW(showMenu, MF_STRING | (app.showFriendCat ? MF_CHECKED : 0), CMD_LINK_SHOW_FRIEND, Loc::friendSCat());
         AppendMenuW(showMenu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(showMenu, MF_STRING, CMD_SHOW_ALL, tr(L"全部显示", L"Show all"));
-        AppendMenuW(showMenu, MF_STRING, CMD_HIDE_ALL, tr(L"全部隐藏", L"Hide all"));
-        AppendMenuW(menu, MF_POPUP, (UINT_PTR)showMenu, tr(L"显示的猫咪", L"Cats to show"));
+        AppendMenuW(showMenu, MF_STRING, CMD_SHOW_ALL, Loc::showAll());
+        AppendMenuW(showMenu, MF_STRING, CMD_HIDE_ALL, Loc::hideAll());
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)showMenu, Loc::catsToShow());
     } else {
-        AppendMenuW(menu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, tr(L"显示我的猫", L"Show my cat"));
+        AppendMenuW(menu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, Loc::showMyCat());
     }
-    AppendMenuW(menu, MF_STRING, CMD_SETTINGS_CAT, tr(L"猫咪皮肤 \U0001F431", L"Cat coat \U0001F431"));   // coat, eyes, keyboard, size
+    AppendMenuW(menu, MF_STRING, CMD_SETTINGS_CAT, Loc::catCoat());   // coat, eyes, keyboard, size
     if (linkOn) {
-        AppendMenuW(menu, MF_STRING | (app.link.paused() ? MF_CHECKED : 0), CMD_LINK_PAUSE, tr(L"暂停分享我的猫", L"Pause sharing my cat"));
+        AppendMenuW(menu, MF_STRING | (app.link.paused() ? MF_CHECKED : 0), CMD_LINK_PAUSE, Loc::pauseSharingMyCat2());
     }
-    AppendMenuW(menu, MF_STRING, CMD_RESET_POS, tr(L"移回右下角", L"Move to corner"));
+    AppendMenuW(menu, MF_STRING, CMD_RESET_POS, Loc::moveToCorner());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     if (UPDATE_CHECKS_ENABLED && !app.availableUpdateVersion.empty()) {
         std::wstring upTxt = app.isUpdating
-            ? (tr(L"\u23F3 正在下载更新 ", L"\u23F3 Downloading update ") + app.availableUpdateVersion + L"...")
-            : (tr(L"\U0001F195 发现新版本 ", L"\U0001F195 New version ") + app.availableUpdateVersion + tr(L" (点击自动更新)", L" (click to update)"));
+            ? Loc::downloadingUpdate(app.availableUpdateVersion)
+            : Loc::newVersionClickToUpdateWin(app.availableUpdateVersion);
         AppendMenuW(menu, MF_STRING | (app.isUpdating ? MF_GRAYED : 0), CMD_OPEN_UPDATE, upTxt.c_str());
     }
-    AppendMenuW(menu, MF_STRING, CMD_SETTINGS, tr(L"设置（猫咪连线等）…", L"Settings (Cat Link and more)…"));
-    AppendMenuW(menu, MF_STRING, CMD_QUIT, tr(L"退出 Whisku", L"Quit Whisku"));
+    AppendMenuW(menu, MF_STRING, CMD_SETTINGS, Loc::settingsCatLinkAnd());
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, Loc::quitWhisku());
     return menu;
 }
 
@@ -1630,7 +1621,7 @@ bool physicsLooksSane(const CatPhysics& p) {
 
 void drawFriendLabel(Gdiplus::Graphics& g, const std::wstring& text, bool dim) {
     if (text.empty()) return;
-    Gdiplus::FontFamily yahei(L"Microsoft YaHei UI");
+    Gdiplus::FontFamily yahei(l10n::drawingFont());
     const Gdiplus::FontFamily* family = yahei.IsAvailable() ? &yahei : Gdiplus::FontFamily::GenericSansSerif();
     Gdiplus::Font font(family, 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
@@ -2085,12 +2076,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 app->settings.saveToRegistry();
                 if (app->settings.fullClickThrough) {
                     showTrayBalloon(*app,
-                        tr(L"Whisku \u5DF2\u5F00\u542F\u5B8C\u5168\u9F20\u6807\u7A7F\u900F", L"Whisku full click-through is on"),
-                        tr(L"\u518D\u6B21\u6309 Ctrl+Alt+Shift+P \u6216\u6309\u4F4F Alt \u53F3\u952E\u5C0F\u732B\u5373\u53EF\u53D6\u6D88", L"Press Ctrl+Alt+Shift+P again, or hold Alt and right-click the cat, to turn it off"));
+                        Loc::whiskuFullClickThrough(),
+                        Loc::pressCtrlAltShift());
                 } else {
                     showTrayBalloon(*app,
-                        tr(L"Whisku \u5DF2\u53D6\u6D88\u5B8C\u5168\u9F20\u6807\u7A7F\u900F", L"Whisku full click-through is off"),
-                        tr(L"\u73B0\u5728\u53EF\u4EE5\u6B63\u5E38\u62D6\u52A8\u3001\u6478\u5934\u548C\u53F3\u952E\u6253\u5F00\u83DC\u5355\u4E86", L"You can drag, pet and right-click the cat again"));
+                        Loc::whiskuFullClickThroughIs(),
+                        Loc::youCanDragPet());
                 }
             }
             return 0;
@@ -2129,12 +2120,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (app && res->ok && res->hasUpdate && askNow) {
                     // Show WHICH exe is running: the usual cause of "I already updated but it still
                     // says there's a new version" is an old copy (Desktop / autostart) still running.
-                    std::wstring msg = tr(L"\u53D1\u73B0 Whisku \u65B0\u7248\u672C ", L"A new Whisku version is available: ") + res->latestTag
-                        + tr(L"\n\u5F53\u524D\u7248\u672C\uFF1Av", L"\nCurrent version: v") + APP_VERSION
-                        + tr(L"\n\u5F53\u524D\u8FD0\u884C\u7684\u7A0B\u5E8F\uFF1A", L"\nRunning from: ") + currentExePath()
-                        + tr(L"\n\n\u5982\u679C\u4F60\u5DF2\u7ECF\u4E0B\u8F7D\u8FC7\u65B0\u7248\uFF0C\u76F4\u63A5\u53CC\u51FB\u65B0\u7248 exe \u5373\u53EF\u81EA\u52A8\u66FF\u6362\u6389\u8FD9\u4E2A\u65E7\u7248\u3002", L"\n\nIf you've already downloaded the new version, just open the new exe and it replaces this old one.")
-                        + tr(L"\n\n\u662F\u5426\u7ACB\u5373\u5728\u8F6F\u4EF6\u5185\u81EA\u52A8\u4E0B\u8F7D\u5E76\u66F4\u65B0\u91CD\u542F\uFF1F", L"\n\nDownload and install it now, then restart?");
-                    if (MessageBoxW(nullptr, msg.c_str(), tr(L"Whisku \u66F4\u65B0\u63D0\u9192", L"Whisku update"),
+                    std::wstring msg = Loc::updateAvailablePrompt(res->latestTag, APP_VERSION, currentExePath());
+                    if (MessageBoxW(nullptr, msg.c_str(), Loc::whiskuUpdate(),
                                     MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) == IDYES) {
                         startInAppUpdate(*app);
                     }
@@ -2142,14 +2129,14 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     // Already asked about this version: the menu shows it.
                 } else if (res->manual) {
                     if (res->noRelease) {
-                        std::wstring msg = std::wstring(tr(L"当前版本 v", L"Version v")) + APP_VERSION + tr(L"，还没有发布更新的版本。", L". No newer version has been published yet.");
-                        MessageBoxW(nullptr, msg.c_str(), tr(L"Whisku 检查更新", L"Whisku updates"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+                        std::wstring msg = Loc::noNewerVersionWin(APP_VERSION);
+                        MessageBoxW(nullptr, msg.c_str(), Loc::whiskuUpdates(), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
                     } else if (res->ok) {
-                        std::wstring msg = std::wstring(tr(L"\u5F53\u524D\u7248\u672C v", L"Version v")) + APP_VERSION + tr(L" \u5DF2\u662F\u6700\u65B0\u7248\u672C\u3002", L" is the latest version.");
-                        MessageBoxW(nullptr, msg.c_str(), tr(L"Whisku \u68C0\u67E5\u66F4\u65B0", L"Whisku updates"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+                        std::wstring msg = Loc::latestVersionWin(APP_VERSION);
+                        MessageBoxW(nullptr, msg.c_str(), Loc::whiskuUpdates(), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
                     } else {
-                        MessageBoxW(nullptr, tr(L"无法连接到 GitHub，请稍后重试或检查网络连接。", L"Couldn't reach GitHub. Please try again later or check your network connection."),
-                                    tr(L"Whisku \u68C0\u67E5\u66F4\u65B0", L"Whisku updates"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
+                        MessageBoxW(nullptr, Loc::couldnTReachGitHub(),
+                                    Loc::whiskuUpdates(), MB_OK | MB_ICONWARNING | MB_TOPMOST);
                     }
                 }
                 delete res;
@@ -2166,8 +2153,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     PostQuitMessage(0);
                 } else {
                     if (MessageBoxW(nullptr,
-                                    tr(L"\u81EA\u52A8\u4E0B\u8F7D\u6216\u66FF\u6362\u5B89\u88C5\u5305\u5931\u8D25\uFF0C\u662F\u5426\u6253\u5F00\u4E0B\u8F7D\u9875\u624B\u52A8\u4E0B\u8F7D\uFF1F", L"Downloading or installing the update failed. Open the download page to download it manually?"),
-                                    tr(L"Whisku \u81EA\u52A8\u66F4\u65B0", L"Whisku update"), MB_YESNO | MB_ICONWARNING | MB_TOPMOST) == IDYES) {
+                                    Loc::downloadingOrInstallingThe(),
+                                    Loc::whiskuUpdate2(), MB_YESNO | MB_ICONWARNING | MB_TOPMOST) == IDYES) {
                         const wchar_t* url = (app && !app->availableUpdateUrl.empty())
                             ? app->availableUpdateUrl.c_str()
                             : UPDATE_PAGE_URL;
@@ -2360,7 +2347,7 @@ int renderPreviewSheet(const std::wstring& outPath) {
     }
 
     {   // English UI: Claude Code bubbles and the scroll badge (not saved: only this process switches)
-        l10n::cachedChinese() = 0;
+        l10n::useForTest(L"en");
         claude::Center c;
         CatPhysics p; InputEngine eng = feed();
         auto sync = [&] { c.step(nowSeconds()); };
@@ -2371,7 +2358,7 @@ int renderPreviewSheet(const std::wstring& outPath) {
         p.triggerScroll(4.0f, st);
         run(p, eng, st, 0.5, [&] { sync(); eng.lastMouseMoveTime = nowSeconds(); });
         snap(p, st, L"English: bubbles + Wheel badge", L"", &c);
-        l10n::cachedChinese() = -1;
+        l10n::useForTest(nullptr);
     }
     {   // Break reminder: the first one (OK / Later) waving, a later one with "I've rested" in English,
         // and "Enjoy your break" after OK
@@ -2383,23 +2370,52 @@ int renderPreviewSheet(const std::wstring& outPath) {
         c.logic.tick(t0);
         CatPhysics p; InputEngine eng = feed();
         auto sync = [&] { p.wantsAttention = c.isWaving(breaks::clock()); };
-        l10n::cachedChinese() = 0;
+        l10n::useForTest(L"en");
         run(p, eng, st, 0.75, sync);
         snap(p, st, L"English: first break reminder", L"", nullptr, &c);
         breaks::Center v;   // the preview: a later reminder, then "Enjoy your break" after OK
         v.begin(60, breaks::clock());
         CatPhysics q; InputEngine eng2 = feed();
         auto sync2 = [&] { q.wantsAttention = v.isWaving(breaks::clock()); };
-        l10n::cachedChinese() = 1;
+        l10n::useForTest(L"zh-Hans");
         v.showPreview(breaks::clock());
         run(q, eng2, st, 0.5, sync2);
         snap(q, st, L"Chinese: later break reminder", L"", nullptr, &v);
-        l10n::cachedChinese() = 0;
+        l10n::useForTest(L"en");
         v.tap(breaks::Button::Ok, breaks::clock());
         run(q, eng2, st, 0.5, sync2);
         snap(q, st, L"English: after OK", L"", nullptr, &v);
-        l10n::cachedChinese() = -1;
+        l10n::useForTest(nullptr);
     }
+    // Every other language: the alert bubbles with the scroll badge, and a later break reminder (its font, how the
+    // text fits, the three buttons).
+    for (const auto& choice : l10n::choices()) {
+        const wchar_t* code = l10n::codeOf(choice.language);
+        if (!code || std::wstring(code) == L"en" || std::wstring(code) == L"zh-Hans") continue;
+        l10n::useForTest(code);
+        {
+            claude::Center c;
+            CatPhysics p; InputEngine eng = feed();
+            auto sync = [&] { c.step(nowSeconds()); };
+            run(p, eng, st, 0.3, sync);
+            c.receive(claude::Kind::Done, L"x_project", L"a", nullptr, nowSeconds());
+            run(p, eng, st, 0.4, sync);
+            c.receive(claude::Kind::NeedsYou, L"Whiskerkey-vibecoding", L"b", nullptr, nowSeconds());
+            p.triggerScroll(4.0f, st);
+            run(p, eng, st, 0.5, [&] { sync(); eng.lastMouseMoveTime = nowSeconds(); });
+            snap(p, st, std::wstring(code) + L": bubbles + Wheel badge", L"", &c);
+        }
+        {
+            breaks::Center v;
+            v.begin(60, breaks::clock());
+            CatPhysics q; InputEngine eng2 = feed();
+            auto sync2 = [&] { q.wantsAttention = v.isWaving(breaks::clock()); };
+            v.showPreview(breaks::clock());
+            run(q, eng2, st, 0.5, sync2);
+            snap(q, st, std::wstring(code) + L": break reminder", L"", nullptr, &v);
+        }
+    }
+    l10n::useForTest(nullptr);
     {   // Mosquito: sleeping cat, mosquito circles, two swats, it leaves, the cat dozes off again.
         // The mosquito counts its own steps, so wait on its age (a slow CI machine falls behind the clock).
         CatPhysics p; InputEngine eng = feed();   // the demo's nap keeps the cat asleep throughout
@@ -3124,7 +3140,7 @@ int runBreakSelfTest() {
         breaks::Center v;
         double t = breaks::clock();
         v.begin(60, t);
-        l10n::cachedChinese() = 0;
+        l10n::useForTest(L"en");
         check(breaks::spokenDuration(60) == L"1 minute" && breaks::spokenDuration(1800) == L"30 minutes" &&
               breaks::spokenDuration(3600) == L"1 hour" && breaks::spokenDuration(5400) == L"1 hour 30 min" &&
               breaks::spokenDuration(7200) == L"2 hours", "spoken durations");
@@ -3141,12 +3157,12 @@ int runBreakSelfTest() {
         check(onBubble, "the title row is part of the bubble (clicks don't fall through)");
         v.tap(Button::Ok, t + 2);
         check(v.isShowingBubble() && !v.isWaving(t + 2), "OK in the preview: 'enjoy your break' shows");
-        l10n::cachedChinese() = 1;
+        l10n::useForTest(L"zh-Hans");
         v.showPreview(t + 3);
         v.tap(Button::Later, t + 4);
         check(!v.isShowingBubble(), "Later in the preview closes it");
         check(v.logic.phase == Phase::Work && v.logic.remindersShown == 0, "preview taps don't change the real state");
-        l10n::cachedChinese() = -1;
+        l10n::useForTest(nullptr);
     }
     report += failures == 0 ? "RESULT: all passed\r\n" : "RESULT: " + std::to_string(failures) + " failed\r\n";
     save();
@@ -3237,8 +3253,11 @@ int runSettingsSelfTest() {
         check(!has(L"click-through") && !has(L"KPM") && !has(L"Pets") && !has(L"Eye color"), "menu: no click-through, KPM, pets or old submenus");
         check(items.size() <= 14, "menu: short (" + std::to_string(items.size()) + " lines)");
     }
-    for (auto [language, tag] : { std::pair{ l10n::Language::English, L"en" }, std::pair{ l10n::Language::Chinese, L"zh" } }) {
-        l10n::set(language);
+    for (const auto& choice : l10n::choices()) {   // every language with text ("zh" = Simplified Chinese, as before)
+        const wchar_t* code = l10n::codeOf(choice.language);
+        if (!code) continue;
+        std::wstring tag = std::wstring(code) == L"zh-Hans" ? L"zh" : code;
+        l10n::set(choice.language);
         std::string t8 = catlink::narrow(tag);
         ui::open(app, ui::General);
         pump(300);
@@ -3330,10 +3349,10 @@ int runSettingsSelfTest() {
             check(CatRenderer::hitTest({ tipPt.X, tipPt.Y }, p) != CatHitZone::Tail, "Grumpy: a tucked tail can't be touched");
             check(p.huntIntensity.value < 0.05f, "Grumpy: no hunting eyes");
             int i = 0;
-            runFor(1.0, [&] { ++i; p.registerPetStroke({ 172.0f + (i % 2) * 12.0f, 100.0f }, 12.0f, true, cs); });
+            runFor(0.5, [&] { ++i; p.registerPetStroke({ 172.0f + (i % 2) * 12.0f, 100.0f }, 12.0f, true, cs); });   // 6 s of grumpiness: a second of petting would calm it
             check(p.isGrumpy() && p.petHeadIntensity < 0.05f, "Grumpy: petting doesn't make it close its eyes");
             runFor(3.0, [&] { ++i; p.registerPetStroke({ 172.0f + (i % 2) * 12.0f, 100.0f }, 12.0f, true, cs); });
-            check(!p.isGrumpy(), "Grumpy: petting calms it down faster than 8 s");
+            check(!p.isGrumpy(), "Grumpy: petting calms it down faster than 6 s");
             runFor(0.8, nullptr);
             check(p.tailTuck < 0.1f && p.angerLevel < 0.1f, "Grumpy: then the tail comes back");
         }
@@ -3464,7 +3483,10 @@ int runSettingsSelfTest() {
         check(std::wstring(typed) == L"WK-C-NOPE" && IsWindowVisible(GetDlgItem(w, ui::IdJoinCode)), "Cat Link: what was typed stays after the page is rebuilt");
         ui::showTab(ui::General);
         HWND lang = GetDlgItem(w, ui::IdLanguage);
-        SendMessageW(lang, CB_SETCURSEL, 1, 0);
+        int simplified = 0;
+        auto langs = l10n::choices();
+        for (size_t i = 0; i < langs.size(); ++i) if (langs[i].language == l10n::Language::Chinese) simplified = (int)i;
+        SendMessageW(lang, CB_SETCURSEL, simplified, 0);
         SendMessageW(w, WM_COMMAND, MAKEWPARAM(ui::IdLanguage, CBN_SELCHANGE), (LPARAM)lang);
         wchar_t title[64] = {};
         GetWindowTextW(w, title, 64);
@@ -3591,11 +3613,11 @@ int runUpdateSelfTest() {
         check((long long)exe.size() == live.assetSize && exe.size() > 2 && exe[0] == 'M' && exe[1] == 'Z',
               "download follows GitHub's redirect, exact size, starts with MZ (" + std::to_string(exe.size()) + " bytes)");
     }
-    l10n::cachedChinese() = 1;
-    bool zh = std::wstring(tr(L"中文", L"English")) == L"中文";
-    l10n::cachedChinese() = 0;
-    bool en = std::wstring(tr(L"中文", L"English")) == L"English";
-    l10n::cachedChinese() = -1;
+    l10n::useForTest(L"zh-Hans");
+    bool zh = std::wstring(Loc::cancel()) == L"取消";
+    l10n::useForTest(L"en");
+    bool en = std::wstring(Loc::cancel()) == L"Cancel";
+    l10n::useForTest(nullptr);
     check(zh && en, std::string("language switch works; this machine's display language -> ") + (l10n::isChinese() ? "Chinese" : "English"));
 
     // Older versions still ask the repo's old addresses (1.0.1: whiskerkey/whiskerkey, 1.0.2: whiskerkey/whisku);
@@ -3775,11 +3797,9 @@ claude::HookSetup installAgentHooks(claude::Agent agent) {
 /// What to do after the hooks were added: reopen Claude Code, or trust the hook once in Codex.
 std::wstring afterHookSetupNote(claude::Agent agent) {
     if (agent == claude::Agent::Codex) {
-        return tr(L"Codex 要你先信任一次新的钩子才会运行：在 ChatGPT 应用里打开「设置 → Hooks」，在 Codex 命令行里输入 /hooks。原来的文件（如果有）保留为 hooks.json.before-whisku-hooks。只在本机，不会通过猫咪连线发给朋友。\n\n如果以后移动了 Whisku.exe，需要重新设置一次。",
-                  L"Codex runs a new hook only after you trust it once: in the ChatGPT app, open Settings \u2192 Hooks; in the Codex CLI, type /hooks. Your old file, if there was one, is kept as hooks.json.before-whisku-hooks. It stays on this computer and never goes over Cat Link.\n\nIf you move Whisku.exe later, set them up again.");
+        return Loc::codexRunsANewHookOnly();
     }
-    return tr(L"已经打开的 Claude Code 如果没有反应，重新打开一次。原来的 settings.json 保留为 settings.json.before-whisku-hooks。只在本机，不会通过猫咪连线发给朋友。\n\n如果以后移动了 Whisku.exe，需要重新设置一次。",
-              L"If a Claude Code session that's already open doesn't show them, reopen it. Your old settings.json is kept as settings.json.before-whisku-hooks. It stays on this computer and never goes over Cat Link.\n\nIf you move Whisku.exe later, set them up again.");
+    return Loc::ifAClaudeCodeSession();
 }
 
 void reportHookSetup(HWND owner, const claude::HookSetup& setup, claude::Agent agent) {
@@ -3787,20 +3807,18 @@ void reportHookSetup(HWND owner, const claude::HookSetup& setup, claude::Agent a
     std::wstring where = agentHooksShownPath(agent);
     switch (setup.result) {
         case claude::HookSetup::Added:
-            MessageBoxW(owner, (std::wstring(tr(L"会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。\n\n",
-                                                L"The cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.\n\n"))
+            MessageBoxW(owner, (std::wstring(Loc::theCatTellsYouWhen())
                                 + afterHookSetupNote(agent)).c_str(),
-                        (name + tr(L" 钩子设置好了", L" hooks are set up")).c_str(), MB_OK | MB_ICONINFORMATION);
+                        Loc::hooksAreSetUp(name).c_str(), MB_OK | MB_ICONINFORMATION);
             break;
         case claude::HookSetup::AlreadySetUp:
-            MessageBoxW(owner, (where + tr(L" 里已经有 Whisku 需要的全部钩子。", L" already has every hook Whisku needs.")
+            MessageBoxW(owner, (Loc::alreadyHasEveryHook(where)
                                 + (agent == claude::Agent::Codex ? L"\n\n" + afterHookSetupNote(agent) : std::wstring())).c_str(),
-                        (name + tr(L" 钩子已经设置好了", L" hooks are already set up")).c_str(), MB_OK | MB_ICONINFORMATION);
+                        Loc::hooksAreAlreadySet(name).c_str(), MB_OK | MB_ICONINFORMATION);
             break;
         case claude::HookSetup::Unreadable:
-            MessageBoxW(owner, tr(L"这个文件不是 Whisku 能读懂的 JSON（或者无法写入），所以没有改动它。可以用「复制钩子设置」，自己把钩子合并进去。",
-                                  L"It isn't JSON that Whisku can read (or it can't be written), so it was left as it is. Use \u201CCopy hook settings\u201D to add the hooks yourself."),
-                        (tr(L"没能修改 ", L"Couldn't change ") + where).c_str(), MB_OK | MB_ICONWARNING);
+            MessageBoxW(owner, Loc::itIsnTJSONThat(),
+                        Loc::couldntChange(where).c_str(), MB_OK | MB_ICONWARNING);
             break;
     }
 }
@@ -3820,12 +3838,8 @@ void setUpHooksOnFirstRun(HWND owner) {
         if (installAgentHooks(agent).result != claude::HookSetup::Added) continue;
         std::wstring name = claude::agentName(agent);
         MessageBoxW(owner,
-            (tr(L"Whisku 在 ", L"Whisku added its hooks to ") + std::wstring(agentHooksShownPath(agent))
-             + tr(L" 里加了它的钩子：会话完成或等你确认时，小猫会提醒你；你回应后，气泡就会消失。\n\n",
-                  L": the cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.\n\n")
-             + afterHookSetupNote(agent)
-             + tr(L"\n\n不想要提醒的话，在「设置 → 提醒」里关掉。", L"\n\nTo turn the alerts off, use Settings \u2192 Alerts.")).c_str(),
-            (tr(L"Whisku 已连上 ", L"Whisku is now connected to ") + name).c_str(), MB_OK | MB_ICONINFORMATION);
+            (Loc::whiskuAddedItsHooks(agentHooksShownPath(agent)) + L"\n\n" + afterHookSetupNote(agent) + L"\n\n" + Loc::alertsOffHint()).c_str(),
+            Loc::whiskuIsNowConnected(name).c_str(), MB_OK | MB_ICONINFORMATION);
     }
 }
 

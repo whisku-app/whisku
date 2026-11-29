@@ -1,0 +1,200 @@
+# Release notes
+
+A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
+publishes the version's section as the GitHub release notes.
+
+## v1.5.0 — 2026-11-29
+
+macOS 和 Windows。
+
+- Whisku 现在支持 7 种语言：English、简体中文、繁體中文、日本語、한국어、Français、Español。
+- 一些小调整和修复。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Whisku now speaks 7 languages: English, 简体中文, 繁體中文, 日本語, 한국어, Français and Español.
+- Small tweaks and fixes.
+
+## v1.4.4 — 2026-11-28
+
+macOS 和 Windows。
+
+- 输入密码时，小猫会捂住眼睛。
+- 新的外观和一些小调整。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- The cat covers its eyes while you type a password.
+- A fresh look and small tweaks.
+
+## v1.4.3 — 2026-11-28
+
+macOS 和 Windows。
+
+- 可以在「设置 → 关于」里赞助 Whisku。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- You can support Whisku from Settings → About.
+
+## v1.4.2 — 2026-11-28
+
+macOS 和 Windows。
+
+- 小猫有了新的小动作：会生气的尾巴、毛线球、睡醒。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- New habits: a grumpy tail, a ball of yarn and waking up.
+
+## v1.4.1 — 2026-11-28
+
+macOS 和 Windows。
+
+- 支持 Codex 提醒。
+- 全屏应用在前面时，小猫会让开。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Codex alerts.
+- The cat steps aside for full-screen apps.
+
+## v1.4.0 — 2026-11-28
+
+macOS 和 Windows。
+
+- 新的设置窗口，菜单更简短。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- A new Settings window and a shorter menu.
+
+## v1.3.0 — 2026-11-28
+
+macOS 和 Windows。
+
+- 回应之后，「等你确认」的气泡会自动关闭。
+- 自动设置提醒钩子。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- "Needs you" bubbles close once you answer.
+- Alert hooks are set up for you.
+
+## v1.2.0 — 2026-11-28
+
+macOS 和 Windows。
+
+- 幕后改进：新的应用标识和设置位置，会自动迁移。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Behind the scenes: a new app ID and settings location, moved over automatically.
+
+## v1.1.0 — 2026-11-28
+
+macOS 和 Windows。
+
+- Whisku：会自动更新，项目搬到了新地址。
+- 设置、小猫和猫咪连线都会保留。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Whisku: it updates itself, and the project has a new home.
+- Your settings, cats and Cat Link carry over.
+
+## v1.0.2 — 2026-11-28
+
+macOS 和 Windows。
+
+- Whiskerkey 正在改名为 Whisku。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Whiskerkey is becoming Whisku.
+
+## v1.0.1 — 2026-11-28
+
+macOS 和 Windows。
+
+- 新图标。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- A new icon.
+
+## v1.0.0 — 2026-11-27
+
+macOS 和 Windows。
+
+- Whiskerkey 1.0：需要手动安装一次，第一次打开时会带上 KuroCat 的设置、小猫和猫咪连线配对码。
+- 猫咪连线改用 Whiskerkey 自己的协议，双方都需要 Whiskerkey。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Whiskerkey 1.0: install it by hand once; on first launch it brings over KuroCat's settings, cats and Cat Link pairing code.
+- Cat Link uses Whiskerkey's own protocol, so both friends need Whiskerkey.
+
+## v1.3.3-mmccqq.8 — 2026-11-27
+
+macOS 和 Windows。
+
+- KuroCat 正在改名为 Whiskerkey，项目搬到了新地址。
+- 从这个版本起采用 GPL-3.0 许可证。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- KuroCat is becoming Whiskerkey, and the project has a new home.
+- The project is now licensed under GPL-3.0.

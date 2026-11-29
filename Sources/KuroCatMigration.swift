@@ -166,20 +166,18 @@ enum KuroCatMigration {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = tr("KuroCat 现在叫 Whisku 了", "KuroCat is now Whisku")
-        var parts = [tr("你的小猫、猫咪连线和设置都已经带过来了。", "Your cats, Cat Link and settings came along.")]
+        alert.messageText = Loc.kurocatIsNowWhisku
+        var parts = [Loc.yourCatsCatLink]
         if !apps.isEmpty {
-            parts.append(tr("把旧的 KuroCat 移到废纸篓：", "Move the old KuroCat to the Trash:") + "\n" + apps.map(\.path).joined(separator: "\n"))
+            parts.append(Loc.moveTheOldKuroCat + "\n" + apps.map(\.path).joined(separator: "\n"))
         }
         if hooksStartKuroCat {
-            parts.append(tr("Claude Code 的提醒钩子改为启动 Whisku（原文件保留为 ~/.claude/settings.json.before-whiskerkey）。",
-                            "Point Claude Code's hooks at Whisku (the old file is kept as ~/.claude/settings.json.before-whiskerkey)."))
+            parts.append(Loc.pointClaudeCodeS)
         }
-        parts.append(tr("macOS 会请你再允许一次 Whisku 的「输入监控」，小猫才能看到键盘。",
-                        "macOS will ask you once to allow Input Monitoring for Whisku, so the cat can see the keyboard."))
+        parts.append(Loc.macosWillAskYou)
         alert.informativeText = parts.joined(separator: "\n\n")
-        alert.addButton(withTitle: tr("好的，整理一下", "Tidy up"))
-        alert.addButton(withTitle: tr("先不要", "Not now"))
+        alert.addButton(withTitle: Loc.tidyUp)
+        alert.addButton(withTitle: Loc.notNow)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         if !apps.isEmpty { NSWorkspace.shared.recycle(apps) { _, _ in } }
         if hooksStartKuroCat, let settings, let exe = Bundle.main.executableURL?.path {

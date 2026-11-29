@@ -13,12 +13,12 @@ enum SettingsTab: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .general: return tr("通用", "General")
-        case .cat: return tr("猫咪", "Cat")
-        case .fun: return tr("趣味", "Fun")
-        case .alerts: return tr("提醒", "Alerts")
-        case .catLink: return tr("猫咪连线", "Cat Link")
-        case .about: return tr("关于", "About")
+        case .general: return Loc.general
+        case .cat: return Loc.cat
+        case .fun: return Loc.fun
+        case .alerts: return Loc.alerts
+        case .catLink: return Loc.catLink
+        case .about: return Loc.about
         }
     }
 
@@ -92,7 +92,7 @@ final class SettingsModel: ObservableObject {
     var linkIsOn: Bool { catLink?.isOn ?? previewLinked }
     var linkStatus: String {
         if let catLink { return catLink.statusText }
-        return previewLinked ? tr("已和 Mia 连线 🟢", "Linked with Mia 🟢") : tr("未连线", "Not linked")
+        return previewLinked ? Loc.linkedWithMia : Loc.notLinked
     }
     var linkReason: String? { catLink?.reasonText }
     var linkCode: String? { catLink?.currentCode ?? (previewLinked ? "WK-C-7KQ2-M9XA-P3TD-W8RF-Z5HN" : nil) }
@@ -122,7 +122,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var tabWatch: AnyCancellable?
     private let topLeftKey = "Whisku.SettingsTopLeft"
 
-    static var title: String { tr("Whisku 设置", "Whisku Settings") }
+    static var title: String { Loc.whiskuSettings }
 
     /// Opens the window (on `tab`, or the tab it showed last), or switches tabs if it's already open.
     func show(app: AppDelegate, tab: SettingsTab? = nil) {
@@ -147,7 +147,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// The language changed: retitle the window (the views redraw themselves) and fit the new text.
     func languageChanged() {
         window?.title = Self.title
-        if let tabBar, let model { tabBar.rootView = SettingsTabBarArea(model: model, selected: model.tab) }   // new tab names
+        if let tabBar, let model {   // new tab names, drawn now (as a tab click does)
+            tabBar.rootView = SettingsTabBarArea(model: model, selected: model.tab)
+            tabBar.layoutSubtreeIfNeeded()
+            tabBar.display()
+        }
         model?.changed()
     }
 
@@ -382,8 +386,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(NSMenuItem(title: tr("关闭窗口", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
-        appMenu.addItem(NSMenuItem(title: tr("退出 Whisku", "Quit Whisku"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenu.addItem(NSMenuItem(title: Loc.closeWindow, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        appMenu.addItem(NSMenuItem(title: Loc.quitWhisku, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appItem.submenu = appMenu
         main.addItem(appItem)
         let editItem = NSMenuItem()
@@ -403,13 +407,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     // MARK: Pictures for checking the layout
 
-    /// Saves every tab as `<tab>-en.png` / `<tab>-zh.png` (Cat Link also linked: `catlink-linked-…`).
+    /// Saves every tab as `<tab>-<language>.png` (en, zh = Simplified Chinese, zh-Hant, ja, ko, fr, es; Cat Link also
+    /// linked: `catlink-linked-…`).
     static func renderAll(to folder: String) {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        for (chinese, suffix) in [(false, "en"), (true, "zh")] {
-            L10n.setForRendering(chinese: chinese)
+        for code in Loc.languages {   // every language with text ("zh" = Simplified Chinese, as before)
+            let suffix = code == "zh-Hans" ? "zh" : code
+            L10n.setForRendering(language: code)
             for tab in SettingsTab.allCases {
                 for linked in tab == .catLink ? [false, true] : [false] {
                     let model = SettingsModel(app: nil)
@@ -463,10 +469,14 @@ struct SettingsRootView: View {
 struct SettingsTabBarArea: View {
     let model: SettingsModel
     let selected: SettingsTab
+    /// The language it was made in: a new one makes SwiftUI redraw the tab names (with the same model and
+    /// selected tab it would keep the old ones until a tab is clicked).
+    var language = Loc.current
 
     var body: some View {
         VStack(spacing: 0) {
             SettingsTabBar(model: model, selected: selected)
+                .id(language)
             Divider()
         }
         .frame(width: 540)
@@ -521,6 +531,9 @@ struct SettingsTabView: View {
             case .about: AboutTab(model: model)
             }
         }
+        // A new language rebuilds the page: SwiftUI otherwise keeps parts it thinks unchanged (pop-up menu
+        // items, the selected value, rows that don't watch the settings) in the old language.
+        .id(Loc.current)
         .formStyle(.grouped)
         .scrollDisabled(true)
         .frame(width: 540)
@@ -542,39 +555,36 @@ private struct GeneralTab: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent(tr("键盘监听", "Keyboard")) {
+                LabeledContent(Loc.keyboard) {
                     Text((model.needsPermission ? "⚠️ " : "🟢 ") + model.keyboardStatus)
                 }
                 if model.needsPermission {
                     HStack {
-                        Button(tr("打开系统设置…", "Open System Settings…")) { model.app?.openInputMonitoringSettings() }
-                        Button(tr("重启 Whisku", "Restart Whisku")) { model.app?.relaunchApp() }
+                        Button(Loc.openSystemSettings) { model.app?.openInputMonitoringSettings() }
+                        Button(Loc.restartWhisku) { model.app?.relaunchApp() }
                     }
-                    Note(tr("在「隐私与安全性 → 输入监控」里打开 Whisku，然后重启 Whisku。",
-                            "Turn on Whisku in Privacy & Security → Input Monitoring, then restart Whisku."))
+                    Note(Loc.turnOnWhiskuIn)
                 }
             }
             Section {
-                Picker(tr("语言", "Language"), selection: model.binding({ L10n.setting }, { model.app?.setLanguage($0) })) {
-                    Text("跟随系统 / System").tag(AppLanguage.system)
-                    Text("中文").tag(AppLanguage.chinese)
-                    Text("English").tag(AppLanguage.english)
+                Picker(Loc.language, selection: model.binding({ L10n.setting }, { model.app?.setLanguage($0) })) {
+                    ForEach(AppLanguage.available, id: \.self) { Text($0.nativeName).tag($0) }
                 }
-                Toggle(tr("开机自动启动", "Start at login"),
+                Toggle(Loc.startAtLogin,
                        isOn: model.binding({ model.startsAtLogin }, { model.app?.setAutoStartEnabled($0) }))
-                Toggle(tr("在全屏游戏和应用上方显示", "Show over full-screen games and apps"),
+                Toggle(Loc.showOverFullScreen,
                        isOn: model.binding({ model.settings.fullScreenOverlay }, { model.app?.setFullScreenOverlay($0) }))
                 VStack(alignment: .leading, spacing: 4) {
-                    Toggle(tr("完全鼠标穿透", "Full click-through"),
+                    Toggle(Loc.fullClickThrough,
                            isOn: model.binding({ model.settings.fullClickThrough }, { model.settings.fullClickThrough = $0 }))
-                    Note(tr("点击会穿过小猫。按住 ⌥ Option 仍可右键或拖动它。", "Clicks go through the cat. Hold ⌥ Option to right-click or drag it anyway."))
+                    Note(Loc.clicksGoThroughThe)
                 }
             }
             Section {
                 HStack {
-                    Button(tr("移回右下角", "Move to the bottom-right corner")) { model.app?.resetPosition() }
+                    Button(Loc.moveToTheBottom) { model.app?.resetPosition() }
                     Spacer()
-                    Button(tr("重启 Whisku", "Restart Whisku")) { model.app?.relaunchApp() }
+                    Button(Loc.restartWhisku) { model.app?.relaunchApp() }
                 }
             }
         }
@@ -583,31 +593,31 @@ private struct GeneralTab: View {
 
 private struct CatTab: View {
     @ObservedObject var model: SettingsModel
-    static let sizes: [(String, String, CGFloat)] = [
-        ("迷你", "Mini", 0.65), ("偏小", "Small", 0.85), ("标准", "Standard", 1.0), ("偏大", "Large", 1.25), ("超大", "Extra large", 1.5),
-    ]
+    static var sizes: [(String, CGFloat)] {
+        [(Loc.sizeMini, 0.65), (Loc.sizeSmall, 0.85), (Loc.sizeStandard, 1.0), (Loc.sizeLarge, 1.25), (Loc.sizeExtraLarge, 1.5)]
+    }
 
     var body: some View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
-                    Picker(tr("皮肤", "Coat"), selection: model.binding({ model.settings.coatTheme }, { model.app?.setCoat($0) })) {
+                    Picker(Loc.coat, selection: model.binding({ model.settings.coatTheme }, { model.app?.setCoat($0) })) {
                         ForEach(CatCoatTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
-                    Note(tr("换皮肤时会换上它自己的瞳色，之后还可以再改。", "A new coat comes with its own eye color, which you can change afterwards."))
+                    Note(Loc.aNewCoatComes)
                 }
-                Picker(tr("瞳色", "Eye color"), selection: model.binding({ model.settings.eyeTheme }, { model.app?.setEyeTheme($0) })) {
+                Picker(Loc.eyeColor, selection: model.binding({ model.settings.eyeTheme }, { model.app?.setEyeTheme($0) })) {
                     ForEach(EyeColorTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
-                Picker(tr("键盘配色", "Keyboard colors"), selection: model.binding({ model.settings.keyboardTheme }, { model.app?.setKeyboardTheme($0) })) {
+                Picker(Loc.keyboardColors, selection: model.binding({ model.settings.keyboardTheme }, { model.app?.setKeyboardTheme($0) })) {
                     ForEach(KeyboardTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
             Section {
-                Picker(tr("尺寸", "Size"), selection: model.binding({ Self.nearestSize(model.settings.scale) }, { model.app?.setScale($0) })) {
+                Picker(Loc.size, selection: model.binding({ Self.nearestSize(model.settings.scale) }, { model.app?.setScale($0) })) {
                     ForEach(Self.sizes.indices, id: \.self) { i in
                         let size = Self.sizes[i]
-                        Text("\(tr(size.0, size.1)) (\(String(format: "%g", Double(size.2)))x)").tag(size.2)
+                        Text("\(size.0) (\(String(format: "%g", Double(size.1)))x)").tag(size.1)
                     }
                 }
             }
@@ -615,7 +625,7 @@ private struct CatTab: View {
     }
 
     static func nearestSize(_ scale: CGFloat) -> CGFloat {
-        sizes.map(\.2).min { abs($0 - scale) < abs($1 - scale) } ?? 1
+        sizes.map(\.1).min { abs($0 - scale) < abs($1 - scale) } ?? 1
     }
 }
 
@@ -629,26 +639,26 @@ private struct FunTab: View {
 
     /// A habit the cat always has, with a button that shows it.
     private func habit(_ title: String, demo: @escaping () -> Void) -> some View {
-        LabeledContent(title) { Button(tr("演示", "Demo"), action: demo) }
+        LabeledContent(title) { Button(Loc.demo, action: demo) }
     }
 
     var body: some View {
         Form {
-            Section(tr("气泡和键盘", "Bubbles and keyboard")) {
-                toggle(tr("显示按键气泡 ([S] [W] [⇧])", "Show key bubbles ([S] [W] [⇧])"), \.showKeyBadges)
-                toggle(tr("显示鼠标点击气泡 ([左键] [右键])", "Show mouse click bubbles ([Left] [Right])"), \.showMouseBadges)
-                toggle(tr("显示键盘字符", "Show key labels"), \.showKeyLegends)
+            Section(Loc.bubblesAndKeyboard) {
+                toggle(Loc.showKeyBubblesS, \.showKeyBadges)
+                toggle(Loc.showMouseClickBubbles, \.showMouseBadges)
+                toggle(Loc.showKeyLabels, \.showKeyLegends)
             }
-            Section(tr("小猫的小动作", "The cat's habits")) {
-                habit(tr("你按键时，它跟着打字", "Types when you press keys")) { model.app?.runDemoBurst() }
-                habit(tr("3 键同时按时，用脚按其中一个 🐾", "3 keys at once: presses one with a foot 🐾")) { physics?.demoFoot() }
-                habit(tr("摸头、摸背时闭眼", "Closes its eyes when petted")) { physics?.demoPetting() }
-                habit(tr("连接耳机时戴上 AirPods 🎧", "Wears AirPods with headphones 🎧")) { physics?.demoEarbuds() }
-                habit(tr("睡着时会有蚊子来捣乱 🦟", "A mosquito visits while it sleeps 🦟")) { model.app?.runMosquitoDemo() }
-                habit(tr("一直摸它的尾巴会生气 💢", "Gets grumpy if you keep touching its tail 💢")) { physics?.demoGrumpyTail() }
-                habit(tr("你不在时，偶尔玩毛线球 🧶", "Plays with a ball of yarn while you're away 🧶")) { physics?.demoYarn() }
-                habit(tr("睡 30–40 分钟后醒来，伸懒腰、打哈欠", "Wakes up after a 30–40 minute nap: stretches and yawns")) { physics?.demoWakeUp() }
-                habit(tr("你输入密码时，它捂住眼睛 🙈", "Covers its eyes while you type a password 🙈")) { physics?.demoCoverEyes() }
+            Section(Loc.theCatSHabits) {
+                habit(Loc.typesWhenYouPress) { model.app?.runDemoBurst() }
+                habit(Loc.n3KeysAtOnce) { physics?.demoFoot() }
+                habit(Loc.closesItsEyesWhen) { physics?.demoPetting() }
+                habit(Loc.wearsAirPodsWithHeadphones) { physics?.demoEarbuds() }
+                habit(Loc.aMosquitoVisitsWhile) { model.app?.runMosquitoDemo() }
+                habit(Loc.getsGrumpyIfYou) { physics?.demoGrumpyTail() }
+                habit(Loc.playsWithABall) { physics?.demoYarn() }
+                habit(Loc.wakesUpAfterA) { physics?.demoWakeUp() }
+                habit(Loc.coversItsEyesWhile) { physics?.demoCoverEyes() }
             }
         }
     }
@@ -661,47 +671,46 @@ private struct AlertsTab: View {
 
     var body: some View {
         Form {
-            Section(tr("AI 助手提醒 🤖", "AI agent alerts 🤖")) {
-                Toggle(tr("会话完成或等你确认时提醒", "Alert when a session is done or needs you"),
+            Section(Loc.aiAgentAlerts) {
+                Toggle(Loc.alertWhenASession,
                        isOn: model.binding({ claude.enabled }, { claude.enabled = $0 }))
-                Toggle(tr("提示音", "Sound"), isOn: model.binding({ claude.soundEnabled }, { claude.soundEnabled = $0 }))
+                Toggle(Loc.sound, isOn: model.binding({ claude.soundEnabled }, { claude.soundEnabled = $0 }))
                     .disabled(!claude.enabled)
                 HStack {
-                    Button(tr("试一下「完成了」", "Try “done”")) { ClaudeAlertMenuActions.shared.testDone() }
-                    Button(tr("试一下「等你确认」", "Try “needs you”")) { ClaudeAlertMenuActions.shared.testNeeds() }
+                    Button(Loc.tryDone) { ClaudeAlertMenuActions.shared.testDone() }
+                    Button(Loc.tryNeedsYou) { ClaudeAlertMenuActions.shared.testNeeds() }
                 }
                 .disabled(!claude.enabled)
                 ForEach(CodingAgent.allCases, id: \.self) { agent in
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent(agent.name) {
                             HStack {
-                                Button(tr("设置钩子", "Set up hooks")) { ClaudeAlertMenuActions.shared.setUpHooks(agent) }
-                                Button(tr("复制钩子设置", "Copy hook settings")) { ClaudeAlertMenuActions.shared.copySettings(agent) }
+                                Button(Loc.setUpHooks) { ClaudeAlertMenuActions.shared.setUpHooks(agent) }
+                                Button(Loc.copyHookSettings) { ClaudeAlertMenuActions.shared.copySettings(agent) }
                             }
                         }
                         if agent == .codex {
-                            Note(tr("Codex 要你先信任一次新钩子才会运行：ChatGPT 应用的「设置 → Hooks」，或 Codex 命令行的 /hooks。",
-                                    "Codex runs a new hook only after you trust it once: Settings → Hooks in the ChatGPT app, or /hooks in the Codex CLI."))
+                            Note(Loc.codexRunsANewHook)
                         }
                     }
                 }
-                Note(tr("AI 助手提醒只在本机显示，不会通过猫咪连线发给朋友。", "AI agent alerts stay on this computer and never go over Cat Link."))
+                Note(Loc.aiAgentAlertsStay)
             }
-            Section(tr("休息提醒 ☕", "Break reminder ☕")) {
-                Picker(tr("工作多久后提醒", "Remind me after working"),
+            Section(Loc.breakReminder) {
+                Picker(Loc.remindMeAfterWorking,
                        selection: model.binding({ breaks.minutes }, { breaks.minutes = $0 })) {
                     ForEach(BreakReminderCenter.choices, id: \.self) { m in
-                        Text(m == 0 ? tr("关闭", "Off") : BreakReminderCenter.duration(Double(m) * 60)).tag(m)
+                        Text(m == 0 ? Loc.off : BreakReminderCenter.duration(Double(m) * 60)).tag(m)
                     }
                 }
                 if let status = breaks.statusText {
-                    LabeledContent(tr("现在", "Now"), value: status)
+                    LabeledContent(Loc.now2, value: status)
                 }
                 if let next = breaks.nextBreakText {
-                    LabeledContent(tr("下次提醒", "Next reminder"), value: next)
+                    LabeledContent(Loc.nextReminder, value: next)
                 }
                 HStack {
-                    Button(tr("预览提醒", "Preview the reminder")) { breaks.showPreview() }
+                    Button(Loc.previewTheReminder) { breaks.showPreview() }
                 }
                 Note(BreakReminderCenter.whatCountsAsBreak)
             }
@@ -719,59 +728,58 @@ private struct CatLinkTab: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent(tr("状态", "Status"), value: model.linkStatus)
-                if let reason = model.linkReason { LabeledContent(tr("原因", "Reason"), value: reason) }
+                LabeledContent(Loc.status, value: model.linkStatus)
+                if let reason = model.linkReason { LabeledContent(Loc.reason, value: reason) }
                 if model.linkIsOn {
-                    LabeledContent(tr("配对码", "Pairing code")) {
+                    LabeledContent(Loc.pairingCode) {
                         HStack {
                             Text(model.linkCode ?? "").font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                            Button(tr("复制", "Copy")) { model.catLink?.copyCode() }
+                            Button(Loc.copy) { model.catLink?.copyCode() }
                         }
                     }
-                    Button(tr("断开连线", "Disconnect")) { model.catLink?.disconnect(); model.changed() }
+                    Button(Loc.disconnect) { model.catLink?.disconnect(); model.changed() }
                 } else {
-                    Button(tr("创建配对码，邀请朋友…", "Create a pairing code to invite a friend…")) { model.catLink?.createCode(); model.changed() }
+                    Button(Loc.createAPairingCode) { model.catLink?.createCode(); model.changed() }
                     HStack {
-                        TextField(tr("朋友的配对码", "Friend's pairing code"), text: $codeText, prompt: Text("WK-C-XXXX-XXXX-XXXX-XXXX-XXXX"))
+                        TextField(Loc.friendSPairingCode, text: $codeText, prompt: Text("WK-C-XXXX-XXXX-XXXX-XXXX-XXXX"))
                             .onSubmit(join)
-                        Button(tr("连线", "Link"), action: join).disabled(codeText.isEmpty)
+                        Button(Loc.link, action: join).disabled(codeText.isEmpty)
                     }
                     if codeError {
-                        Note(tr("配对码不对：请检查是否完整复制（WK- 开头，共 5 组 4 个字符）。",
-                                "That code isn't right: check that you copied all of it (it starts with WK- and has 5 groups of 4 characters)."))
+                        Note(Loc.thatCodeIsnT)
                     }
                     if let saved = model.savedLinkCode {
-                        Button(tr("重新连线（\(saved)）", "Reconnect (\(saved))")) { model.catLink?.reconnect(); model.changed() }
+                        Button(Loc.reconnect(saved)) { model.catLink?.reconnect(); model.changed() }
                     }
                 }
             }
             Section {
                 VStack(alignment: .leading, spacing: 4) {
-                    Toggle(tr("⏸ 暂停分享我的猫", "⏸ Pause sharing my cat"),
+                    Toggle(Loc.pauseSharingMyCat,
                            isOn: model.binding({ model.linkPaused }, { model.catLink?.setSharingPaused($0) }))
                     if model.linkPaused {
-                        Note(tr("朋友看不到你的猫，也收不到你的任何动作。", "Your friend can't see your cat or any of your activity."))
+                        Note(Loc.yourFriendCanT)
                     }
                 }
-                Toggle(tr("显示朋友的猫", "Show my friend's cat"),
+                Toggle(Loc.showMyFriendS,
                        isOn: model.binding({ model.showFriendCat }, { model.catLink?.showFriendCat = $0 }))
             }
             Section {
-                TextField(tr("我的昵称", "My nickname"), text: $nickname, prompt: Text(tr("未设置", "Not set")))
+                TextField(Loc.myNickname, text: $nickname, prompt: Text(Loc.notSet))
                     .onSubmit { model.catLink?.saveNickname(nickname) }
                     .onChange(of: nickname) { value in
                         if value.count > 16 { nickname = String(value.prefix(16)) }
                     }
-                Picker(tr("新配对码使用的服务器", "Server for new pairing codes"),
+                Picker(Loc.serverForNewPairing,
                        selection: model.binding({ model.linkServer }, { model.catLink?.server = $0 })) {
                     ForEach(CatLinkCode.Server.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Note(tr("昵称会显示在朋友屏幕上你的猫的上方，最多 16 个字。", "Your nickname shows above your cat on your friend's screen (up to 16 characters)."))
+                Note(Loc.yourNicknameShowsAbove)
             }
             Section {
                 HStack {
-                    Button(tr("🎬 演示：模拟一位朋友", "🎬 Demo: pretend friend")) { model.catLink?.runDemo() }
-                    Button(tr("对方能看到什么？", "What does my friend see?")) { model.catLink?.explain() }
+                    Button(Loc.demoPretendFriend2) { model.catLink?.runDemo() }
+                    Button(Loc.whatDoesMyFriend) { model.catLink?.explain() }
                 }
             }
         }
@@ -799,36 +807,34 @@ private struct AboutTab: View {
                     Image(nsImage: NSApp.applicationIconImage ?? NSImage()).resizable().frame(width: 64, height: 64)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(DevBuild.isDev ? "Whisku Dev" : "Whisku").font(.title2.bold())
-                        Text(tr("版本 \(model.version)", "Version \(model.version)") + (DevBuild.isDev ? tr("（测试版，不检查更新）", " (test build, no updates)") : ""))
+                        Text(Loc.version(model.version) + (DevBuild.isDev ? Loc.testBuildNoUpdates : ""))
                             .foregroundStyle(.secondary)
                     }
                 }
                 if !DevBuild.isDev {
                     if let update = model.availableUpdate {
-                        Button(model.isUpdating ? tr("⏳ 正在下载 \(update)…", "⏳ Downloading \(update)…")
-                                                : tr("🆕 更新到 \(update)", "🆕 Update to \(update)")) { model.app?.openUpdateDownload() }
+                        Button(model.isUpdating ? Loc.downloading(update)
+                                                : Loc.updateTo(update)) { model.app?.openUpdateDownload() }
                             .disabled(model.isUpdating)
                     } else {
-                        Button(tr("检查更新", "Check for updates")) { model.app?.manualCheckForUpdates() }
+                        Button(Loc.checkForUpdates) { model.app?.manualCheckForUpdates() }
                     }
                 }
             }
             Section {
-                Link(tr("更新记录", "What's new"), destination: URL(string: "https://github.com/whisku-app/whisku/releases")!)
-                Link(tr("GitHub 上的 Whisku", "Whisku on GitHub"), destination: URL(string: "https://github.com/whisku-app/whisku")!)
+                Link(Loc.whatSNew, destination: URL(string: "https://github.com/whisku-app/whisku/releases")!)
+                Link(Loc.whiskuOnGitHub, destination: URL(string: "https://github.com/whisku-app/whisku")!)
             }
             Section {
-                LabeledContent(tr("请猫咪吃个小鱼干", "Buy the cat a treat")) {
-                    Button(tr("赞助", "Donate")) {
-                        NSWorkspace.shared.open(URL(string: tr("https://whisku.app/zh/donate/", "https://whisku.app/donate/"))!)
+                LabeledContent(Loc.buyTheCatA) {
+                    Button(Loc.donate) {
+                        NSWorkspace.shared.open(URL(string: Loc.httpsWhiskuAppDonate)!)
                     }
                 }
-                Note(tr("Whisku 是免费的。喜欢的话，可以在网站上用微信、支付宝或 Ko-fi 支持一下。捐不捐，它都一样好用。",
-                        "Whisku is free. If you enjoy it, you can chip in on the website by card, PayPal, WeChat Pay or Alipay. It works the same either way."))
+                Note(Loc.whiskuIsFreeIf)
             }
             Section {
-                Note(tr("Whisku 基于 chanke17 的 KuroCat v1.3.3，美短和橘白猫两款皮肤由 andyforfun168 制作。",
-                        "Whisku started from KuroCat v1.3.3 by chanke17, with the Shorthair and Orange & white coats by andyforfun168."))
+                Note(Loc.whiskuStartedFromKuroCat)
             }
         }
     }

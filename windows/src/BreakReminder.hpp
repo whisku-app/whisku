@@ -135,17 +135,16 @@ private:
 /// "45 min", "1 h", "1 h 30 min" (menu).
 inline std::wstring duration(double seconds) {
     int total = std::max(0, (int)(seconds / 60)), h = total / 60, m = total % 60;
-    if (h == 0) return std::to_wstring(m) + tr(L" 分钟", L" min");
-    std::wstring s = std::to_wstring(h) + tr(L" 小时", L" h");
-    return m == 0 ? s : s + L" " + std::to_wstring(m) + tr(L" 分钟", L" min");
+    if (h == 0) return Loc::durationMin(std::to_wstring(m));
+    return m == 0 ? Loc::durationH(std::to_wstring(h)) : Loc::durationHMin(std::to_wstring(h), std::to_wstring(m));
 }
 
 /// The same, spelled out for a sentence: "1 hour 30 min".
 inline std::wstring spokenDuration(double seconds) {
     int total = std::max(0, (int)(seconds / 60)), h = total / 60, m = total % 60;
-    if (h == 0) return std::to_wstring(m) + tr(L" 分钟", m == 1 ? L" minute" : L" minutes");
-    std::wstring s = l10n::isChinese() ? std::to_wstring(h) + L" 小时" : h == 1 ? L"1 hour" : std::to_wstring(h) + L" hours";
-    return m == 0 ? s : s + L" " + std::to_wstring(m) + tr(L" 分钟", L" min");
+    if (h == 0) return Loc::durationMinutes(m);
+    std::wstring s = Loc::durationHours(h);
+    return m == 0 ? s : Loc::spokenHoursMin(s, std::to_wstring(m));
 }
 
 class Center {
@@ -173,8 +172,8 @@ public:
     /// "Working for 1 h 20 min" or "On a break"; empty while the reminder is off.
     std::wstring statusText(double now) const {
         if (minutes <= 0) return L"";
-        return logic.phase == Phase::Rest ? std::wstring(tr(L"正在休息", L"On a break"))
-                                          : tr(L"已连续工作 ", L"Working for ") + duration(logic.workedSeconds(now));
+        return logic.phase == Phase::Rest ? std::wstring(Loc::onABreak())
+                                          : Loc::workingFor(duration(logic.workedSeconds(now)));
     }
 
     /// When the next reminder is due (same clock as `now`); nothing while off or on a break.
@@ -212,7 +211,7 @@ public:
         if (!at) return L"";
         double left = std::max(0.0, *at - now);
         std::wstring time = nextBreakClock(now);
-        return left < 60 ? time + tr(L"（马上）", L" (now)") : time + tr(L"（还有 ", L" (in ") + duration(left) + tr(L"）", L")");
+        return left < 60 ? Loc::nextBreakNow(time) : Loc::nextBreakIn(time, duration(left));
     }
 
     /// A key press, click or scroll on this PC.
@@ -286,15 +285,14 @@ private:
     }
 
     static std::wstring title(double worked) {
-        return l10n::isChinese() ? L"已经连续工作 " + spokenDuration(worked) + L"了，休息一下吧"
-                                 : L"You've worked for " + spokenDuration(worked) + L". Time for a break";
+        return Loc::breakTitle(spokenDuration(worked));
     }
 
     static const wchar_t* label(Button b) {
         switch (b) {
-            case Button::Ok: return tr(L"好的", L"OK");
-            case Button::Later: return tr(L"等会儿", L"Later");
-            case Button::Rested: return tr(L"我休息过了", L"I've rested");
+            case Button::Ok: return Loc::ok2();
+            case Button::Later: return Loc::later2();
+            case Button::Rested: return Loc::iVeRested();
             default: return L"";
         }
     }
@@ -318,7 +316,7 @@ private:
         Gdiplus::Bitmap bmp(1, 1, PixelFormat32bppARGB);
         Gdiplus::Graphics g(&bmp);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-        Gdiplus::FontFamily yahei(L"Microsoft YaHei UI");
+        Gdiplus::FontFamily yahei(l10n::drawingFont());
         Gdiplus::Font font(family(yahei), size, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
         Gdiplus::RectF box;
         g.MeasureString(text.c_str(), -1, &font, Gdiplus::PointF(0, 0), &box);
@@ -326,16 +324,16 @@ private:
     }
 
     /// Measuring text with GDI+ is slow; the layout only changes with the bubble and the language.
-    struct Cached { double shownAt; bool rested; double worked; bool chinese; Layout layout; };
+    struct Cached { double shownAt; bool rested; double worked; int language; Layout layout; };
     mutable std::optional<Cached> cache_;
 
     Layout layout(const Bubble& b) const {
-        bool zh = l10n::isChinese();
-        if (cache_ && cache_->shownAt == b.shownAt && cache_->rested == b.offersRested && cache_->worked == b.worked && cache_->chinese == zh) {
+        int language = Loc::current();
+        if (cache_ && cache_->shownAt == b.shownAt && cache_->rested == b.offersRested && cache_->worked == b.worked && cache_->language == language) {
             return cache_->layout;
         }
         Layout l = computeLayout(b);
-        cache_ = Cached{ b.shownAt, b.offersRested, b.worked, zh, l };
+        cache_ = Cached{ b.shownAt, b.offersRested, b.worked, language, l };
         return l;
     }
 
@@ -429,7 +427,7 @@ private:
         g.TranslateTransform(-(r.X + r.Width / 2), -(r.Y + r.Height));
         fillBubble(g, r, 11.0f, a);
 
-        Gdiplus::FontFamily yahei(L"Microsoft YaHei UI");
+        Gdiplus::FontFamily yahei(l10n::drawingFont());
         Gdiplus::Font titleFont(family(yahei), l.titleSize, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
         Gdiplus::SolidBrush ink(Gdiplus::Color(al, 247, 247, 247));
         std::wstring t = title(b.worked);
@@ -453,7 +451,7 @@ private:
     }
 
     void drawAck(Gdiplus::Graphics& g, double age) const {
-        std::wstring text = tr(L"好好休息一下", L"Enjoy your break");
+        std::wstring text = Loc::enjoyYourBreak2();
         float w = measure(text, 11.5f) + 22 + CupWidth;
         Gdiplus::RectF r(CatPhysics::SeatAnchor.x - w / 2, 46.0f, w, 21.0f);
         float a = std::clamp(std::min((float)(age / 0.2), (float)((AckLife - age) / 0.8)), 0.0f, 1.0f);
@@ -464,7 +462,7 @@ private:
         g.ScaleTransform(pop, pop);
         g.TranslateTransform(-(r.X + r.Width / 2), -(r.Y + r.Height / 2));
         fillBubble(g, r, r.Height / 2, a);
-        Gdiplus::FontFamily yahei(L"Microsoft YaHei UI");
+        Gdiplus::FontFamily yahei(l10n::drawingFont());
         Gdiplus::Font font(family(yahei), 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
         Gdiplus::SolidBrush ink(Gdiplus::Color(al, 247, 247, 247));
         Gdiplus::RectF box;

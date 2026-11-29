@@ -228,7 +228,7 @@ struct Alert {
     double lifetime() const { return kind == Kind::Done ? 45.0 : 600.0; }
     std::wstring text() const {
         std::wstring name = bubblePrefix(agent) + (project.size() > 18 ? project.substr(0, 17) + L"…" : project);
-        return kind == Kind::Done ? name + tr(L" 完成了", L" done") : name + tr(L" 等你确认", L" needs you");
+        return kind == Kind::Done ? Loc::alertDone(name) : Loc::needsYou(name);
     }
 };
 
@@ -377,7 +377,7 @@ public:
         if (items.empty()) return;
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-        Gdiplus::FontFamily yahei(L"Microsoft YaHei UI");
+        Gdiplus::FontFamily yahei(l10n::drawingFont());
         const Gdiplus::FontFamily* family = yahei.IsAvailable() ? &yahei : Gdiplus::FontFamily::GenericSansSerif();
         Gdiplus::Font font(family, 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
         for (size_t i = 0; i < items.size(); ++i) {
@@ -455,7 +455,7 @@ private:
         Gdiplus::Bitmap bmp(1, 1, PixelFormat32bppARGB);
         Gdiplus::Graphics g(&bmp);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-        Gdiplus::FontFamily yahei(L"Microsoft YaHei UI");
+        Gdiplus::FontFamily yahei(l10n::drawingFont());
         const Gdiplus::FontFamily* family = yahei.IsAvailable() ? &yahei : Gdiplus::FontFamily::GenericSansSerif();
         Gdiplus::Font font(family, 11.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
         Gdiplus::RectF box;

@@ -18,3 +18,6 @@ preview_siamese.png
 *.log
 dist/
 notes/
+# The detailed changelogs stay on this Mac; the public release notes come from RELEASE_NOTES.md.
+CHANGELOG.md
+CHANGELOG.en.md

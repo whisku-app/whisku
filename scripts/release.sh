@@ -5,7 +5,7 @@
 #   scripts/release.sh --dry-run   run every check and the macOS build, but don't tag or publish
 #
 # Publishes the version in Resources/Info.plist (CFBundleShortVersionString), which must equal APP_VERSION
-# in windows/src/main.cpp and have a "## v<version>" section in CHANGELOG.md and CHANGELOG.en.md
+# in windows/src/main.cpp and have a "## v<version>" section in RELEASE_NOTES.md
 # (used as the release notes). Run it on main, with everything committed and pushed. It:
 #   1. builds Whisku.app here, signed with "Whisku Code Signing" (the certificate never leaves
 #      this Mac; it is what lets updates keep macOS's Input Monitoring permission),
@@ -57,15 +57,14 @@ mkdir -p dist
 rm -f "$MAC_ZIP"
 ditto -c -k --keepParent "$APP" "$MAC_ZIP"
 
-# Release notes: this version's section of CHANGELOG.md (中文) and CHANGELOG.en.md (English).
+# Release notes: this version's section of RELEASE_NOTES.md (a short, general summary in 中文 and English; the
+# detailed CHANGELOG.md / CHANGELOG.en.md stay on this Mac).
 section() {   # print the body of "## <tag>..." up to the next "## " heading
     awk -v tag="$2" '$0 ~ "^## " { if (found) exit; if ($0 == "## " tag || index($0, "## " tag " ") == 1) { found = 1; next } } found' "$1"
 }
-NOTES_ZH="$(section CHANGELOG.md "$TAG")"
-NOTES_EN="$(section CHANGELOG.en.md "$TAG")"
-[ -n "$(echo "$NOTES_ZH" | tr -d '[:space:]')" ] || die "CHANGELOG.md has no section for $TAG"
-[ -n "$(echo "$NOTES_EN" | tr -d '[:space:]')" ] || die "CHANGELOG.en.md has no section for $TAG"
-NOTES="$(printf '%s\n\n---\n\n**English**\n%s\n' "$NOTES_ZH" "$NOTES_EN")"
+NOTES="$(section RELEASE_NOTES.md "$TAG")"
+[ -n "$(echo "$NOTES" | tr -d '[:space:]')" ] || die "RELEASE_NOTES.md has no section for $TAG"
+grep -q -i "^## $TAG .*unreleased" RELEASE_NOTES.md && die "RELEASE_NOTES.md: replace \"unreleased\" in the $TAG heading with the date"
 
 if [ "$DRY_RUN" = 1 ]; then
     echo "==> Dry run OK: $TAG would be published with $MAC_ZIP ($(du -h "$MAC_ZIP" | cut -f1)) and these notes:"

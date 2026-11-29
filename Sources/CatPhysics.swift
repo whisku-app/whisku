@@ -12,9 +12,9 @@ enum KeyboardTheme: String, CaseIterable {
     /// Menu name in the UI language (rawValue is the saved setting and must not change).
     var displayName: String {
         switch self {
-        case .classicMilk: return tr(rawValue, "Classic cream & warm yellow (original)")
-        case .midnightHacker: return tr(rawValue, "Midnight hacker black")
-        case .retroCream: return tr(rawValue, "Retro cream grey")
+        case .classicMilk: return Loc.classicCreamWarmYellow
+        case .midnightHacker: return Loc.midnightHackerBlack
+        case .retroCream: return Loc.retroCreamGrey
         }
     }
 }
@@ -27,10 +27,10 @@ enum CatCoatTheme: String, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .classicBlack: return tr(rawValue, "Classic black cat (original)")
-        case .siamese: return tr(rawValue, "Seal-point Siamese")
-        case .shorthair: return tr(rawValue, "American Shorthair (silver tabby & white)")
-        case .orangeWhite: return tr(rawValue, "Orange & white")
+        case .classicBlack: return Loc.classicBlackCatOriginal
+        case .siamese: return Loc.sealPointSiamese
+        case .shorthair: return Loc.americanShorthairSilverTabby
+        case .orangeWhite: return Loc.orangeWhite
         }
     }
 
@@ -54,12 +54,12 @@ enum EyeColorTheme: String, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .neonChartreuse: return tr(rawValue, "Classic neon chartreuse (original)")
-        case .siameseBlue: return tr(rawValue, "Siamese sapphire blue (Siamese default)")
-        case .warmAmber: return tr(rawValue, "Amber gold")
-        case .iceCyan: return tr(rawValue, "Ice blue")
-        case .softAmber: return tr(rawValue, "Soft amber")
-        case .referenceHazel: return tr(rawValue, "Pale gold-green")
+        case .neonChartreuse: return Loc.classicNeonChartreuseOriginal
+        case .siameseBlue: return Loc.eyeSiameseBlue
+        case .warmAmber: return Loc.amberGold
+        case .iceCyan: return Loc.iceBlue
+        case .softAmber: return Loc.softAmber
+        case .referenceHazel: return Loc.paleGoldGreen
         }
     }
 
@@ -355,12 +355,12 @@ final class CatPhysics {
 
     // Grumpy tail: keep touching the tail for 3 s and the cat gets grumpy. First the tail flicks faster (a
     // warning), from 1.5 s the ears flatten, the eyes narrow and a 💢 appears, and at 3 s the tail tucks out
-    // of sight for 8 s. While grumpy, petting doesn't make it close its eyes, but calms it down faster.
+    // of sight for 6 s. While grumpy, petting doesn't make it close its eyes, but calms it down faster.
     static let grumpyAnnoyedAfter: CFTimeInterval = 1.5
     /// From here the tail lashes even faster and wider: the last warning.
     static let grumpyLastWarningAfter: CFTimeInterval = 2
     static let grumpyAfter: CFTimeInterval = 3
-    static let grumpyDuration: CFTimeInterval = 8
+    static let grumpyDuration: CFTimeInterval = 6
     /// Seconds of grumpiness each second of petting takes away (on top of time passing).
     static let grumpyPetCalming: Double = 2
     private var tailTouchStart: CFTimeInterval = 0   // 0 = not being touched
@@ -482,7 +482,7 @@ final class CatPhysics {
     static let napWakeAfter: ClosedRange<Double> = 1800...2400
     static let wakeUpDuration: Double = 3.5        // stretch, then yawn, then eyes open
     static let lookAroundDuration: Double = 60
-    static let yarnChanceWhenIdle = 0.3
+    static let yarnChanceWhenIdle = 0.2
     /// The cat dozes off this long after your last input (or the last game of yarn).
     static let dozeDelay: CFTimeInterval = 60
     static let yarnChanceAfterNap = 0.5
@@ -1048,7 +1048,7 @@ final class CatPhysics {
             pupilScale.target = 1.12
             earTwitch.velocity -= 2.2
             if CatSettings.shared.showMouseBadges {
-                let label = button == 0 ? tr("左键", "Left") : (button == 1 ? tr("右键", "Right") : tr("中键", "Middle"))
+                let label = button == 0 ? Loc.left : (button == 1 ? Loc.right : Loc.middle)
                 let pt = CGPoint(
                     x: CatPhysics.mouseBaseCenter.x + mouseOffset.point.x,
                     y: CatPhysics.mouseBaseCenter.y + mouseOffset.point.y - 6
@@ -1066,11 +1066,11 @@ final class CatPhysics {
         guard delta != 0 else { return }
         sleepiness = 0
         let now = timestamp ?? CACurrentMediaTime()
-        // A new scroll gesture pops a tr("滚轮", "Wheel") badge, like clicks pop tr("左键", "Left")/tr("右键", "Right").
+        // A new scroll gesture pops a Loc.wheel badge, like clicks pop Loc.left/Loc.right.
         if now - lastScrollTime > 0.6 && CatSettings.shared.showMouseBadges {
             let pt = CGPoint(x: CatPhysics.mouseBaseCenter.x + mouseOffset.point.x,
                              y: CatPhysics.mouseBaseCenter.y + mouseOffset.point.y - 6)
-            spawnFloatingKeycap(label: tr("滚轮", "Wheel"), near: pt, now: now)
+            spawnFloatingKeycap(label: Loc.wheel, near: pt, now: now)
         }
         lastScrollTime = now
         // Roll the wheel's stripes. Each step stays under half the stripe spacing (2.8),

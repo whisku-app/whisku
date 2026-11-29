@@ -64,7 +64,7 @@
 
 **Using Whiskerkey?** That was Whisku's name until v1.0.2. It updates itself to Whisku and keeps your settings and Cat Link. On Mac, Whisku 1.2.0 asks once more for Input Monitoring.
 
-**Moving from KuroCat?** Install Whisku once by hand. On its first launch it brings over your settings, cats and Cat Link pairing code, and quits KuroCat. Details are in the [changelog](CHANGELOG.en.md).
+**Moving from KuroCat?** Install Whisku once by hand. On its first launch it brings over your settings, cats and Cat Link pairing code, and quits KuroCat. Details are in the [release notes](https://github.com/whisku-app/whisku/releases).
 
 ## How to use
 
@@ -118,7 +118,7 @@ Whisku sees every key you press, so here is exactly what it does with that.
   - how releases are made: [docs/releasing.md](docs/releasing.md)
   - Cat Link's wire format: [docs/cat-link-protocol.md](docs/cat-link-protocol.md)
   - the icons: `scripts/make-icons.sh` draws them from the app's own cat
-  - what changed in each version: the [changelog](CHANGELOG.en.md)
+  - what changed in each version: the [release notes](https://github.com/whisku-app/whisku/releases)
 
 ## Support Whisku
 

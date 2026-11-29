@@ -35,28 +35,10 @@ final class CatLinkController: NSObject {
     }
     private var isDemo: Bool { CACurrentMediaTime() < demoUntil }
 
-    static var whatIsShared: String {
-        tr("""
-        对方会看到：你在打字（只知道是左手还是右手在敲，不知道按了哪个键）、鼠标的移动、点击和滚动（包括光标在屏幕上的大致位置）、是否戴着耳机、你的猫咪皮肤和昵称。你们也能隔空摸对方的猫。
-        输入密码时会自动暂停发送键盘动作。所有内容都用配对码加密，中转服务器也看不到内容。
-        """, """
-        Your friend sees: that you're typing (only whether your left or right paw is typing, never which key), mouse movement, clicks and scrolling (including roughly where the cursor is on your screen), whether you're wearing headphones, and your cat's coat and nickname. You can also pet each other's cats from afar.
-        Keyboard activity pauses while you type a password. Everything is encrypted with the pairing code, so the relay server can't read it.
-        """)
-    }
+    static var whatIsShared: String { Loc.catLinkWhatIsShared }
 
     /// What pausing and disconnecting do (shown in "What does my friend see?").
-    static var pauseAndDisconnect: String {
-        tr("""
-
-
-        打开「⏸ 暂停分享我的猫」后，你的猫会从朋友的屏幕上消失，你的任何动作都不再发送，只发一个“已暂停”的信号，让对方知道你们还连着；你仍然能看到朋友的猫。断开连线后就不再发送任何内容。
-        """, """
-
-
-        With ⏸ Pause sharing my cat on, your cat disappears from your friend's screen and none of your activity is sent, only a "paused" signal so their app knows you're still linked. You still see their cat. Nothing is sent after you disconnect.
-        """)
-    }
+    static var pauseAndDisconnect: String { "\n\n" + Loc.catLinkPauseAndDisconnect }
 
     // MARK: Setup & per-frame
 
@@ -163,15 +145,15 @@ final class CatLinkController: NSObject {
     private func updateLabel() {
         guard let view = remoteWindow?.catView else { return }
         if isDemo {
-            view.nameLabel = tr("演示 · 模拟的朋友", "Demo · pretend friend")
+            view.nameLabel = Loc.demoPretendFriend
             view.nameLabelDimmed = false
             return
         }
-        let name = link.friendName.map { tr("\($0) 的猫", "\($0)'s cat") } ?? tr("朋友的猫", "Friend's cat")
+        let name = link.friendName.map { Loc.sCat($0) } ?? Loc.friendSCat
         switch link.status {
-        case .linked: view.nameLabel = name + tr(" · 在线", " · online"); view.nameLabelDimmed = false
-        case .friendOffline: view.nameLabel = name + tr(" · 离线", " · offline"); view.nameLabelDimmed = true
-        case .connecting, .reconnecting: view.nameLabel = name + tr(" · 正在重新连接…", " · reconnecting…"); view.nameLabelDimmed = true
+        case .linked: view.nameLabel = Loc.friendLabelOnline(name); view.nameLabelDimmed = false
+        case .friendOffline: view.nameLabel = Loc.friendLabelOffline(name); view.nameLabelDimmed = true
+        case .connecting, .reconnecting: view.nameLabel = Loc.friendLabelReconnecting(name); view.nameLabelDimmed = true
         case .waitingForFriend, .off, .friendPaused: view.nameLabel = name; view.nameLabelDimmed = true
         }
         view.needsDisplay = true
@@ -191,15 +173,15 @@ final class CatLinkController: NSObject {
 
     /// The full status ("linked with Mia 🟢"), for Settings › Cat Link.
     var statusText: String {
-        let friend = link.friendName ?? tr("朋友", "your friend")
+        let friend = link.friendName ?? Loc.yourFriend
         switch link.status {
-        case .off: return tr("未连线", "Not linked")
-        case .connecting: return tr("正在连接服务器…", "Connecting to the server…")
-        case .waitingForFriend: return tr("已连接，等待朋友输入配对码", "Connected, waiting for your friend to enter the code")
-        case .linked: return tr("已和 \(friend) 连线 🟢", "Linked with \(friend) 🟢")
-        case .friendOffline: return tr("\(friend) 已离线，等待对方回来", "\(friend) is offline, waiting for them to come back")
-        case .friendPaused: return tr("\(friend) 暂停了分享，暂时看不到 TA 的猫", "\(friend) paused sharing, so their cat is hidden")
-        case .reconnecting: return tr("网络中断，正在重新连接…", "Network lost, reconnecting…")
+        case .off: return Loc.notLinked
+        case .connecting: return Loc.connectingToTheServer
+        case .waitingForFriend: return Loc.connectedWaitingForYour
+        case .linked: return Loc.linkedWith(friend)
+        case .friendOffline: return Loc.isOfflineWaitingFor(friend)
+        case .friendPaused: return Loc.pausedSharingSoTheir(friend)
+        case .reconnecting: return Loc.networkLostReconnecting
         }
     }
 
@@ -208,14 +190,14 @@ final class CatLinkController: NSObject {
 
     /// The short menu's line while Cat Link is on ("🔗 Linked with Mia"), nil while it's off.
     var menuStatusLine: String? {
-        let friend = link.friendName ?? tr("朋友", "your friend")
+        let friend = link.friendName ?? Loc.yourFriend
         switch link.status {
         case .off: return nil
-        case .connecting, .reconnecting: return tr("🔗 猫咪连线：正在连接…", "🔗 Cat Link: connecting…")
-        case .waitingForFriend: return tr("🔗 猫咪连线：等待朋友加入", "🔗 Cat Link: waiting for your friend")
-        case .linked: return tr("🔗 已和 \(friend) 连线", "🔗 Linked with \(friend)")
-        case .friendOffline: return tr("🔗 \(friend) 已离线", "🔗 \(friend) is offline")
-        case .friendPaused: return tr("🔗 \(friend) 暂停了分享", "🔗 \(friend) paused sharing")
+        case .connecting, .reconnecting: return Loc.catLinkConnecting
+        case .waitingForFriend: return Loc.catLinkWaitingFor
+        case .linked: return Loc.linkedWith2(friend)
+        case .friendOffline: return Loc.isOffline(friend)
+        case .friendPaused: return Loc.pausedSharing(friend)
         }
     }
 
@@ -260,11 +242,11 @@ final class CatLinkController: NSObject {
         let code = CatLinkCode.generate(server: newCodeServer)
         start(code)
         let alert = NSAlert()
-        alert.messageText = tr("把这个配对码发给你的朋友", "Send this pairing code to your friend")
-        alert.informativeText = tr("朋友在 Whisku 的「设置 → 猫咪连线」里粘贴它，你们的猫就会出现在对方的屏幕上。\n配对码就是你们的密钥，请只发给这位朋友。\n\n", "Your friend pastes it in Whisku's Settings → Cat Link, and your cats appear on each other's screens.\nThe code is your shared key, so send it only to this friend.\n\n") + Self.whatIsShared
+        alert.messageText = Loc.sendThisPairingCode
+        alert.informativeText = Loc.yourFriendPastesIt + Self.whatIsShared
         alert.accessoryView = selectableField(code.display)
-        alert.addButton(withTitle: tr("复制配对码", "Copy code"))
-        alert.addButton(withTitle: tr("完成", "Done"))
+        alert.addButton(withTitle: Loc.copyCode)
+        alert.addButton(withTitle: Loc.done)
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn { copy(code.display) }
     }
@@ -292,7 +274,7 @@ final class CatLinkController: NSObject {
 
     @objc func explain() {
         let alert = NSAlert()
-        alert.messageText = tr("猫咪连线会分享什么？", "What does Cat Link share?")
+        alert.messageText = Loc.whatDoesCatLink
         alert.informativeText = Self.whatIsShared + Self.pauseAndDisconnect
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()

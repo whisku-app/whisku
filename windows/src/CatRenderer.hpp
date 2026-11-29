@@ -1296,10 +1296,11 @@ private:
 
     static void drawFloatingKeycaps(Gdiplus::Graphics& g, const CatPhysics& physics) {
         using namespace Gdiplus;
-        FontFamily ff(L"Segoe UI");
+        FontFamily ff(l10n::badgeFont());
         StringFormat sf;
         sf.SetAlignment(StringAlignmentCenter);
         sf.SetLineAlignment(StringAlignmentCenter);
+        sf.SetFormatFlags(StringFormatFlagsNoWrap);
 
         for (const auto& b : physics.floatingKeycaps) {
             float prog = b.age / b.lifetime;
@@ -1318,6 +1319,10 @@ private:
             bool hasWide = !b.label.empty() && b.label[0] > 0x7F;
             float w = (len <= 1) ? 23.0f : (len == 2 ? (hasWide ? 34.0f : 30.0f) : 38.0f);
             float h = 22.0f;
+            Font font(&ff, len <= 1 ? 11.0f : 9.2f, FontStyleBold, UnitPixel);
+            RectF need;   // a longer label ("Molette") gets a wider badge instead of wrapping
+            g.MeasureString(b.label.c_str(), -1, &font, PointF(0.0f, 0.0f), &sf, &need);
+            w = std::max(w, need.Width + 6.0f);
 
             GraphicsState st = g.Save();
             g.TranslateTransform(b.position.x, b.position.y);
@@ -1336,7 +1341,6 @@ private:
             g.FillPath(&faceBrush, &facePath);
             g.DrawPath(&facePen, &facePath);
 
-            Font font(&ff, len <= 1 ? 11.0f : 9.2f, FontStyleBold, UnitPixel);
             SolidBrush txtBrush(Color(a, 31, 31, 36));
             g.DrawString(b.label.c_str(), -1, &font, RectF(-w * 0.5f, -h * 0.5f, w, h), &sf, &txtBrush);
 

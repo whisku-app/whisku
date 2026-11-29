@@ -64,7 +64,7 @@
 
 **在用 Whiskerkey？** 那是 Whisku 在 v1.0.2 之前的名字。它会自动更新成 Whisku，设置和猫咪连线都保留。Mac 上更新到 Whisku 1.2.0 时，需要再允许一次「输入监控」。
 
-**从 KuroCat 换过来？** 手动安装一次 Whisku。第一次打开时，它会带上你的设置、小猫和猫咪连线配对码，并关掉 KuroCat。详见[更新记录](CHANGELOG.md)。
+**从 KuroCat 换过来？** 手动安装一次 Whisku。第一次打开时，它会带上你的设置、小猫和猫咪连线配对码，并关掉 KuroCat。详见[发布说明](https://github.com/whisku-app/whisku/releases)。
 
 ## 怎么用
 
@@ -118,7 +118,7 @@ Whisku 能看到你按的每一个键，所以这里写清楚它怎么处理这�
   - 发布流程：[docs/releasing.md](docs/releasing.md)
   - 猫咪连线的协议：[docs/cat-link-protocol.md](docs/cat-link-protocol.md)
   - 图标：`scripts/make-icons.sh` 根据程序里画的小猫生成
-  - 每个版本的改动：[更新记录](CHANGELOG.md)
+  - 每个版本的改动：[发布说明](https://github.com/whisku-app/whisku/releases)
 
 ## 支持 Whisku
 

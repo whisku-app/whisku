@@ -101,6 +101,7 @@ fi
 
 SWIFT_SOURCES=(
     "$ROOT/Sources/Localization.swift"
+    "$ROOT/Sources/Strings.swift"
     "$ROOT/Sources/KeyMap.swift"
     "$ROOT/Sources/InputEngine.swift"
     "$ROOT/Sources/CatPhysics.swift"

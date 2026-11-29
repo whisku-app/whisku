@@ -1,28 +1,23 @@
 #pragma once
-// UI language (same as macOS Sources/Localization.swift): follow the Windows display language
-// (Chinese on a Chinese system, English otherwise), or a fixed choice from the 「语言 / Language」
-// menu, saved as HKCU\Software\Whisku\Language (0 = system, 1 = 中文, 2 = English).
-// Every visible text is written as tr(L"中文", L"English"), both languages side by side.
+// UI language (same as macOS Sources/Localization.swift): follow the Windows display language, or a fixed
+// choice from the Language menu, saved as HKCU\Software\Whisku\Language (0 = system, 1 = Simplified Chinese,
+// 2 = English, 3 = Traditional Chinese, 4 = Japanese, 5 = Korean, 6 = French, 7 = Spanish). The text itself lives in l10n/<language>.json, generated into Strings.hpp as Loc::.
 
 #include <windows.h>
 #include <string>
+#include <vector>
+#include "Strings.hpp"
 
 namespace l10n {
 
-enum class Language : DWORD { System = 0, Chinese = 1, English = 2 };
+enum class Language : DWORD { System = 0, Chinese = 1, English = 2, ChineseTraditional = 3, Japanese = 4, Korean = 5, French = 6, Spanish = 7 };
 
 inline Language readSetting() {
     DWORD value = 0, size = sizeof(value);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Whisku", L"Language", RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS) {
         return Language::System;
     }
-    return value <= 2 ? static_cast<Language>(value) : Language::System;
-}
-
-inline bool resolve(Language language) {
-    if (language == Language::Chinese) return true;
-    if (language == Language::English) return false;
-    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
+    return value <= 7 ? static_cast<Language>(value) : Language::System;
 }
 
 inline Language& current() {
@@ -30,31 +25,97 @@ inline Language& current() {
     return language;
 }
 
-/// Cached: text is looked up every frame (bubbles, badges).
-inline int& cachedChinese() {
-    static int value = -1;
-    return value;
+/// The table index of a language code; a language without text falls back (Traditional → Simplified
+/// Chinese, anything else → English).
+inline int indexOf(const std::wstring& code) {
+    for (int i = 0; i < Loc::languageCount; ++i) if (code == Loc::languages[i]) return i;
+    if (code == L"zh-Hant") return indexOf(L"zh-Hans");
+    return 0;
 }
 
-inline bool isChinese() {
-    int& cached = cachedChinese();
-    if (cached < 0) cached = resolve(current()) ? 1 : 0;
-    return cached == 1;
+/// The Windows display language as one of ours.
+inline std::wstring systemLanguage() {
+    LANGID id = GetUserDefaultUILanguage();
+    switch (PRIMARYLANGID(id)) {
+        case LANG_CHINESE: {
+            WORD sub = SUBLANGID(id);
+            bool traditional = sub == SUBLANG_CHINESE_TRADITIONAL || sub == SUBLANG_CHINESE_HONGKONG || sub == SUBLANG_CHINESE_MACAU;
+            return traditional ? L"zh-Hant" : L"zh-Hans";
+        }
+        case LANG_JAPANESE: return L"ja";
+        case LANG_KOREAN: return L"ko";
+        case LANG_FRENCH: return L"fr";
+        case LANG_SPANISH: return L"es";
+        default: return L"en";
+    }
 }
+
+inline const wchar_t* codeOf(Language language) {
+    switch (language) {
+        case Language::Chinese: return L"zh-Hans";
+        case Language::English: return L"en";
+        case Language::ChineseTraditional: return L"zh-Hant";
+        case Language::Japanese: return L"ja";
+        case Language::Korean: return L"ko";
+        case Language::French: return L"fr";
+        case Language::Spanish: return L"es";
+        default: return nullptr;
+    }
+}
+
+inline int indexFor(Language language) {
+    const wchar_t* code = codeOf(language);
+    return indexOf(code ? std::wstring(code) : systemLanguage());
+}
+
+/// A choice in the Language menu: each language in its own language, so it can be found from any other.
+struct Choice { Language language; std::wstring name; };
+
+/// The Language menu: the system, then the languages that have text.
+inline std::vector<Choice> choices() {
+    const std::pair<Language, const wchar_t*> all[] = {
+        { Language::English, L"English" }, { Language::Chinese, L"简体中文" }, { Language::ChineseTraditional, L"繁體中文" },
+        { Language::Japanese, L"日本語" }, { Language::Korean, L"한국어" }, { Language::French, L"Français" }, { Language::Spanish, L"Español" } };
+    std::vector<Choice> out{ { Language::System, Loc::languageSystem() } };
+    for (const auto& [language, name] : all)
+        for (int i = 0; i < Loc::languageCount; ++i)
+            if (std::wstring(Loc::languages[i]) == codeOf(language)) out.push_back({ language, name });
+    return out;
+}
+
+/// Where Loc::current() starts (read on first use of any text).
+inline int startIndex() { return indexFor(current()); }
+
+/// The font for text Whisku draws itself (bubbles, name tags, the nickname dialog) in the current language. GDI+
+/// doesn't fall back to another font, so it must have the script: YaHei has no Hangul, and Japanese and
+/// Traditional Chinese want their own glyph shapes.
+inline const wchar_t* drawingFont() {
+    std::wstring lang = Loc::languages[Loc::current()];
+    if (lang == L"ja") return L"Yu Gothic UI";
+    if (lang == L"ko") return L"Malgun Gothic";
+    if (lang == L"zh-Hant") return L"Microsoft JhengHei UI";
+    return L"Microsoft YaHei UI";
+}
+
+/// The key bubbles' font: Segoe UI, or the drawing font for scripts it lacks.
+inline const wchar_t* badgeFont() {
+    std::wstring lang = Loc::languages[Loc::current()];
+    return (lang == L"ja" || lang == L"ko" || lang == L"zh-Hant") ? drawingFont() : L"Segoe UI";
+}
+
+/// True when the UI is in Chinese.
+inline bool isChinese() { return std::wstring(Loc::languages[Loc::current()]).rfind(L"zh", 0) == 0; }
 
 inline void set(Language language) {
     current() = language;
-    cachedChinese() = resolve(language) ? 1 : 0;
+    Loc::current() = indexFor(language);
     DWORD value = static_cast<DWORD>(language);
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Whisku", L"Language", REG_DWORD, &value, sizeof(value));
 }
 
-}  // namespace l10n
+/// Self-tests: show one language without saving it (nullptr = back to the saved setting).
+inline void useForTest(const wchar_t* code) {
+    Loc::current() = code ? indexOf(code) : indexFor(current());
+}
 
-/// The text in the current UI language.
-inline const wchar_t* tr(const wchar_t* chinese, const wchar_t* english) {
-    return l10n::isChinese() ? chinese : english;
-}
-inline std::wstring tr(const std::wstring& chinese, const std::wstring& english) {
-    return l10n::isChinese() ? chinese : english;
-}
+}  // namespace l10n

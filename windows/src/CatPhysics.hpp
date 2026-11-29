@@ -218,12 +218,12 @@ public:
 
     // Grumpy tail (same as macOS): keep touching the tail for 3 s and the cat gets grumpy. First the tail
     // flicks faster (a warning), from 1.5 s the ears flatten, the eyes narrow and a 💢 appears, from 2 s the
-    // tail lashes even faster (the last warning), and at 3 s the tail tucks out of sight for 8 s. While
+    // tail lashes even faster (the last warning), and at 3 s the tail tucks out of sight for 6 s. While
     // grumpy, petting doesn't make it close its eyes, but calms it down faster.
     static constexpr double GrumpyAnnoyedAfter = 1.5;
     static constexpr double GrumpyLastWarningAfter = 2.0;
     static constexpr double GrumpyAfter = 3.0;
-    static constexpr double GrumpyDuration = 8.0;
+    static constexpr double GrumpyDuration = 6.0;
     /// Seconds of grumpiness each second of petting takes away (on top of time passing).
     static constexpr double GrumpyPetCalming = 2.0;
     /// 0…1: how hard the tail lashes (about half for the warning, all of it for the last warning).
@@ -241,7 +241,7 @@ public:
     static constexpr double NapWakeMin = 1800.0, NapWakeMax = 2400.0;
     static constexpr double WakeUpDuration = 3.5;       // stretch, then yawn, then eyes open
     static constexpr double LookAroundDuration = 60.0;
-    static constexpr float YarnChanceWhenIdle = 0.3f, YarnChanceAfterNap = 0.5f;
+    static constexpr float YarnChanceWhenIdle = 0.2f, YarnChanceAfterNap = 0.5f;
     /// The cat dozes off this long after your last input (or the last game of yarn).
     static constexpr double DozeDelay = 60.0;
     static constexpr float YarnRadius = 10.5f, YarnY = 230.0f, YarnOffstageX = 378.0f, YarnPlayDuration = 7.7f;
@@ -457,7 +457,7 @@ public:
         double now = nowSeconds();
         if (now - lastScrollTime_ > 0.6 && settings.showMouseBadges) {
             Pt pt = { MouseBaseCenter.x + mouseOffset.point().x, MouseBaseCenter.y + mouseOffset.point().y - 6.0f };
-            spawnFloatingKeycap(tr(L"\u6EDA\u8F6E", L"Wheel"), pt, now);   // 滚轮
+            spawnFloatingKeycap(Loc::wheel(), pt, now);   // 滚轮
         }
         lastScrollTime_ = now;
         wheelPhase += std::clamp(delta * 0.25f, -1.1f, 1.1f);
@@ -611,7 +611,7 @@ public:
             pupilScale.target = 1.12f;
             earTwitch.velocity -= 2.2f;
             if (settings.showMouseBadges) {
-                std::wstring lbl = (button == 0) ? tr(L"\u5DE6\u952E", L"Left") : (button == 1 ? tr(L"\u53F3\u952E", L"Right") : tr(L"\u4E2D\u952E", L"Middle"));
+                std::wstring lbl = (button == 0) ? Loc::left() : (button == 1 ? Loc::right() : Loc::middle());
                 Pt pt = { MouseBaseCenter.x + mouseOffset.point().x, MouseBaseCenter.y + mouseOffset.point().y - 6.0f };
                 spawnFloatingKeycap(lbl, pt, now);
             }

@@ -258,22 +258,22 @@ final class BreakReminderCenter {
     static func duration(_ seconds: Double) -> String {
         let total = max(0, Int(seconds / 60))
         let h = total / 60, m = total % 60
-        if h == 0 { return tr("\(m) 分钟", "\(m) min") }
-        if m == 0 { return tr("\(h) 小时", "\(h) h") }
-        return tr("\(h) 小时 \(m) 分钟", "\(h) h \(m) min")
+        if h == 0 { return Loc.durationMin(m) }
+        if m == 0 { return Loc.durationH(h) }
+        return Loc.durationHMin(h, m)
     }
 
     /// The same, spelled out for a sentence: "1 hour 30 min".
     static func spokenDuration(_ seconds: Double) -> String {
         let total = max(0, Int(seconds / 60))
         let h = total / 60, m = total % 60
-        if h == 0 { return tr("\(m) 分钟", m == 1 ? "1 minute" : "\(m) minutes") }
-        let hours = tr("\(h) 小时", h == 1 ? "1 hour" : "\(h) hours")
-        return m == 0 ? hours : tr("\(hours) \(m) 分钟", "\(hours) \(m) min")
+        if h == 0 { return Loc.durationMinutes(m) }
+        let hours = Loc.durationHours(h)
+        return m == 0 ? hours : Loc.spokenHoursMin(hours, m)
     }
 
     private static func title(worked: Double) -> String {
-        tr("已经连续工作 \(spokenDuration(worked))了，休息一下吧 ☕", "You've worked for \(spokenDuration(worked)). Time for a break ☕")
+        Loc.breakTitle(spokenDuration(worked)) + " ☕"
     }
 
     /// The title font, smaller if a long text would not fit on the canvas.
@@ -285,9 +285,9 @@ final class BreakReminderCenter {
 
     private static func label(_ button: BreakReminderLogic.Button) -> String {
         switch button {
-        case .ok: return tr("好的", "OK")
-        case .later: return tr("等会儿", "Later")
-        case .rested: return tr("我休息过了", "I've rested")
+        case .ok: return Loc.ok2
+        case .later: return Loc.later2
+        case .rested: return Loc.iVeRested
         }
     }
 
@@ -325,7 +325,7 @@ final class BreakReminderCenter {
     }
 
     private func ackRect() -> CGRect {
-        let text = tr("好好休息一下 ☕", "Enjoy your break ☕")
+        let text = Loc.enjoyYourBreak
         let w = (text as NSString).size(withAttributes: [.font: ClaudeAlertCenter.font]).width + 22
         return CGRect(x: CatPhysics.seatAnchor.x - w / 2, y: ClaudeAlertCenter.newestBubbleY, width: w, height: 21)
     }
@@ -337,7 +337,7 @@ final class BreakReminderCenter {
         } else if let shown = ackShownAt {
             let age = now - shown
             let alpha = max(0, min(1, CGFloat(age / 0.2), CGFloat((Self.ackLife - age) / 0.8)))
-            drawPill(ackRect(), text: tr("好好休息一下 ☕", "Enjoy your break ☕"), alpha: alpha,
+            drawPill(ackRect(), text: Loc.enjoyYourBreak, alpha: alpha,
                      pop: ClaudeAlertCenter.popScale(age: age), in: ctx)
         }
     }
@@ -431,8 +431,8 @@ final class BreakReminderCenter {
     var statusText: String? {
         guard minutes > 0 else { return nil }
         let now = Self.clock()
-        return logic.phase == .rest ? tr("正在休息", "On a break")
-            : tr("已连续工作 \(Self.duration(logic.workedSeconds(now: now)))", "Working for \(Self.duration(logic.workedSeconds(now: now)))")
+        return logic.phase == .rest ? Loc.onABreak
+            : Loc.workingFor(Self.duration(logic.workedSeconds(now: now)))
     }
 
     /// When the next reminder is due on the wall clock, e.g. "15:40 (in 40 min)"; nil while off or on a break.
@@ -440,7 +440,7 @@ final class BreakReminderCenter {
         guard minutes > 0, let at = logic.nextReminderAt else { return nil }
         let left = max(0, at - Self.clock())
         let time = Self.clockTime(Date().addingTimeInterval(left))
-        return left < 60 ? tr("\(time)（马上）", "\(time) (now)") : tr("\(time)（还有 \(Self.duration(left))）", "\(time) (in \(Self.duration(left)))")
+        return left < 60 ? Loc.nextBreakNow(time) : Loc.nextBreakIn(time, Self.duration(left))
     }
 
     /// The menu's item, on two lines (which keeps the menu narrow): "⏱️ Working for 1 h 20 min" and
@@ -449,7 +449,7 @@ final class BreakReminderCenter {
         guard let status = statusText else { return nil }
         guard let at = logic.nextReminderAt else { return "☕ " + status }
         let time = Self.clockTime(Date().addingTimeInterval(max(0, at - Self.clock())))
-        return "⏱️ " + status + "\n☕ " + tr("下次提醒 \(time)", "Next break at \(time)")
+        return "⏱️ " + status + "\n☕ " + Loc.nextBreakAt(time)
     }
 
     /// "15:40" or "3:40 PM", as the system shows times.
@@ -461,7 +461,6 @@ final class BreakReminderCenter {
     }
 
     static var whatCountsAsBreak: String {
-        tr("离开 15 分钟、点「好的」后离开 2 分钟，或锁屏 2 分钟，都算休息。",
-           "A break is 15 minutes without the mouse or keyboard, 2 minutes away after you click OK, or 2 minutes with the screen locked.")
+        Loc.aBreakIs15
     }
 }

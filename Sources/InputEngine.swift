@@ -12,10 +12,10 @@ enum InputEngineStatus: String {
 
     var displayName: String {
         switch self {
-        case .fullHardware: return tr(rawValue, "Hardware-level listening (HID + EventTap)")
-        case .hidOnly: return tr(rawValue, "Hardware HID listening (typing and games)")
-        case .eventTapOnly: return tr(rawValue, "Global event listening (EventTap)")
-        case .needsPermission: return tr(rawValue, "Allow Input Monitoring to see the keyboard everywhere")
+        case .fullHardware: return Loc.inputFullHardware
+        case .hidOnly: return Loc.inputHidOnly
+        case .eventTapOnly: return Loc.inputEventTapOnly
+        case .needsPermission: return Loc.inputNeedsPermission
         }
     }
 }
