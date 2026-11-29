@@ -2851,10 +2851,12 @@ int runPresent() {
 // MARK: - Keyboard self-test (run on GitHub Actions by windows/selftest.ps1)
 
 /// `Whisku.exe --keyboard-selftest`: the keyboard drawn from saved pictures must match the keyboard drawn in full,
-/// at most 1 apart per color channel. Every style, labels on and off, 100/125/150/200%, no key lit and keys lit at
-/// several glow levels and in several glow colors, a key that isn't on this small keyboard, every key lit alone,
-/// and two cats in different styles one after the other (Cat Link), first in a fixed order, then shuffled, so a
-/// picture that isn't remade when it should be shows up.
+/// at most 1 apart per color channel. Every style, labels on and off, every Size the app offers (65 to 150%) and
+/// 200%, no key lit and keys lit at several glow levels and in several glow colors, a key that isn't on this small
+/// keyboard, every key lit alone, and two cats in different styles one after the other (Cat Link), first in a fixed
+/// order, then shuffled, so a picture that isn't remade when it should be shows up. Then a walk across the keyboard
+/// (each key lit while the two before it fade), so a lit-keys picture that keeps anything of the frame before shows
+/// up. Fails too if no frame was drawn from saved pictures.
 /// Writes whisku-keyboard-selftest.txt; exit code 0 = pass.
 int runKeyboardSelfTest() {
     Gdiplus::GdiplusStartupInput in;
@@ -2875,11 +2877,12 @@ int runKeyboardSelfTest() {
     std::unordered_map<PhysicalKey, float> all;
     for (const auto& cap : KeyboardLayout::keycaps()) all[cap.key] = 1.0f;
     std::vector<Scene> scenes;
-    for (float scale : { 1.0f, 1.25f, 1.5f, 2.0f }) {
+    const float scales[] = { 0.65f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f };   // the Size setting's values, and 200%
+    for (float scale : scales) {
         for (bool legends : { false, true }) {
             for (int t = 0; t < 3; ++t) {
                 char base[64];
-                snprintf(base, sizeof(base), "%d%% %s labels %s", (int)(scale * 100), themeNames[t], legends ? "on" : "off");
+                snprintf(base, sizeof(base), "%d%% %s labels %s", (int)std::lround(scale * 100), themeNames[t], legends ? "on" : "off");
                 Scene s = { scale, themes[t], legends, EyeColorTheme::NeonChartreuse, {}, std::string(base) + ", no key lit" };
                 scenes.push_back(s);
                 for (float glow : { 1.0f, 0.5f, 0.1f, 0.04f }) {
@@ -2906,11 +2909,11 @@ int runKeyboardSelfTest() {
         }
     }
     // Every key lit alone (the review agent's test found edge differences that only some keys show).
-    for (float scale : { 1.0f, 2.0f }) {
+    for (float scale : scales) {
         for (int t = 0; t < 3; ++t) {
             for (int k = 0; k < (int)PhysicalKey::None; ++k) {
                 char name[96];
-                snprintf(name, sizeof(name), "%d%% %s labels on, key %d lit alone", (int)(scale * 100), themeNames[t], k);
+                snprintf(name, sizeof(name), "%d%% %s labels on, key %d lit alone", (int)std::lround(scale * 100), themeNames[t], k);
                 scenes.push_back({ scale, themes[t], true, EyeColorTheme::NeonChartreuse, { { (PhysicalKey)k, 1.0f } }, name });
             }
         }
@@ -2919,6 +2922,21 @@ int runKeyboardSelfTest() {
     std::mt19937 rng(7);
     std::shuffle(order.begin(), order.end(), rng);
     scenes.insert(scenes.end(), order.begin(), order.end());
+    // The walk: along the keys in order, each lit while the two before it fade, then no key lit.
+    for (float scale : scales) {
+        const auto& caps = KeyboardLayout::keycaps();
+        for (size_t i = 0; i <= caps.size(); ++i) {
+            Scene w = { scale, KeyboardTheme::ClassicMilk, true, EyeColorTheme::NeonChartreuse, {}, "" };
+            if (i < caps.size()) w.lit[caps[i].key] = 1.0f;
+            if (i >= 1 && i - 1 < caps.size()) w.lit[caps[i - 1].key] = 0.6f;
+            if (i >= 2) w.lit[caps[i - 2].key] = 0.25f;
+            if (i == caps.size()) w.lit.clear();
+            char name[96];
+            snprintf(name, sizeof(name), "%d%% walk, step %d", (int)std::lround(scale * 100), (int)i);
+            w.name = name;
+            scenes.push_back(w);
+        }
+    }
 
     auto render = [](const Scene& s, bool saved, std::vector<BYTE>& buf, int& w, int& h) {
         w = (int)std::lround(CatPhysics::CanvasWidth * s.scale);
@@ -2941,6 +2959,7 @@ int runKeyboardSelfTest() {
     };
 
     std::string log = bench::line("Keyboard self-test: %d frames, each drawn in full and from saved pictures", (int)scenes.size());
+    CatRenderer::savedFrames = CatRenderer::litFrames = 0;
     int failed = 0, framesOff = 0, largest = 0;
     long long pixelsOff = 0;
     std::vector<BYTE> full, fromSaved;
@@ -2964,11 +2983,14 @@ int runKeyboardSelfTest() {
         }
     }
     log += bench::line("%d frames differ, %lld pixels in all; largest difference %d", framesOff, pixelsOff, largest);
+    log += bench::line("%lld frames were drawn from saved pictures, %lld of them with lit keys", CatRenderer::savedFrames, CatRenderer::litFrames);
+    const bool used = CatRenderer::savedFrames > 0 && CatRenderer::litFrames > 0;
+    if (!used) log += "FAIL: the saved pictures were never used\n";
     log += failed == 0 ? "PASS: the saved keyboard matches the full drawing within 1 per channel\n"
                        : bench::line("FAIL: %d frames differ by more than 1", failed);
     bench::writeLog(L"whisku-keyboard-selftest.txt", log);
     textcache::shutdownGdiplus(token);
-    return failed == 0 ? 0 : 1;
+    return failed == 0 && used ? 0 : 1;
 }
 
 // MARK: - Text self-test (run on GitHub Actions by windows/selftest.ps1)

@@ -24,8 +24,11 @@ enum class CatHitZone {
 class CatRenderer {
 public:
     static constexpr float RadToDeg = 57.2957795f;
-    /// Off only in `--keyboard-selftest`, for its reference frames: then the keyboard is drawn in full every frame.
+    /// Off for reference frames (`--keyboard-selftest`) and the benchmark's "before" frames: then the keyboard is drawn in
+    /// full every frame.
     static inline bool useSavedKeyboard = true;
+    /// How many frames were drawn from saved pictures, and how many of them with lit keys (for the self-test).
+    static inline long long savedFrames = 0, litFrames = 0;
 
     static CatHitZone hitTest(Pt p, const CatPhysics& physics) {
         float cx = CatPhysics::SeatAnchor.x + physics.bodyShiftX.value;
@@ -358,7 +361,10 @@ private:
         bool showLegends;
         PixelGrid grid;
         Picture picture;
+        Picture body;                      // the keyboard's body without its keys, the same size
+        mutable std::vector<BYTE> lit;     // where lit keys are drawn over a copy of `body`, kept between frames
     };
+
 
     /// The newest first. Two cats (Cat Link) each use their own; a few more cover a style or size change.
     static std::vector<SavedKeyboard>& savedKeyboards() {
@@ -388,6 +394,7 @@ private:
             if (it != keyGlow.end()) areas.push_back(deviceArea(cap, it->second, grid));
         }
         areas = disjoint(areas);
+        ++savedFrames;
         if (areas.empty()) {
             paste(g, saved->picture, nullptr, nullptr);
             // Glow for keys with no key on this small keyboard (fn, `, right Control).
@@ -396,14 +403,20 @@ private:
         }
 
         // The lit keys, drawn as usual on a picture exactly like the saved one (same pixels, same size): a clip,
-        // or a picture's own border, changes how edges near it are smoothed. Keys that can't reach the areas
-        // are skipped.
-        Picture lit = makePicture(g, grid, saved->picture.rect, [&](Graphics& pg) {
-            drawKeyboardLive(pg, keyGlow, theme, eyeTheme, showLegends, &areas, &grid, false);
+        // or a picture's own border, changes how edges near it are smoothed. They are drawn over a fresh copy of
+        // the keyboard's body (every pixel replaced, so nothing of the last frame is left), which gives the same
+        // pixels as drawing the whole keyboard again. Keys that can't reach the areas are skipped.
+        ++litFrames;
+        Picture lit;
+        lit.rect = saved->body.rect;
+        lit.pixels.swap(saved->lit);
+        lit.pixels.assign(saved->body.pixels.begin(), saved->body.pixels.end());
+        drawOnto(g, grid, lit, [&](Graphics& pg) {
+            drawKeyboardLive(pg, keyGlow, theme, eyeTheme, showLegends, &areas, &grid, false, false);
         });
-        if (lit.pixels.empty()) { drawKeyboardLive(g, keyGlow, theme, eyeTheme, showLegends); return; }
         paste(g, saved->picture, nullptr, &areas);   // everywhere but the areas
         paste(g, lit, &areas, nullptr);              // only the areas
+        lit.pixels.swap(saved->lit);                  // keep the memory for the next frame
         drawKeyHalos(g, keyGlow, eyeTheme);
     }
 
@@ -421,11 +434,16 @@ private:
         Pt bl = KeyboardLayout::screenQuadPoint(-0.016f, 1.04f), br = KeyboardLayout::screenQuadPoint(1.016f, 1.04f);
         float x0 = std::min({ tl.x, tr.x, bl.x, br.x }) - 2, x1 = std::max({ tl.x, tr.x, bl.x, br.x }) + 2;
         float y0 = std::min({ tl.y, tr.y, bl.y, br.y }) - 2, y1 = std::max({ tl.y, tr.y, bl.y, br.y }) + 4.5f + 3.0f + 4.0f;
-        Picture picture = makePicture(g, grid, grid.cover(x0, y0, x1, y1), [&](Gdiplus::Graphics& pg) {
+        const PixelRect rect = grid.cover(x0, y0, x1, y1);
+        Picture picture = makePicture(g, grid, rect, [&](Gdiplus::Graphics& pg) {
             drawKeyboardLive(pg, {}, theme, EyeColorTheme::NeonChartreuse, showLegends);
         });
-        if (picture.pixels.empty()) return nullptr;
-        saved.insert(saved.begin(), SavedKeyboard{ theme, showLegends, grid, std::move(picture) });
+        const std::vector<PixelRect> noArea;   // no key can reach it, so only the body is drawn
+        Picture body = makePicture(g, grid, rect, [&](Gdiplus::Graphics& pg) {
+            drawKeyboardLive(pg, {}, theme, EyeColorTheme::NeonChartreuse, false, &noArea, &grid, false);
+        });
+        if (picture.pixels.empty() || body.pixels.empty()) return nullptr;
+        saved.insert(saved.begin(), SavedKeyboard{ theme, showLegends, grid, std::move(picture), std::move(body), {} });
         if (saved.size() > 4) saved.pop_back();
         return &saved[0];
     }
@@ -433,25 +451,29 @@ private:
     /// Draws into a new picture covering `rect` (device pixels) with the destination's pixel grid and settings.
     template <typename Draw>
     static Picture makePicture(Gdiplus::Graphics& g, const PixelGrid& grid, PixelRect rect, Draw draw) {
-        using namespace Gdiplus;
         Picture p;
         if (rect.empty() || (long long)rect.w * rect.h > 4096LL * 4096LL) return p;
         p.rect = rect;
         p.pixels.assign((size_t)rect.w * rect.h * 4, 0);
-        {
-            Bitmap bmp(rect.w, rect.h, rect.w * 4, PixelFormat32bppPARGB, p.pixels.data());
-            Graphics pg(&bmp);
-            pg.SetSmoothingMode(g.GetSmoothingMode());
-            pg.SetPixelOffsetMode(g.GetPixelOffsetMode());
-            pg.SetTextRenderingHint(g.GetTextRenderingHint());
-            pg.SetCompositingQuality(g.GetCompositingQuality());
-            pg.SetInterpolationMode(g.GetInterpolationMode());
-            Matrix m(grid.sx, 0.0f, 0.0f, grid.sy, grid.dx - rect.x, grid.dy - rect.y);
-            pg.SetTransform(&m);
-            draw(pg);
-            pg.Flush(FlushIntentionSync);
-        }
+        drawOnto(g, grid, p, draw);
         return p;
+    }
+
+    /// Draws over a picture's pixels with the destination's pixel grid and settings.
+    template <typename Draw>
+    static void drawOnto(Gdiplus::Graphics& g, const PixelGrid& grid, Picture& p, Draw draw) {
+        using namespace Gdiplus;
+        Bitmap bmp(p.rect.w, p.rect.h, p.rect.w * 4, PixelFormat32bppPARGB, p.pixels.data());
+        Graphics pg(&bmp);
+        pg.SetSmoothingMode(g.GetSmoothingMode());
+        pg.SetPixelOffsetMode(g.GetPixelOffsetMode());
+        pg.SetTextRenderingHint(g.GetTextRenderingHint());
+        pg.SetCompositingQuality(g.GetCompositingQuality());
+        pg.SetInterpolationMode(g.GetInterpolationMode());
+        Matrix m(grid.sx, 0.0f, 0.0f, grid.sy, grid.dx - p.rect.x, grid.dy - p.rect.y);
+        pg.SetTransform(&m);
+        draw(pg);
+        pg.Flush(FlushIntentionSync);
     }
 
     /// Pastes a picture pixel for pixel: only inside `only`, or everywhere but `except` (device pixels).
@@ -519,7 +541,7 @@ private:
     /// reach those areas (device pixels) are left out.
     static void drawKeyboardLive(Gdiplus::Graphics& g, const std::unordered_map<PhysicalKey, float>& keyGlow, KeyboardTheme theme,
                                  EyeColorTheme eyeTheme, bool showLegends, const std::vector<PixelRect>* onlyNear = nullptr,
-                                 const PixelGrid* grid = nullptr, bool halos = true) {
+                                 const PixelGrid* grid = nullptr, bool halos = true, bool body = true) {
         using namespace Gdiplus;
         Pt tl = KeyboardLayout::screenQuadPoint(-0.012f, -0.04f);
         Pt tr = KeyboardLayout::screenQuadPoint(1.012f, -0.04f);
@@ -527,8 +549,8 @@ private:
         Pt br = KeyboardLayout::screenQuadPoint(1.016f, 1.04f);
         constexpr float depth = 4.5f;
 
-        // Shadow
-        {
+        // Shadow (with `body` false, the body is already there: see drawKeyboard)
+        if (body) {
             GraphicsPath sp;
             addQuadPoly(sp, {tl.x, tl.y + depth + 2}, {tr.x, tr.y + depth + 2},
                             {br.x, br.y + depth + 3}, {bl.x, bl.y + depth + 3});
@@ -548,7 +570,7 @@ private:
             keyCol = Color(255, 247, 246, 240); borderCol = Color(190, 199, 196, 189); accentCol = Color(255, 247, 179, 41);
         }
 
-        {
+        if (body) {
             GraphicsPath lp;
             addQuadPoly(lp, {tl.x, tl.y + depth}, {tr.x, tr.y + depth}, {br.x, br.y + depth}, {bl.x, bl.y + depth});
             SolidBrush bb(baseCol);
@@ -556,7 +578,7 @@ private:
             g.FillPath(&bb, &lp);
             g.DrawPath(&bp, &lp);
         }
-        {
+        if (body) {
             GraphicsPath tp;
             addQuadPoly(tp, tl, tr, br, bl);
             SolidBrush db(deckCol);
