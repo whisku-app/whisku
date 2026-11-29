@@ -1244,8 +1244,8 @@ private:
     void applyIdleLifePaws() {
         if (isEarbudGesture()) return;
         if (stretchLevel > 0.001f && !leftPawTyping && !rightPawTyping) {
-            auto reach = [&](Pt rest, Pt far) {
-                return Pt{ rest.x + (far.x - rest.x) * stretchLevel, rest.y + (far.y - rest.y) * stretchLevel };
+            auto reach = [&](Pt rest, Pt stretched) {   // (not "far": windows.h defines it as a macro)
+                return Pt{ rest.x + (stretched.x - rest.x) * stretchLevel, rest.y + (stretched.y - rest.y) * stretchLevel };
             };
             leftPaw.setTarget(reach(LeftPawRest, { 147.0f, 262.0f }));
             rightPaw.setTarget(reach(RightPawRest, { 221.0f, 262.0f }));
