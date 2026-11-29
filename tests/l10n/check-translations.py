@@ -40,15 +40,19 @@ TOKEN = re.compile(r'(?:Ctrl|Alt|Shift|⌥|⌘)(?:\s*\+\s*[A-Za-z]+)+'      # ke
                    r'|https?://\S+')
 
 # Characters that exist only in Simplified Chinese (their Traditional forms differ). Only common UI ones;
-# ambiguous characters that are also valid Traditional (系, 准, 里, 只, 台, 干, 面 …) are left out.
+# ambiguous characters that are also valid Traditional (系, 准, 里, 只, 台, 干, 面, 制 …) are left out.
+# 后 几 据 种 适 术 价 stay: they are Traditional only in rare words (listed in TRADITIONAL_WORDS when needed), and
+# in UI text they almost always mean a Simplified form slipped in (後, 幾, 據, 種, 適, 術, 價).
 SIMPLIFIED_ONLY = set(
-    '这们设键连线开关时钟发现认个为会对后动显应务载检页标盘复制请输码击离还没从让给听说话过进选择语画声览题颜肤头实么样机'
+    '这们设键连线开关时钟发现认个为会对后动显应务载检页标盘复请输码击离还没从让给听说话过进选择语画声览题颜肤头实么样机'
     '电脑转换戏总优价传伤体侧储儿兴养写军决况净凉减几创删别剧办劳势区医华协单卖压厌县参双变叠号吗启员响团园围国图圆场坏块'
     '执扩扫扬扰抢护报担拟拥拦择挂挡挤挥损换据摄摆摇数无旧显暂术杀杂权条来极构枪标栏树档梦检楼横欢毁毕气汇汤沟泽洁浅测浏'
     '浓满滚灭灯灵热烦烧爱状独猎猫环现电画疗盖监盘矿础确种积称稳穷竞笔签简类紧红约级纪纯纸练组细终经结络绝统继续维绿缓编'
     '缩网罗职联肤脑脚脱艺节药获营虑虽补装见规视觉触计订讨训议讯记讲许论访证评识诉词译试该详误说读课谁调谈谢贝负财责败货'
     '质购费赏赛赞赶趋跃踪车轨轮软轻较辅辆辑输边达过运远违迟适递逻遗邮释针钢钥钮钱铁铃银链销锁错锅镜长门闭问闲间闻阅队阶'
     '际陆险随隐难静须顶项顺预领频额风飞饭饮马驱验鱼鲜鸟鸡黄齐龙')
+# Traditional words that use one of those characters correctly.
+TRADITIONAL_WORDS = ('皇后', '茶几', '拮据')
 
 # English term → agreed translation per language (GLOSSARY.md). Matched case-insensitively in the English text.
 GLOSSARY = {
@@ -145,7 +149,10 @@ def check():
                                   f'{edges(en_forms.get(form, en_text))!r}')
                 # Simplified characters in Traditional Chinese.
                 if lang == 'zh-Hant':
-                    bad = sorted({ch for ch in text if ch in SIMPLIFIED_ONLY})
+                    plain = text
+                    for word in TRADITIONAL_WORDS:
+                        plain = plain.replace(word, '')
+                    bad = sorted({ch for ch in plain if ch in SIMPLIFIED_ONLY})
                     if bad:
                         errors.append(f'{where}: Simplified characters {"".join(bad)} in "{text[:40]}"')
                 # Warnings.
