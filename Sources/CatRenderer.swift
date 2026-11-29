@@ -288,6 +288,202 @@ enum CatRenderer {
         eyeTheme: EyeColorTheme,
         showLegends: Bool
     ) {
+        // The keyboard rarely changes, so a saved picture of it is pasted. With no key lit (most frames: awake and
+        // asleep), that is all. While keys are lit, small areas around them are drawn as usual into a second
+        // picture and pasted over the first, so the result is the same as drawing everything.
+        let keyGlow = physics.keyGlow
+        guard let grid = PixelGrid(of: ctx), let saved = savedKeyboard(on: grid, theme: theme, showLegends: showLegends) else {
+            drawKeyboardLive(in: ctx, keyGlow: keyGlow, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends)
+            return
+        }
+        var areas: [CGRect] = []   // device pixels
+        for cap in KeyboardLayout.keycaps {
+            if let glow = keyGlow[cap.key] { areas.append(deviceArea(of: cap, glow: glow, toDevice: grid.toDevice)) }
+        }
+        areas = disjoint(areas)
+        // Drawn without a clip and a little larger than needed: a clip, or a picture's own border, changes how
+        // edges right next to it are smoothed.
+        let box = areas.dropFirst().reduce(areas.first ?? .null) { $0.union($1) }.insetBy(dx: -4, dy: -4)
+        let litKeys = areas.isEmpty ? nil : picture(on: grid, covering: box) { picture in
+            drawKeyboardLive(in: picture, keyGlow: keyGlow, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends,
+                             onlyNear: areas, toDevice: grid.toDevice, halos: false)
+        }
+        if !areas.isEmpty && litKeys == nil {
+            drawKeyboardLive(in: ctx, keyGlow: keyGlow, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends)
+            return
+        }
+        paste(saved.image, at: saved.deviceRect, in: ctx, toDevice: grid.toDevice) { device in
+            if !areas.isEmpty {
+                device.addRect(saved.deviceRect)
+                for area in areas { device.addRect(area) }
+                device.clip(using: .evenOdd)
+            }
+        }
+        if let litKeys {
+            paste(litKeys, at: box, in: ctx, toDevice: grid.toDevice) { $0.clip(to: areas) }
+            drawKeyHalos(in: ctx, keyGlow: keyGlow, color: eyeTheme.glowColor)
+        }
+    }
+
+    /// A key's corners, pressed down by `glow` (fully lit keys sink 1.9 points).
+    private static func keyQuad(_ cap: VisualKeycap, glow: CGFloat) -> (tl: CGPoint, tr: CGPoint, br: CGPoint, bl: CGPoint) {
+        let padU: CGFloat = 0.0028
+        let padV: CGFloat = 0.014
+        // 180° rotated to face the cat: su = 1 - u, sv = 1 - v
+        let su0 = (1.0 - (cap.xUnits + cap.widthUnits)) + padU
+        let su1 = (1.0 - cap.xUnits) - padU
+        let sv0 = (1.0 - CGFloat(cap.row + 1) / 5.0) + padV
+        let sv1 = (1.0 - CGFloat(cap.row) / 5.0) - padV
+        let pressDy = glow * 1.9
+        return (offsetY(KeyboardLayout.screenQuadPoint(su: su0, sv: sv0), pressDy),
+                offsetY(KeyboardLayout.screenQuadPoint(su: su1, sv: sv0), pressDy),
+                offsetY(KeyboardLayout.screenQuadPoint(su: su1, sv: sv1), pressDy),
+                offsetY(KeyboardLayout.screenQuadPoint(su: su0, sv: sv1), pressDy))
+    }
+
+    /// The device pixels a key can touch, resting or pressed by `glow`: its corners, its border and smoothing.
+    private static func deviceArea(of cap: VisualKeycap, glow: CGFloat, toDevice: CGAffineTransform) -> CGRect {
+        let up = keyQuad(cap, glow: 0), down = keyQuad(cap, glow: glow)
+        let xs = [up.tl.x, up.tr.x, up.br.x, up.bl.x, down.tl.x, down.tr.x, down.br.x, down.bl.x]
+        let ys = [up.tl.y, up.tr.y, up.br.y, up.bl.y, down.tl.y, down.tr.y, down.br.y, down.bl.y]
+        let points = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+        return points.insetBy(dx: -1.5, dy: -1.5).applying(toDevice).integral
+    }
+
+    /// The same pixels as `rects`, as rectangles that don't overlap (overlapping ones are joined).
+    private static func disjoint(_ rects: [CGRect]) -> [CGRect] {
+        var result: [CGRect] = []
+        for var r in rects {
+            var i = 0
+            while i < result.count {
+                if result[i].intersects(r) { r = r.union(result.remove(at: i)); i = 0 } else { i += 1 }
+            }
+            result.append(r)
+        }
+        return result
+    }
+
+    /// The keyboard and its shadow, in canvas points (lit keys' halos reach further, but they're never saved).
+    private static let keyboardBounds: CGRect = {
+        let tl = KeyboardLayout.screenQuadPoint(su: -0.016, sv: -0.04)
+        let tr = KeyboardLayout.screenQuadPoint(su: 1.016, sv: -0.04)
+        let bl = KeyboardLayout.screenQuadPoint(su: -0.016, sv: 1.04)
+        let br = KeyboardLayout.screenQuadPoint(su: 1.016, sv: 1.04)
+        let xs = [tl.x, tr.x, bl.x, br.x], ys = [tl.y, tr.y, bl.y, br.y]
+        // The case's lower lip and the shadow under it reach 4.5 + 3 points below the deck; 2 more for smoothing.
+        return CGRect(x: xs.min()! - 2, y: ys.min()! - 2, width: xs.max()! - xs.min()! + 4,
+                      height: ys.max()! - ys.min()! + 4.5 + 3 + 4)
+    }()
+
+    /// How a context turns drawing into pixels: pictures made the same way paste back pixel for pixel.
+    private struct PixelGrid: Equatable {
+        let toDevice: CGAffineTransform
+        let space: CGColorSpace
+        let bitmapInfo: UInt32
+        let bitsPerComponent: Int
+
+        /// Nil when the drawing is rotated or skewed (then nothing is saved).
+        init?(of ctx: CGContext) {
+            toDevice = ctx.userSpaceToDeviceSpaceTransform
+            guard toDevice.b == 0, toDevice.c == 0, toDevice.a != 0, toDevice.d != 0 else { return nil }
+            // Drawn into a window (no color space here), pictures are sRGB; into a bitmap, exactly its format.
+            let isBitmap = ctx.colorSpace != nil && ctx.bitmapInfo.rawValue != 0
+            space = ctx.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+            bitmapInfo = isBitmap ? ctx.bitmapInfo.rawValue
+                                  : CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            bitsPerComponent = isBitmap ? ctx.bitsPerComponent : 8
+        }
+    }
+
+    /// A saved picture of the resting keyboard: valid for one style, label setting and pixel grid.
+    private struct SavedKeyboard {
+        let theme: KeyboardTheme
+        let showLegends: Bool
+        let grid: PixelGrid
+        let image: CGImage
+        let deviceRect: CGRect
+    }
+
+    /// The newest first. Two cats (Cat Link) each use their own; a few more cover a style or size change.
+    private static var savedKeyboards: [SavedKeyboard] = []
+
+    /// The saved picture of the resting keyboard on `grid` (made first if needed); nil if it can't be made.
+    private static func savedKeyboard(on grid: PixelGrid, theme: KeyboardTheme, showLegends: Bool) -> SavedKeyboard? {
+        let saved: SavedKeyboard
+        if let i = savedKeyboards.firstIndex(where: { $0.theme == theme && $0.showLegends == showLegends && $0.grid == grid }) {
+            saved = savedKeyboards.remove(at: i)
+        } else {
+            let deviceRect = keyboardBounds.applying(grid.toDevice).integral
+            guard let image = picture(on: grid, covering: deviceRect, draw: { picture in
+                drawKeyboardLive(in: picture, keyGlow: [:], theme: theme, eyeTheme: .neonChartreuse, showLegends: showLegends)
+            }) else { return nil }
+            saved = SavedKeyboard(theme: theme, showLegends: showLegends, grid: grid, image: image, deviceRect: deviceRect)
+        }
+        savedKeyboards.insert(saved, at: 0)
+        if savedKeyboards.count > 4 { savedKeyboards.removeLast() }
+        return saved
+    }
+
+    /// Draws into a new picture of `deviceRect` (device pixels) on `grid`, the right way up, so every edge is
+    /// smoothed exactly as when drawn straight into the destination.
+    private static func picture(on grid: PixelGrid, covering deviceRect: CGRect, draw: (CGContext) -> Void) -> CGImage? {
+        guard !deviceRect.isEmpty, deviceRect.width * deviceRect.height <= 4096 * 4096,
+              let picture = CGContext(data: nil, width: Int(deviceRect.width), height: Int(deviceRect.height),
+                                      bitsPerComponent: grid.bitsPerComponent, bytesPerRow: 0, space: grid.space,
+                                      bitmapInfo: grid.bitmapInfo)
+        else { return nil }
+        let wanted = grid.toDevice.concatenating(CGAffineTransform(translationX: -deviceRect.minX, y: -deviceRect.minY))
+        picture.concatenate(wanted.concatenating(picture.userSpaceToDeviceSpaceTransform.inverted()))
+        picture.setAllowsAntialiasing(true)
+        picture.setShouldAntialias(true)
+        draw(picture)
+        return picture.makeImage()
+    }
+
+    /// Pastes a picture pixel for pixel at `deviceRect`; `clip` may limit it (in device pixels).
+    private static func paste(_ image: CGImage, at deviceRect: CGRect, in ctx: CGContext, toDevice: CGAffineTransform,
+                              clip: (CGContext) -> Void) {
+        ctx.saveGState()
+        ctx.concatenate(toDevice.inverted())   // device pixels
+        clip(ctx)
+        // A picture's first row is its device row 0, but an image is drawn with its first row at the rectangle's
+        // top (largest y), so flip it to keep each row where it was drawn.
+        ctx.concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: deviceRect.minY + deviceRect.maxY))
+        ctx.interpolationQuality = .none
+        ctx.draw(image, in: deviceRect)
+        ctx.restoreGState()
+    }
+
+    /// Key labels never change (they don't follow the input source or the language), so each is laid out once.
+    private static var keyLegends: [String: (text: NSAttributedString, size: CGSize)] = [:]
+
+    private static func keyLegend(_ legend: String, darkText: Bool) -> (text: NSAttributedString, size: CGSize) {
+        let cacheKey = darkText ? "d" + legend : "l" + legend
+        if let cached = keyLegends[cacheKey] { return cached }
+        let textColor = darkText ? NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.16, alpha: 0.78)
+                                 : NSColor(calibratedRed: 0.88, green: 0.90, blue: 0.92, alpha: 0.82)
+        let fontSize: CGFloat = legend.count <= 1 ? 5.2 : 4.2
+        let text = NSAttributedString(string: legend, attributes: [
+            .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
+            .foregroundColor: textColor,
+        ])
+        let laidOut = (text: text, size: text.size())
+        keyLegends[cacheKey] = laidOut
+        return laidOut
+    }
+
+    /// Draws the whole keyboard, with `keyGlow` lighting (and pressing down) keys. With `onlyNear` (device pixels,
+    /// clipped by the caller), keys that can't reach those areas are left out.
+    private static func drawKeyboardLive(
+        in ctx: CGContext,
+        keyGlow: [PhysicalKey: CGFloat],
+        theme: KeyboardTheme,
+        eyeTheme: EyeColorTheme,
+        showLegends: Bool,
+        onlyNear areas: [CGRect]? = nil,
+        toDevice: CGAffineTransform = .identity,
+        halos: Bool = true
+    ) {
         let tl = KeyboardLayout.screenQuadPoint(su: -0.012, sv: -0.04)
         let tr = KeyboardLayout.screenQuadPoint(su: 1.012, sv: -0.04)
         let bl = KeyboardLayout.screenQuadPoint(su: -0.016, sv: 1.04)
@@ -354,23 +550,15 @@ enum CatRenderer {
         ctx.fillPath()
 
         // Individual keycaps — tight clean mechanical spacing matching the reference video
-        let padU: CGFloat = 0.0028
-        let padV: CGFloat = 0.014
         let glowBaseColor = eyeTheme.glowColor
 
         for cap in KeyboardLayout.keycaps {
-            let glow = physics.keyGlow[cap.key] ?? 0
-            // 180° rotated to face the cat: su = 1 - u, sv = 1 - v
-            let su0 = (1.0 - (cap.xUnits + cap.widthUnits)) + padU
-            let su1 = (1.0 - cap.xUnits) - padU
-            let sv0 = (1.0 - CGFloat(cap.row + 1) / 5.0) + padV
-            let sv1 = (1.0 - CGFloat(cap.row) / 5.0) - padV
-
+            let glow = keyGlow[cap.key] ?? 0
+            if let areas, !areas.contains(where: { $0.intersects(deviceArea(of: cap, glow: glow, toDevice: toDevice)) }) {
+                continue
+            }
+            let (kTL, kTR, kBR, kBL) = keyQuad(cap, glow: glow)
             let pressDy = glow * 1.9
-            let kTL = offsetY(KeyboardLayout.screenQuadPoint(su: su0, sv: sv0), pressDy)
-            let kTR = offsetY(KeyboardLayout.screenQuadPoint(su: su1, sv: sv0), pressDy)
-            let kBR = offsetY(KeyboardLayout.screenQuadPoint(su: su1, sv: sv1), pressDy)
-            let kBL = offsetY(KeyboardLayout.screenQuadPoint(su: su0, sv: sv1), pressDy)
 
             let kPath = roundedQuadPath(tl: kTL, tr: kTR, br: kBR, bl: kBL, radius: 1.6)
 
@@ -398,23 +586,15 @@ enum CatRenderer {
                         // The spacebar sits right under the cat: its legs hide the middle, and an
                         // unlabeled visible end looked like an odd blank patch beside the cat.
                         // Label the end that stays visible instead.
+                        let su0 = (1.0 - (cap.xUnits + cap.widthUnits)) + 0.0028
+                        let su1 = (1.0 - cap.xUnits) - 0.0028
+                        let sv0 = (1.0 - CGFloat(cap.row + 1) / 5.0) + 0.014
+                        let sv1 = (1.0 - CGFloat(cap.row) / 5.0) - 0.014
                         let sp = KeyboardLayout.screenQuadPoint(su: su0 + (su1 - su0) * 0.82, sv: (sv0 + sv1) * 0.5)
                         cx = sp.x
                         cy = sp.y + pressDy
                     }
-                    let textColor: NSColor
-                    if cap.isAmberAccent || theme != .midnightHacker {
-                        textColor = NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.16, alpha: 0.78)
-                    } else {
-                        textColor = NSColor(calibratedRed: 0.88, green: 0.90, blue: 0.92, alpha: 0.82)
-                    }
-                    let fontSize: CGFloat = legend.count <= 1 ? 5.2 : 4.2
-                    let attrs: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-                        .foregroundColor: textColor
-                    ]
-                    let str = NSAttributedString(string: legend, attributes: attrs)
-                    let sz = str.size()
+                    let (str, sz) = keyLegend(legend, darkText: cap.isAmberAccent || theme != .midnightHacker)
                     ctx.saveGState()
                     ctx.translateBy(x: cx, y: cy)
                     // Keyboard faces the cat (180°), so legends read upright from the cat's seat.
@@ -428,8 +608,12 @@ enum CatRenderer {
             }
         }
 
-        // Signature soft chartreuse backlit glow halos on active keys!
-        for (key, glow) in physics.keyGlow where glow > 0.05 {
+        if halos { drawKeyHalos(in: ctx, keyGlow: keyGlow, color: glowBaseColor) }
+    }
+
+    /// Signature soft chartreuse backlit glow halos on active keys!
+    private static func drawKeyHalos(in ctx: CGContext, keyGlow: [PhysicalKey: CGFloat], color glowBaseColor: NSColor) {
+        for (key, glow) in keyGlow where glow > 0.05 {
             let center = KeyboardLayout.canvasPoint(for: key)
             drawRadialGlow(
                 in: ctx,
