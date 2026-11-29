@@ -276,11 +276,26 @@ final class BreakReminderCenter {
         Loc.breakTitle(spokenDuration(worked)) + " ☕"
     }
 
-    /// The title font, smaller if a long text would not fit on the canvas.
-    private static func titleFont(for title: String) -> NSFont {
-        let width = (title as NSString).size(withAttributes: [.font: titleFont]).width
+    private static var shrunkTitleFonts: [String: NSFont] = [:]
+
+    /// The title, in a smaller font if a long text would not fit on the canvas.
+    private static func titleLine(_ title: String) -> CatRenderer.TextLine {
+        let full = CatRenderer.TextLine.cached(title, font: titleFont, color: titleInk)
         let room = CatPhysics.canvasSize.width - 8 - 24
-        return width <= room ? titleFont : NSFont.systemFont(ofSize: 12 * room / width, weight: .semibold)
+        if full.size.width <= room { return full }
+        if shrunkTitleFonts[title] == nil {
+            if shrunkTitleFonts.count >= 64 { shrunkTitleFonts.removeAll() }
+            shrunkTitleFonts[title] = NSFont.systemFont(ofSize: 12 * room / full.size.width, weight: .semibold)
+        }
+        return CatRenderer.TextLine.cached(title, font: shrunkTitleFonts[title]!, color: titleInk)
+    }
+
+    private static func buttonLine(_ button: BreakReminderLogic.Button) -> CatRenderer.TextLine {
+        CatRenderer.TextLine.cached(label(button), font: buttonFont, color: button == .ok ? okInk : otherInk)
+    }
+
+    private static func pillLine(_ text: String) -> CatRenderer.TextLine {
+        CatRenderer.TextLine.cached(text, font: ClaudeAlertCenter.font, color: titleInk)
     }
 
     private static func label(_ button: BreakReminderLogic.Button) -> String {
@@ -307,8 +322,8 @@ final class BreakReminderCenter {
 
     private func layout(_ bubble: Bubble) -> Layout {
         let title = Self.title(worked: bubble.worked)
-        let titleW = (title as NSString).size(withAttributes: [.font: Self.titleFont(for: title)]).width
-        let widths = bubble.buttons.map { (Self.label($0) as NSString).size(withAttributes: [.font: Self.buttonFont]).width + 20 }
+        let titleW = Self.titleLine(title).size.width
+        let widths = bubble.buttons.map { Self.buttonLine($0).size.width + 20 }
         let gap: CGFloat = 6
         let buttonsW = widths.reduce(0, +) + gap * CGFloat(widths.count - 1)
         let w = min(CatPhysics.canvasSize.width - 8, max(titleW, buttonsW) + 24)
@@ -326,7 +341,7 @@ final class BreakReminderCenter {
 
     private func ackRect() -> CGRect {
         let text = Loc.enjoyYourBreak
-        let w = (text as NSString).size(withAttributes: [.font: ClaudeAlertCenter.font]).width + 22
+        let w = Self.pillLine(text).size.width + 22
         return CGRect(x: CatPhysics.seatAnchor.x - w / 2, y: ClaudeAlertCenter.newestBubbleY, width: w, height: 21)
     }
 
@@ -372,22 +387,15 @@ final class BreakReminderCenter {
         ctx.fillPath()
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
 
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        let title = Self.title(worked: bubble.worked)
-        NSAttributedString(string: title,
-                           attributes: [.font: Self.titleFont(for: title), .foregroundColor: Self.titleInk]).draw(at: l.titleOrigin)
+        Self.titleLine(Self.title(worked: bubble.worked)).draw(at: l.titleOrigin, in: ctx)
         for (button, rect) in l.buttons {
             let isOK = button == .ok
             ctx.setFillColor((isOK ? Self.okFill : Self.otherFill).cgColor)
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
             ctx.fillPath()
-            let text = NSAttributedString(string: Self.label(button),
-                                          attributes: [.font: Self.buttonFont, .foregroundColor: isOK ? Self.okInk : Self.otherInk])
-            let size = text.size()
-            text.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
+            let text = Self.buttonLine(button)
+            text.draw(at: CGPoint(x: rect.midX - text.size.width / 2, y: rect.midY - text.size.height / 2), in: ctx)
         }
-        NSGraphicsContext.restoreGraphicsState()
         ctx.restoreGState()
     }
 
@@ -407,11 +415,8 @@ final class BreakReminderCenter {
         ctx.closePath()
         ctx.fillPath()
         ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        let s = NSAttributedString(string: text, attributes: [.font: ClaudeAlertCenter.font, .foregroundColor: Self.titleInk])
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        s.draw(at: CGPoint(x: r.minX + 11, y: r.minY + (r.height - s.size().height) / 2))
-        NSGraphicsContext.restoreGraphicsState()
+        let s = Self.pillLine(text)
+        s.draw(at: CGPoint(x: r.minX + 11, y: r.minY + (r.height - s.size.height) / 2), in: ctx)
         ctx.restoreGState()
     }
 

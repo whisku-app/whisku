@@ -454,22 +454,77 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
-    /// Key labels never change (they don't follow the input source or the language), so each is laid out once.
-    private static var keyLegends: [String: (text: NSAttributedString, size: CGSize)] = [:]
+    // MARK: - Text laid out once
 
-    private static func keyLegend(_ legend: String, darkText: Bool) -> (text: NSAttributedString, size: CGSize) {
-        let cacheKey = darkText ? "d" + legend : "l" + legend
-        if let cached = keyLegends[cacheKey] { return cached }
-        let textColor = darkText ? NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.16, alpha: 0.78)
-                                 : NSColor(calibratedRed: 0.88, green: 0.90, blue: 0.92, alpha: 0.82)
-        let fontSize: CGFloat = legend.count <= 1 ? 5.2 : 4.2
-        let text = NSAttributedString(string: legend, attributes: [
-            .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-            .foregroundColor: textColor,
-        ])
-        let laidOut = (text: text, size: text.size())
-        keyLegends[cacheKey] = laidOut
-        return laidOut
+    /// One line of text, laid out once and then drawn as often as needed. It draws exactly what
+    /// `NSAttributedString.draw(at:)` draws into a flipped context (the same Core Text line, with the baseline at
+    /// the font's ascender rounded to a whole point and subpixel glyph positions on), and `size` equals `size()`.
+    final class TextLine {
+        let size: CGSize
+        private let line: CTLine
+        private let baseline: CGFloat
+        private let string: NSAttributedString
+        /// Color emoji are small pictures, and `NSAttributedString.draw` places them slightly differently from
+        /// `CTLineDraw` between whole pixels, so lines with them are still drawn the AppKit way.
+        private let hasColorGlyphs: Bool
+
+        private init(_ text: String, font: NSFont, color: NSColor) {
+            string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+            size = string.size()
+            line = CTLineCreateWithAttributedString(string)
+            // AppKit puts the baseline at the given font's ascender, rounded, even where a fallback font with
+            // other metrics draws the text (Korean, Thai, ...).
+            baseline = font.ascender.rounded()
+            hasColorGlyphs = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).contains { run in
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                guard let runFont = attributes[kCTFontAttributeName] else { return false }
+                return CTFontGetSymbolicTraits(runFont as! CTFont).contains(.traitColorGlyphs)
+            }
+        }
+
+        private struct Key: Hashable { let text: String; let font: NSFont; let color: NSColor }
+        private static var cache: [Key: TextLine] = [:]
+
+        /// The laid-out line for this text, font and color. Up to 1024 are kept; then the cache starts over.
+        static func cached(_ text: String, font: NSFont, color: NSColor) -> TextLine {
+            let key = Key(text: text, font: font, color: color)
+            if let line = cache[key] { return line }
+            if cache.count >= 1024 { cache.removeAll() }
+            let line = TextLine(text, font: font, color: color)
+            cache[key] = line
+            return line
+        }
+
+        /// Draws the line with its top-left corner at `origin`, in a context whose y axis points down.
+        func draw(at origin: CGPoint, in ctx: CGContext) {
+            if hasColorGlyphs {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+                string.draw(at: origin)
+                NSGraphicsContext.restoreGraphicsState()
+                return
+            }
+            ctx.saveGState()
+            ctx.setShouldSubpixelPositionFonts(true)
+            ctx.setShouldSubpixelQuantizeFonts(true)
+            let textMatrix = ctx.textMatrix   // not part of the graphics state
+            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            ctx.textPosition = CGPoint(x: origin.x, y: origin.y + baseline)
+            CTLineDraw(line, ctx)
+            ctx.textMatrix = textMatrix
+            ctx.restoreGState()
+        }
+    }
+
+    private static let legendFont = NSFont.systemFont(ofSize: 5.2, weight: .semibold)
+    private static let longLegendFont = NSFont.systemFont(ofSize: 4.2, weight: .semibold)
+    private static let darkLegendColor = NSColor(calibratedRed: 0.14, green: 0.14, blue: 0.16, alpha: 0.78)
+    private static let lightLegendColor = NSColor(calibratedRed: 0.88, green: 0.90, blue: 0.92, alpha: 0.82)
+
+    /// Key labels never change (they don't follow the input source or the language).
+    private static func keyLegend(_ legend: String, darkText: Bool) -> TextLine {
+        TextLine.cached(legend, font: legend.count <= 1 ? legendFont : longLegendFont,
+                        color: darkText ? darkLegendColor : lightLegendColor)
     }
 
     /// Draws the whole keyboard, with `keyGlow` lighting (and pressing down) keys. With `onlyNear` (device pixels,
@@ -594,15 +649,12 @@ enum CatRenderer {
                         cx = sp.x
                         cy = sp.y + pressDy
                     }
-                    let (str, sz) = keyLegend(legend, darkText: cap.isAmberAccent || theme != .midnightHacker)
+                    let text = keyLegend(legend, darkText: cap.isAmberAccent || theme != .midnightHacker)
                     ctx.saveGState()
                     ctx.translateBy(x: cx, y: cy)
                     // Keyboard faces the cat (180°), so legends read upright from the cat's seat.
                     ctx.rotate(by: .pi + 0.052)
-                    NSGraphicsContext.saveGraphicsState()
-                    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-                    str.draw(at: CGPoint(x: -sz.width * 0.5, y: -sz.height * 0.5))
-                    NSGraphicsContext.restoreGraphicsState()
+                    text.draw(at: CGPoint(x: -text.size.width * 0.5, y: -text.size.height * 0.5), in: ctx)
                     ctx.restoreGState()
                 }
             }
@@ -1693,6 +1745,13 @@ enum CatRenderer {
 
     // MARK: - Floating Mechanical Keycap Popups
 
+    private static let badgeFont = NSFont.systemFont(ofSize: 11.5, weight: .bold)
+    private static let longBadgeFont = NSFont.systemFont(ofSize: 10.0, weight: .bold)
+    private static let badgeInk = NSColor(calibratedRed: 0.12, green: 0.12, blue: 0.14, alpha: 1.0)
+    private static let badgeEdge = NSColor(calibratedRed: 0.15, green: 0.15, blue: 0.17, alpha: 0.95).cgColor
+    private static let badgeFace = NSColor(calibratedRed: 0.975, green: 0.972, blue: 0.952, alpha: 1.0).cgColor
+    private static let badgeOutline = NSColor(calibratedRed: 0.16, green: 0.16, blue: 0.18, alpha: 1.0).cgColor
+
     private static func drawFloatingKeycaps(in ctx: CGContext, physics: CatPhysics) {
         for badge in physics.floatingKeycaps {
             let progress = badge.age / badge.lifetime
@@ -1710,15 +1769,8 @@ enum CatRenderer {
 
             let alpha: CGFloat = progress < 0.62 ? 1.0 : max(0, 1.0 - (progress - 0.62) / 0.38)
 
-            let charCount = badge.label.count
-            let fontSize: CGFloat = charCount <= 1 ? 11.5 : 10.0
-            let font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: NSColor(calibratedRed: 0.12, green: 0.12, blue: 0.14, alpha: 1.0)
-            ]
-            let attrStr = NSAttributedString(string: badge.label, attributes: attrs)
-            let strSize = attrStr.size()
+            let text = TextLine.cached(badge.label, font: badge.label.count <= 1 ? badgeFont : longBadgeFont, color: badgeInk)
+            let strSize = text.size
             let w: CGFloat = max(23, ceil(strSize.width) + 12)
             let h: CGFloat = 22
 
@@ -1731,29 +1783,24 @@ enum CatRenderer {
             // 3D bottom keycap edge / shadow
             let baseRect = CGRect(x: -w * 0.5, y: -h * 0.5 + 2.5, width: w, height: h)
             let basePath = CGPath(roundedRect: baseRect, cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
-            ctx.setFillColor(NSColor(calibratedRed: 0.15, green: 0.15, blue: 0.17, alpha: 0.95).cgColor)
+            ctx.setFillColor(badgeEdge)
             ctx.addPath(basePath)
             ctx.fillPath()
 
             // Crisp white mechanical keycap top face
             let faceRect = CGRect(x: -w * 0.5, y: -h * 0.5, width: w, height: h)
             let facePath = CGPath(roundedRect: faceRect, cornerWidth: 5.2, cornerHeight: 5.2, transform: nil)
-            ctx.setFillColor(NSColor(calibratedRed: 0.975, green: 0.972, blue: 0.952, alpha: 1.0).cgColor)
+            ctx.setFillColor(badgeFace)
             ctx.addPath(facePath)
             ctx.fillPath()
 
-            ctx.setStrokeColor(NSColor(calibratedRed: 0.16, green: 0.16, blue: 0.18, alpha: 1.0).cgColor)
+            ctx.setStrokeColor(badgeOutline)
             ctx.setLineWidth(1.45)
             ctx.addPath(facePath)
             ctx.strokePath()
 
             // Centered bold key label
-            let drawPt = CGPoint(x: -strSize.width * 0.5, y: -strSize.height * 0.5 - 0.5)
-            NSGraphicsContext.saveGraphicsState()
-            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
-            NSGraphicsContext.current = nsCtx
-            attrStr.draw(at: drawPt)
-            NSGraphicsContext.restoreGraphicsState()
+            text.draw(at: CGPoint(x: -strSize.width * 0.5, y: -strSize.height * 0.5 - 0.5), in: ctx)
 
             ctx.restoreGState()
         }
@@ -1986,6 +2033,9 @@ enum CatRenderer {
 
     // MARK: - Non-Intrusive Permission Pill
 
+    private static let pillFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+    private static let pillInk = NSColor(calibratedRed: 0.95, green: 0.97, blue: 0.90, alpha: 1.0)
+
     private static func drawPermissionPill(in ctx: CGContext) {
         let r = permissionPillRect
         let path = CGPath(roundedRect: r, cornerWidth: 11, cornerHeight: 11, transform: nil)
@@ -2000,17 +2050,8 @@ enum CatRenderer {
         ctx.addPath(path)
         ctx.strokePath()
 
-        let text = Loc.allowKeyboardAccess
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
-            .foregroundColor: NSColor(calibratedRed: 0.95, green: 0.97, blue: 0.90, alpha: 1.0)
-        ]
-        let str = NSAttributedString(string: text, attributes: attrs)
-        let sz = str.size()
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        str.draw(at: CGPoint(x: r.midX - sz.width * 0.5, y: r.midY - sz.height * 0.5 - 0.5))
-        NSGraphicsContext.restoreGraphicsState()
+        let text = TextLine.cached(Loc.allowKeyboardAccess, font: pillFont, color: pillInk)
+        text.draw(at: CGPoint(x: r.midX - text.size.width * 0.5, y: r.midY - text.size.height * 0.5 - 0.5), in: ctx)
 
         ctx.restoreGState()
     }

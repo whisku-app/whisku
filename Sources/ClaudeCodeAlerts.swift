@@ -426,9 +426,8 @@ final class ClaudeAlertCenter {
 
     /// Bubbles stack above the cat's head; the newest is nearest the cat (at the bottom).
     func layout(now: CFTimeInterval) -> [(alert: ClaudeAlert, rect: CGRect, alpha: CGFloat)] {
-        let font = Self.font
-        return alerts.map { alert in
-            let w = (alert.text as NSString).size(withAttributes: [.font: font]).width + 22 + (alert.kind == .needsYou ? 14 : 0)
+        alerts.map { alert in
+            let w = Self.textLine(alert).size.width + 22 + (alert.kind == .needsYou ? 14 : 0)
             let rect = CGRect(x: CatPhysics.seatAnchor.x - w / 2, y: alert.y, width: w, height: 21)
             let age = now - alert.start
             let fadeIn = min(1, CGFloat(age / 0.25))
@@ -438,6 +437,12 @@ final class ClaudeAlertCenter {
     }
 
     static let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+    private static let needsYouInk = NSColor(calibratedRed: 0.25, green: 0.1, blue: 0.0, alpha: 1)
+    private static let doneInk = NSColor(calibratedRed: 0.62, green: 0.95, blue: 0.45, alpha: 1)
+
+    private static func textLine(_ alert: ClaudeAlert) -> CatRenderer.TextLine {
+        CatRenderer.TextLine.cached(alert.text, font: font, color: alert.kind == .needsYou ? needsYouInk : doneInk)
+    }
 
     func draw(in ctx: CGContext, now: CFTimeInterval) {
         let items = layout(now: now)
@@ -475,13 +480,8 @@ final class ClaudeAlertCenter {
                 ctx.fillEllipse(in: CGRect(x: textX, y: r.midY - 3.5, width: 7, height: 7))
                 textX += 13
             }
-            let color = isNeeds ? NSColor(calibratedRed: 0.25, green: 0.1, blue: 0.0, alpha: 1)
-                                : NSColor(calibratedRed: 0.62, green: 0.95, blue: 0.45, alpha: 1)
-            let text = NSAttributedString(string: item.alert.text, attributes: [.font: Self.font, .foregroundColor: color])
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-            text.draw(at: CGPoint(x: textX, y: r.minY + (r.height - text.size().height) / 2))
-            NSGraphicsContext.restoreGraphicsState()
+            let text = Self.textLine(item.alert)
+            text.draw(at: CGPoint(x: textX, y: r.minY + (r.height - text.size.height) / 2), in: ctx)
             ctx.restoreGState()
         }
     }

@@ -56,21 +56,19 @@ final class CatCanvasView: NSView {
     /// Top of the friend's name tag on the 360×320 canvas: just above the ear tips (y ≈ 74 at rest).
     static let nameLabelTop: CGFloat = 46
 
+    private static let nameLabelFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+    private static let nameLabelInk = NSColor.white
+    private static let dimmedNameLabelInk = NSColor.white.withAlphaComponent(0.7)
+
     private func drawNameLabel(_ label: String, in ctx: CGContext) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-            .foregroundColor: NSColor.white.withAlphaComponent(nameLabelDimmed ? 0.7 : 1),
-        ]
-        let text = NSAttributedString(string: label, attributes: attrs)
-        let size = text.size()
+        let text = CatRenderer.TextLine.cached(label, font: Self.nameLabelFont,
+                                               color: nameLabelDimmed ? Self.dimmedNameLabelInk : Self.nameLabelInk)
+        let size = text.size
         let pill = CGRect(x: CatPhysics.seatAnchor.x - size.width / 2 - 9, y: Self.nameLabelTop, width: size.width + 18, height: size.height + 6)
         ctx.setFillColor(NSColor.black.withAlphaComponent(nameLabelDimmed ? 0.35 : 0.62).cgColor)
         ctx.addPath(CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil))
         ctx.fillPath()
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        text.draw(at: CGPoint(x: pill.minX + 9, y: pill.minY + 3))
-        NSGraphicsContext.restoreGraphicsState()
+        text.draw(at: CGPoint(x: pill.minX + 9, y: pill.minY + 3), in: ctx)
     }
 
     func canvasPoint(fromScreenPoint screenPt: CGPoint) -> CGPoint? {
