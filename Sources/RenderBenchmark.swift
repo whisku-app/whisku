@@ -2,15 +2,16 @@ import AppKit
 
 /// Speed measurements; nothing here runs in normal use.
 ///
-/// - `Whisku --bench-render [--frames N]` draws fixed scenes offscreen through the cat window's own drawing
-///   code, at 2x, and prints the time per frame.
+/// - `Whisku --bench-render [--frames N] [--paced] [--scale 1|2]` draws fixed scenes offscreen through the cat
+///   window's own drawing code (at 2x unless asked), and prints the time per frame. Frames run back to back (the steadiest numbers for
+///   comparing versions); `--paced` spaces them 1/60 s apart like the app, where macOS often uses slower cores
+///   for such light work, so each frame costs more.
 /// - `Whisku --bench-present [--seconds N]` shows a test cat window for a few seconds and prints how much CPU
-///   this process uses to send frames to the screen (the window server's own work isn't included).
+///   this process and the window server use, and how many frames really reach the screen.
 ///
 /// Both use fixed settings held in memory, so the numbers don't depend on this Mac's choices, and neither one
 /// saves anything.
 enum RenderBenchmark {
-    static let pixelScale: CGFloat = 2
     static let frameDt: CGFloat = 1.0 / 60.0
 
     /// Fixed settings, read in place of the saved ones (they live in the argument domain, which is never saved).
@@ -130,6 +131,8 @@ enum RenderBenchmark {
     static func runDrawing() -> Never {
         useFixedSettings()
         let frames = intArgument("--frames", default: 600)
+        let paced = CommandLine.arguments.contains("--paced")
+        let pixelScale = CGFloat(min(2, intArgument("--scale", default: 2)))
         let w = Int(CatPhysics.canvasSize.width * pixelScale), h = Int(CatPhysics.canvasSize.height * pixelScale)
         // The same pixel format as a window's backing store.
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -141,13 +144,15 @@ enum RenderBenchmark {
         let graphics = NSGraphicsContext(cgContext: ctx, flipped: true)
         let winFrame = CGRect(origin: .zero, size: CatPhysics.canvasSize)
 
-        print("Whisku render benchmark: macOS, \(w)x\(h) px (\(Int(pixelScale))x), \(frames) frames per scene")
+        print("Whisku render benchmark: macOS, \(w)x\(h) px (\(Int(pixelScale))x), \(frames) frames per scene, "
+              + (paced ? "paced at 60 fps" : "back to back"))
         print(pad("scene", 16) + pad("draw ms median", 16) + pad("p95", 8) + pad("mean", 8) + pad("step ms", 9) + "CPU at 60 fps")
         for scene in scenes {
             let view = makeView(for: scene)
             let script = Script()
             if scene.claudeBubbles { showBenchBubbles() }
             var result = Result()
+            let sceneStart = nanos(CLOCK_UPTIME_RAW)
             for i in 0..<(scene.warmUpFrames + frames) {
                 autoreleasepool {
                     script.frame = i
@@ -161,6 +166,10 @@ enum RenderBenchmark {
                     view.drawContents(in: ctx, showPermissionPill: false)
                     NSGraphicsContext.restoreGraphicsState()
                     let t2 = nanos(CLOCK_UPTIME_RAW), c1 = nanos(CLOCK_THREAD_CPUTIME_ID)
+                    if paced {   // wait for the next 1/60 s (not counted: only the work above is timed)
+                        let due = sceneStart + UInt64(i + 1) * 1_000_000_000 / 60, now = nanos(CLOCK_UPTIME_RAW)
+                        if due > now { usleep(useconds_t((due - now) / 1000)) }
+                    }
                     if i >= scene.warmUpFrames {
                         result.stepMs.append(Double(t1 - t0) / 1e6)
                         result.drawMs.append(Double(t2 - t1) / 1e6)
@@ -184,22 +193,39 @@ enum RenderBenchmark {
     /// A view that clears itself and draws one dot: what it costs to send a frame when drawing is almost free.
     final class BlankView: NSView {
         var tick = 0
+        var draws = 0
         override var isFlipped: Bool { true }
         override var isOpaque: Bool { false }
         override func draw(_ dirtyRect: NSRect) {
             guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+            draws += 1
             ctx.clear(bounds)
             ctx.setFillColor(NSColor.black.withAlphaComponent(0.5).cgColor)
             ctx.fill(CGRect(x: 180 + CGFloat(tick % 20), y: 300, width: 2, height: 2))
         }
     }
 
+    /// Draws a cat view through its own `drawContents` and counts the frames that really reach the screen.
+    final class CountingCatView: NSView {
+        let cat = CatCanvasView(frame: CGRect(origin: .zero, size: CatPhysics.canvasSize))
+        var draws = 0
+        override var isFlipped: Bool { true }
+        override var isOpaque: Bool { false }
+        override func draw(_ dirtyRect: NSRect) {
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+            draws += 1
+            cat.frame = bounds
+            cat.drawContents(in: ctx, showPermissionPill: false)
+        }
+    }
+
     final class Presenter {
         let window = OverlayWindow(positionKey: "Whisku.BenchPos", defaultShiftX: -840)
         let blank = BlankView()
+        let catView = CountingCatView()
         let script = Script()
         let seconds: Double
-        var phases: [(name: String, draws: Bool, cat: Bool)] = [
+        let phases: [(name: String, draws: Bool, cat: Bool)] = [
             ("timer only, nothing drawn", false, false),
             ("blank frame each tick", true, false),
             ("cat (awake, idle)", true, true),
@@ -208,7 +234,9 @@ enum RenderBenchmark {
         var phaseStart: CFTimeInterval = 0
         var measuring = false
         var cpuAtStart: Double = 0
-        var framesDrawn = 0
+        var serverAtStart: Double?
+        var drawsAtStart = 0
+        var ticks = 0
         var lastTick: CFTimeInterval = 0
 
         init(seconds: Double) { self.seconds = seconds }
@@ -220,20 +248,40 @@ enum RenderBenchmark {
             return s(usage.ru_utime) + s(usage.ru_stime)
         }
 
+        /// The window server's CPU time so far, from `ps` (its TIME column, to 1/100 s). It includes its work for
+        /// every app on screen, so only the difference between phases says much.
+        static func windowServerCPUSeconds() -> Double? {
+            let ps = Process()
+            ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+            ps.arguments = ["-axo", "time=,comm="]
+            let pipe = Pipe()
+            ps.standardOutput = pipe
+            guard (try? ps.run()) != nil else { return nil }
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            ps.waitUntilExit()
+            guard let line = out.split(separator: "\n").first(where: { $0.hasSuffix("/WindowServer") }),
+                  let time = line.split(separator: " ").first else { return nil }
+            // [[days-]hours:]minutes:seconds.hundredths
+            return time.split(separator: "-").last!.split(separator: ":").reversed().enumerated()
+                .reduce(0.0) { $0 + (Double($1.element) ?? 0) * pow(60, Double($1.offset)) }
+        }
+
         func start() {
             window.orderFrontRegardless()
-            print("Whisku frame-sending benchmark: macOS, a \(Int(window.frame.width))x\(Int(window.frame.height)) pt window, 60 fps, \(Int(seconds)) s per phase")
-            print("(Only this process: the window server's work to put frames on screen isn't counted.)")
+            print("Whisku frame-sending benchmark: macOS, a \(Int(window.frame.width))x\(Int(window.frame.height)) pt window (\(Int(window.backingScaleFactor))x), timer at 60 Hz, \(Int(seconds)) s per phase")
+            print("CPU of this process, plus the window server's (all apps on screen, so compare phases).")
             nextPhase()
             let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
             RunLoop.main.add(timer, forMode: .common)
         }
 
+        var draws: Int { blank.draws + catView.draws }
+
         func nextPhase() {
             phase += 1
             guard phase < phases.count else { exit(0) }
             let p = phases[phase]
-            window.contentView = p.cat ? window.catView : blank
+            window.contentView = p.cat ? catView : blank
             phaseStart = CACurrentMediaTime()
             measuring = false
         }
@@ -242,27 +290,37 @@ enum RenderBenchmark {
             let now = CACurrentMediaTime()
             let dt = lastTick == 0 ? RenderBenchmark.frameDt : CGFloat(now - lastTick)
             lastTick = now
+            ticks += 1
             let p = phases[phase]
             if p.cat {
                 script.input.now = now
-                RenderBenchmark.awakeIdle(script, window.catView)
-                window.catView.physics.step(dt: dt, windowFrameInScreen: window.frame, scripted: script.input)
-                window.catView.needsDisplay = true
+                RenderBenchmark.awakeIdle(script, catView.cat)
+                catView.cat.physics.step(dt: dt, windowFrameInScreen: window.frame, scripted: script.input)
+                catView.needsDisplay = true
             } else if p.draws {
                 blank.tick += 1
                 blank.needsDisplay = true
             }
-            if p.draws { framesDrawn += 1 }
             let elapsed = now - phaseStart
             if !measuring && elapsed >= 1 {   // one second to settle, then measure
                 measuring = true
                 cpuAtStart = Self.processCPUSeconds()
-                framesDrawn = 0
+                serverAtStart = Self.windowServerCPUSeconds()
+                drawsAtStart = draws
+                ticks = 0
                 phaseStart = now
             } else if measuring && elapsed >= seconds {
                 let cpu = Self.processCPUSeconds() - cpuAtStart
-                let perFrame = framesDrawn > 0 ? String(format: ", %.2f ms per frame", cpu * 1000 / Double(framesDrawn)) : ""
-                print(String(format: "%@: %.1f%% of one core%@ (%d frames)", p.name as NSString, cpu / elapsed * 100, perFrame, framesDrawn))
+                let frames = draws - drawsAtStart
+                var text = String(format: "%@: %.1f%% of one core", p.name as NSString, cpu / elapsed * 100)
+                if frames > 0 {
+                    text += String(format: ", %.2f ms per frame, %.0f fps (%d frames drawn, %d ticks)",
+                                   cpu * 1000 / Double(frames), Double(frames) / elapsed, frames, ticks)
+                }
+                if let start = serverAtStart, let end = Self.windowServerCPUSeconds() {
+                    text += String(format: "; window server %.1f%%", (end - start) / elapsed * 100)
+                }
+                print(text)
                 nextPhase()
             }
         }

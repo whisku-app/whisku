@@ -2663,21 +2663,22 @@ std::string line(const char* fmt, ...) {
     return std::string(buf) + "\n";
 }
 
-/// `Whisku.exe --bench-render [--frames N]`: draws fixed scenes offscreen with the cat window's own code, at 2x,
-/// and writes the time per frame to whisku-bench-render.txt.
+/// `Whisku.exe --bench-render [--frames N] [--scale 1|2]`: draws fixed scenes offscreen with the cat window's own
+/// code (at 2x unless asked), paced at 60 frames a second, and writes the time per frame to whisku-bench-render.txt (~2 minutes).
 int runRender() {
     const int frames = intArgument(L"--frames", 600);
     Gdiplus::GdiplusStartupInput in;
     ULONG_PTR token = 0;
     Gdiplus::GdiplusStartup(&token, &in, nullptr);
     l10n::useForTest(L"en");
-    const int w = (int)(CatPhysics::CanvasWidth * 2), h = (int)(CatPhysics::CanvasHeight * 2);
+    const int scale = std::min(2, intArgument(L"--scale", 2));
+    const int w = (int)(CatPhysics::CanvasWidth * scale), h = (int)(CatPhysics::CanvasHeight * scale);
     const RECT rect = { 600, 300, 600 + w, 300 + h };
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
     auto ms = [&](LARGE_INTEGER a, LARGE_INTEGER b) { return (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)freq.QuadPart; };
 
-    std::string log = line("Whisku render benchmark: Windows, %dx%d px (2x), %d frames per scene", w, h, frames);
+    std::string log = line("Whisku render benchmark: Windows, %dx%d px (%dx), %d frames per scene, paced at 60 fps", w, h, scale, frames);
     log += line("%-16s%-16s%-8s%-8s%-9s%s", "scene", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps");
     {
         Buffer buf(w, h);
@@ -2699,8 +2700,18 @@ int runRender() {
                     p.bubblesShowing = !bubbles.alerts.empty();
                 }
             };
+            // The cat's clock is the real one, so frames are paced like the app's (60 a second): otherwise faster
+            // drawing would also change the scene (key glows fade by time).
+            double next = nowSeconds();
+            auto pace = [&] {
+                next += FRAME_INTERVAL;
+                double wait = next - nowSeconds();
+                if (wait > 0.0) MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)(wait * 1000.0), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                else if (wait < -0.25) next = nowSeconds();
+            };
             while (nowSeconds() < scene.realTimeUntil) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); Sleep(16); ++s.frame; }
-            for (int i = 0; i < 120; ++i, ++s.frame) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); }
+            next = nowSeconds();
+            for (int i = 0; i < 120; ++i, ++s.frame) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); pace(); }
             std::vector<double> draw, step;
             const double cpu0 = threadCpuSeconds();
             for (int i = 0; i < frames; ++i, ++s.frame) {
@@ -2713,6 +2724,7 @@ int runRender() {
                 QueryPerformanceCounter(&t2);
                 step.push_back(ms(t0, t1));
                 draw.push_back(ms(t1, t2));
+                pace();   // waiting isn't CPU time, so the thread's CPU total below stays the work alone
             }
             const double cpuMsPerFrame = (threadCpuSeconds() - cpu0) * 1000.0 / frames;
             auto mean = [](const std::vector<double>& v) { double t = 0; for (double x : v) t += x; return v.empty() ? 0.0 : t / v.size(); };
