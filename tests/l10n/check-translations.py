@@ -4,7 +4,8 @@
 Errors (exit 1): something that will show up wrong in the app.
   - a plural form that loses a placeholder (French "one" is also used for 0, so it must keep {count})
   - an emoji or symbol from the English text missing (→ ● ⌥ ⌘ ⌨ ✓ ☕ 🐱 💢 …)
-  - a name, key combination, file name or command from the English text missing (GLOSSARY.md: keep them)
+  - a name, key combination, file name, command or link from the English text missing (GLOSSARY.md: keep
+    them; a whisku.app link may add the language's folder, such as /fr/)
   - leading or trailing spaces/newlines that differ from English (some texts are joined to others)
   - Simplified-only characters in Traditional Chinese
 Warnings (printed, don't fail): worth a look by someone who reads the language.
@@ -129,6 +130,10 @@ def check():
                         errors.append(f'{where}: "{name}" must stay as it is')
                 for token in TOKEN.findall(en_text) if lang not in NAMES_FREE else []:
                     squash = lambda s: re.sub(r'\s+', '', s)
+                    # whisku.app has a page per language: its links may add the language's folder.
+                    site = re.fullmatch(r'(https://whisku\.app/)(\S*)', token)
+                    if site and re.search(re.escape(site[1]) + r'(?:[a-z]{2}(?:-[a-z]+)?/)?' + re.escape(site[2]), text):
+                        continue
                     if squash(token) not in squash(text):
                         errors.append(f'{where}: "{token}" must stay as it is')
                 # Leading/trailing whitespace.
