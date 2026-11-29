@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
-# Keyboard pixel check: the current renderer against v1.4.4 (every keyboard style, labels on/off, 1x/2x, lit
-# keys). Allows at most 1 per color channel. Never launches the app or changes settings.
-#   bash scripts/check-keyboard.sh [folder]   (a failing frame is saved there; a temporary folder otherwise)
+# Keyboard pixel check: the current keyboard drawing against REFERENCE's (every keyboard style, labels on/off,
+# 1x/2x, lit keys). Only the keyboard is drawn, not the rest of the cat. Allows at most 1 per color channel.
+# Never launches the app or changes settings.
+#   bash scripts/check-keyboard.sh [folder]   (a failing frame is saved there; in a new temporary folder otherwise)
+#
+# If the keyboard's look changes on purpose, this check fails. Then:
+#   1. In that change, set REFERENCE to "" below: the check is skipped and says so.
+#   2. Right after the change is on main, set REFERENCE to that main commit (it has the new look).
+# If the reference version's drawing no longer compiles against today's code, set REFERENCE to a newer commit on
+# main where this check passed (its keyboard looks the same). Use commits on main or release tags only: a commit
+# on another branch may be gone after a squash merge.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REFERENCE=d98bd3784a120e88915cb64dec85a73d06e52b81   # v1.4.4
+if [ -z "$REFERENCE" ]; then
+    echo "SKIPPED: no reference set (the keyboard's look is changing on purpose); see the top of scripts/check-keyboard.sh"
+    exit 0
+fi
+NAME="$(git -C "$ROOT" describe --tags --exact-match "$REFERENCE" 2>/dev/null || git -C "$ROOT" rev-parse --short "$REFERENCE")"
 CHECK_DIR="$(mktemp -d)"
 trap 'rm -rf "$CHECK_DIR"' EXIT
-# v1.4.4 (on main). Its keyboard drawing is the one every later version must keep.
-REFERENCE=d98bd3784a120e88915cb64dec85a73d06e52b81
 python3 - "$ROOT" "$CHECK_DIR" "$REFERENCE" <<'PY'
 from pathlib import Path
 import re, subprocess, sys
@@ -22,6 +34,10 @@ for name, source in [('ReferenceRenderer', old), ('CurrentRenderer', (root/'Sour
     source = re.sub(r'\bCatRenderer\b', name, source).replace('CatSettings.shared', 'RenderSettings.shared')
     if name == 'ReferenceRenderer':
         source = re.sub(r'\bCatHitZone\b', 'ReferenceCatHitZone', source)
+    # The check calls the keyboard drawing on its own.
+    if source.count('private static func drawKeyboard(') != 1:
+        sys.exit(f'check-keyboard: {name} has no single "private static func drawKeyboard(": update tests/keyboard/main.swift')
+    source = source.replace('private static func drawKeyboard(', 'static func drawKeyboard(')
     (out/(name + '.swift')).write_text(source)
 PY
 swiftc -O -module-cache-path "$CHECK_DIR/cache" \
@@ -29,4 +45,11 @@ swiftc -O -module-cache-path "$CHECK_DIR/cache" \
     "$ROOT/Sources/CoatPatterns.swift" "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/ReferenceRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
     "$ROOT/tests/keyboard/main.swift" -o "$CHECK_DIR/check" \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework ApplicationServices
-"$CHECK_DIR/check" "${1:-$CHECK_DIR}"
+# Failing frames go to the given folder, or to a new temporary one that is kept only if the check fails.
+OUT="${1:-}"
+if [ -z "$OUT" ]; then TEMP="${TMPDIR:-/tmp}"; OUT="$(mktemp -d "${TEMP%/}/keyboard-check.XXXXXX")"; fi
+if "$CHECK_DIR/check" "$OUT" "$NAME"; then
+    if [ -z "${1:-}" ]; then rm -rf "$OUT"; fi
+else
+    exit 1
+fi
