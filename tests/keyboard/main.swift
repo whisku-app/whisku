@@ -1,6 +1,7 @@
 // Keyboard pixel check: the current renderer against the reference renderer (v1.4.4), on every keyboard
 // style, with key labels on and off, at 1x and 2x, with no key lit and with keys lit at several glow levels,
-// and for a Cat Link friend's cat, which is drawn in the friend's keyboard style, not this Mac's setting.
+// and for a Cat Link friend's cat, which is drawn in the friend's keyboard style, not this Mac's setting. Last,
+// every key is lit on its own, so a renderer that redraws only around lit keys is checked for each key.
 // Every frame is drawn by one renderer in a row, changing one thing at a time and then in a shuffled order,
 // so a saved picture that isn't rebuilt when it should be shows up as a difference.
 // Limit: at most 1 per color channel. Prints the largest difference and how many pixels differ.
@@ -133,6 +134,13 @@ func next() -> UInt64 { seed = seed &* 6364136223846793005 &+ 144269504088896340
 var shuffled = scenes
 for i in stride(from: shuffled.count - 1, to: 0, by: -1) { shuffled.swapAt(i, Int(next() % UInt64(i + 1))) }
 scenes += shuffled
+// Then every key alone, fully pressed, with labels on (the geometry is the same in every style): a renderer that
+// redraws only the area around a lit key must still draw every neighbor (and label) that reaches into it.
+for scale in [2, 1] {
+    for key in keys {
+        scenes.append(Scene(scale: scale, theme: .classicMilk, legends: true, lit: [key: 1], name: "\(key) alone at 1"))
+    }
+}
 
 // ---- Compare ----
 var worst = (diff: 0, pixels: 0, index: -1)
@@ -159,7 +167,8 @@ for (index, scene) in scenes.enumerated() {
 }
 
 let summary = "\(scenes.count) frames (\(KeyboardTheme.allCases.count) keyboard styles, labels on/off, 1x and 2x, "
-    + "keys lit at several glow levels, all \(EyeColorTheme.allCases.count) glow colors, the friend's cat in its own style)"
+    + "keys lit at several glow levels, all \(EyeColorTheme.allCases.count) glow colors, the friend's cat in its own style, "
+    + "every key lit alone)"
 let detail = "\(framesDiffering) frames differ, \(pixelsDiffering) pixels in all; largest difference \(worst.diff)"
     + (worst.index >= 0 && worst.diff > 0 ? " (\(worst.pixels) pixels in frame \(worst.index): \(scenes[worst.index]))" : "")
 if failures.isEmpty {
