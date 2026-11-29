@@ -1,7 +1,8 @@
 // Keyboard pixel check: the current renderer against the reference renderer (v1.4.4), on every keyboard
 // style, with key labels on and off, at 1x and 2x, with no key lit and with keys lit at several glow levels,
-// and for a Cat Link friend's cat, which is drawn in the friend's keyboard style, not this Mac's setting. Last,
-// every key is lit on its own, so a renderer that redraws only around lit keys is checked for each key.
+// and for a Cat Link friend's cat, which is drawn in the friend's keyboard style, not this Mac's setting. Then
+// every key is lit on its own, so a renderer that redraws only around lit keys is checked for each key. Last, typing
+// across the keyboard (each key lit while the two before it fade), so a picture kept between frames is checked.
 // Every frame is drawn by one renderer in a row, changing one thing at a time and then in a shuffled order,
 // so a saved picture that isn't rebuilt when it should be shows up as a difference.
 // Limit: at most 1 per color channel. Prints the largest difference and how many pixels differ.
@@ -141,6 +142,25 @@ for scale in [2, 1] {
         scenes.append(Scene(scale: scale, theme: .classicMilk, legends: true, lit: [key: 1], name: "\(key) alone at 1"))
     }
 }
+// Then typing across the keyboard, along the rows and then down the columns: each key fully lit while the two before
+// it fade, ending with no key lit. A renderer that keeps a picture from one frame to the next must not leave an
+// earlier frame's keys or glow behind where the next lit keys' areas overlap.
+let rowStarts: [PhysicalKey] = [.escape, .tab, .capsLock, .leftShift, .leftControl, .grave]
+let rows: [[PhysicalKey]] = (0..<rowStarts.count - 1).map { r in
+    Array(keys[keys.firstIndex(of: rowStarts[r])!..<keys.firstIndex(of: rowStarts[r + 1])!])
+}
+let columns: [PhysicalKey] = (0..<rows.map(\.count).max()!).flatMap { c in rows.compactMap { c < $0.count ? $0[c] : nil } }
+for scale in [2, 1] {
+    for (walk, name) in [(keys, "along the rows"), (columns, "down the columns")] {
+        for (i, key) in walk.enumerated() {
+            var lit: [PhysicalKey: CGFloat] = [key: 1]
+            if i >= 1 { lit[walk[i - 1]] = 0.5 }
+            if i >= 2 { lit[walk[i - 2]] = 0.1 }
+            scenes.append(Scene(scale: scale, theme: .midnightHacker, legends: true, lit: lit, name: "typing \(name): \(key)"))
+        }
+        scenes.append(Scene(scale: scale, theme: .midnightHacker, legends: true, name: "no key lit, after typing \(name)"))
+    }
+}
 
 // ---- Compare ----
 var worst = (diff: 0, pixels: 0, index: -1)
@@ -168,7 +188,7 @@ for (index, scene) in scenes.enumerated() {
 
 let summary = "\(scenes.count) frames (\(KeyboardTheme.allCases.count) keyboard styles, labels on/off, 1x and 2x, "
     + "keys lit at several glow levels, all \(EyeColorTheme.allCases.count) glow colors, the friend's cat in its own style, "
-    + "every key lit alone)"
+    + "every key lit alone, typing across the keyboard)"
 let detail = "\(framesDiffering) frames differ, \(pixelsDiffering) pixels in all; largest difference \(worst.diff)"
     + (worst.index >= 0 && worst.diff > 0 ? " (\(worst.pixels) pixels in frame \(worst.index): \(scenes[worst.index]))" : "")
 if failures.isEmpty {
