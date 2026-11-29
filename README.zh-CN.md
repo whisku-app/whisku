@@ -119,6 +119,10 @@ Whisku 能看到你按的每一个键，所以这里写清楚它怎么处理这�
   - 图标：`scripts/make-icons.sh` 根据程序里画的小猫生成
   - 每个版本的改动：[更新记录](CHANGELOG.md)
 
+## 支持 Whisku
+
+Whisku 免费，没有广告，也不用注册账号。如果这只猫陪你工作让你开心，想说声谢谢，可以[请它吃个小鱼干](https://whisku.app/zh/donate/)，支持微信、支付宝和 Ko-fi（「设置 → 关于」里的「赞助」按钮也会打开这个页面）。给这个仓库点个 Star，或者推荐给朋友，也很有帮助。
+
 ## 致谢与许可证
 
 Whisku 基于 chanke17 的 [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3，其中美短和橘白猫两款皮肤由 andyforfun168 制作。v1.3.3-mmccqq.8 之前它叫 KuroCat，v1.0.2 之前叫 Whiskerkey。上游 KuroCat 还有 Linux 版；这里的 `linux/` 文件夹是上游原样的代码。

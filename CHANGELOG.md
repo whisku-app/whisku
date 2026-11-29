@@ -4,6 +4,12 @@
 
 Whisku 每个版本的改动，最新的在最上面。Whisku 在 v1.0.2 之前叫 Whiskerkey，基于 chanke17 的 [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3，v1.3.3-mmccqq.8 之前叫 KuroCat：那些版本列在 Whiskerkey 1.0 下面，版本号形如 `v1.3.3-mmccqq.5`（前面是上游版本，最后的数字是本项目的第几个版本）。
 
+## v1.4.3 — 2026-11-28
+
+macOS 和 Windows。
+
+- 「设置 → 关于」里新增「请猫咪吃个小鱼干」，点「赞助」会打开 [whisku.app/zh/donate](https://whisku.app/zh/donate/)，可以用微信、支付宝或 Ko-fi 支持 Whisku。捐不捐，Whisku 都一样好用。
+
 ## v1.4.2 — 2026-11-28
 
 macOS 和 Windows。

@@ -119,6 +119,10 @@ Whisku sees every key you press, so here is exactly what it does with that.
   - the icons: `scripts/make-icons.sh` draws them from the app's own cat
   - what changed in each version: the [changelog](CHANGELOG.en.md)
 
+## Support Whisku
+
+Whisku is free, with no ads and no account. If the cat keeps you company and you'd like to say thanks, you can [buy it a treat](https://whisku.app/donate/) by card, PayPal, WeChat Pay or Alipay (the **Donate** button in **Settings → About** opens the same page). Starring this repository or telling a friend helps too.
+
 ## Credits and license
 
 Whisku started from [KuroCat](https://github.com/chanke17/KuroCat) v1.3.3 by chanke17, with the Shorthair and Orange & white coats by andyforfun168. It was called KuroCat until v1.3.3-mmccqq.8, and Whiskerkey until v1.0.2. Upstream KuroCat also has a Linux version; the `linux/` folder here is upstream's code, unchanged.
