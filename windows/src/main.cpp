@@ -2635,19 +2635,9 @@ void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings
     if (scene.claudeBubbles) bubbles.draw(g, nowSeconds());
 }
 
-double threadCpuSeconds() {
-    FILETIME c, e, k, u;
-    GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u);
-    auto s = [](FILETIME f) { return (double)(((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e7; };
-    return s(k) + s(u);
-}
-
-double processCpuSeconds() {
-    FILETIME c, e, k, u;
-    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
-    auto s = [](FILETIME f) { return (double)(((unsigned long long)f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e7; };
-    return s(k) + s(u);
-}
+// CPU use is the measured time of the work itself (QueryPerformanceCounter): Windows charges a thread's CPU time
+// only at timer ticks (15.6 ms), too coarse for frames that sleep between ticks. The work is single-threaded and
+// never waits, so the two only differ when Windows interrupts it.
 
 void writeLog(const wchar_t* path, const std::string& log) {
     FILE* f = nullptr;
@@ -2679,7 +2669,7 @@ int runRender() {
     auto ms = [&](LARGE_INTEGER a, LARGE_INTEGER b) { return (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)freq.QuadPart; };
 
     std::string log = line("Whisku render benchmark: Windows, %dx%d px (%dx), %d frames per scene, paced at 60 fps", w, h, scale, frames);
-    log += line("%-16s%-16s%-8s%-8s%-9s%s", "scene", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps");
+    log += line("%-16s%-16s%-8s%-8s%-9s%-15s%s", "scene", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached");
     {
         Buffer buf(w, h);
         if (!buf.bits) { writeLog(L"whisku-bench-render.txt", log + "Could not make a drawing buffer\n"); return 1; }
@@ -2713,7 +2703,7 @@ int runRender() {
             next = nowSeconds();
             for (int i = 0; i < 120; ++i, ++s.frame) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); pace(); }
             std::vector<double> draw, step;
-            const double cpu0 = threadCpuSeconds();
+            const double start = nowSeconds();
             for (int i = 0; i < frames; ++i, ++s.frame) {
                 LARGE_INTEGER t0, t1, t2;
                 QueryPerformanceCounter(&t0);
@@ -2724,18 +2714,20 @@ int runRender() {
                 QueryPerformanceCounter(&t2);
                 step.push_back(ms(t0, t1));
                 draw.push_back(ms(t1, t2));
-                pace();   // waiting isn't CPU time, so the thread's CPU total below stays the work alone
+                pace();
             }
-            const double cpuMsPerFrame = (threadCpuSeconds() - cpu0) * 1000.0 / frames;
+            const double fps = frames / (nowSeconds() - start);
             auto mean = [](const std::vector<double>& v) { double t = 0; for (double x : v) t += x; return v.empty() ? 0.0 : t / v.size(); };
             const double drawMean = mean(draw), stepMean = mean(step);
+            const double cpuMsPerFrame = drawMean + stepMean;
             std::sort(draw.begin(), draw.end());
             auto pct = [&](double q) { return draw.empty() ? 0.0 : draw[std::min(draw.size() - 1, (size_t)((draw.size() - 1) * q + 0.5))]; };
-            log += line("%-16s%-16.2f%-8.2f%-8.2f%-9.2f%.1f%%", scene.name, pct(0.5), pct(0.95), drawMean, stepMean,
-                        cpuMsPerFrame * 60.0 / 1000.0 * 100.0);
+            char cpu[16];
+            snprintf(cpu, sizeof(cpu), "%.1f%%", cpuMsPerFrame * 60.0 / 1000.0 * 100.0);
+            log += line("%-16s%-16.2f%-8.2f%-8.2f%-9.2f%-15s%.0f", scene.name, pct(0.5), pct(0.95), drawMean, stepMean, cpu, fps);
         }
     }
-    log += "CPU at 60 fps = this thread's CPU time per frame (moving + drawing) x 60, as a share of one core.\n";
+    log += "CPU at 60 fps = measured time per frame (moving + drawing) x 60, as a share of one core.\n";
     log += "Sending frames to the screen is extra: see --bench-present.\n";
     writeLog(L"whisku-bench-render.txt", log);
     l10n::useForTest(nullptr);
@@ -2743,9 +2735,9 @@ int runRender() {
     return 0;
 }
 
-/// `Whisku.exe --bench-present [--seconds N]`: shows a test cat window and writes the CPU this process uses to
-/// send frames to the screen (UpdateLayeredWindow) to whisku-bench-present.txt. Frames are paced like the
-/// app's own loop. Desktop Window Manager's work isn't counted.
+/// `Whisku.exe --bench-present [--seconds N]`: shows a test cat window and writes the time this process spends
+/// on each frame, including sending it to the screen (UpdateLayeredWindow), to whisku-bench-present.txt. Frames
+/// are paced like the app's own loop. Desktop Window Manager's work isn't counted.
 int runPresent() {
     const double seconds = intArgument(L"--seconds", 10);
     Gdiplus::GdiplusStartupInput in;
@@ -2765,7 +2757,7 @@ int runPresent() {
     HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
                                 wc.lpszClassName, L"", WS_POPUP, rect.left, rect.top, w, h, nullptr, nullptr, inst, nullptr);
     std::string log = line("Whisku frame-sending benchmark: Windows, a %dx%d px window (%u dpi), 60 fps, %d s per phase", w, h, dpi, (int)seconds);
-    log += "(Only this process: Desktop Window Manager's work to put frames on screen isn't counted.)\n";
+    log += "(Measured time of this process's work per frame; Desktop Window Manager's work isn't counted.)\n";
     if (!hwnd) { writeLog(L"whisku-bench-present.txt", log + "Could not make a window\n"); return 1; }
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     {
@@ -2779,7 +2771,7 @@ int runPresent() {
                                  { "blank frame each tick", true, false },
                                  { "cat (awake, idle)", true, true } };
         for (const Phase& phase : phases) {
-            double phaseStart = nowSeconds(), next = phaseStart + FRAME_INTERVAL, cpu0 = 0.0;
+            double phaseStart = nowSeconds(), next = phaseStart + FRAME_INTERVAL, work = 0.0;
             bool measuring = false;
             int sent = 0, tick = 0;
             while (true) {
@@ -2791,6 +2783,7 @@ int runPresent() {
                 if (now < next) continue;
                 next = (now - next < FRAME_INTERVAL) ? next + FRAME_INTERVAL : now + FRAME_INTERVAL;
                 ++tick;
+                const double workStart = nowSeconds();
                 if (phase.cat) {
                     awakeIdle(s, p, st);
                     p.step(1.0f / 60.0f, rect, s.eng, st);
@@ -2811,16 +2804,16 @@ int runPresent() {
                     ReleaseDC(nullptr, screen);
                     ++sent;
                 }
+                work += nowSeconds() - workStart;
                 const double elapsed = now - phaseStart;
                 if (!measuring && elapsed >= 1.0) {   // one second to settle, then measure
                     measuring = true;
-                    cpu0 = processCpuSeconds();
+                    work = 0.0;
                     sent = 0;
                     phaseStart = now;
                 } else if (measuring && elapsed >= seconds) {
-                    const double cpu = processCpuSeconds() - cpu0;
-                    log += line("%s: %.1f%% of one core, %.2f ms per frame (%d frames)", phase.name, cpu / elapsed * 100.0,
-                                sent > 0 ? cpu * 1000.0 / sent : 0.0, sent);
+                    log += line("%s: %.1f%% of one core, %.2f ms per frame, %.0f fps (%d frames)", phase.name,
+                                work / elapsed * 100.0, sent > 0 ? work * 1000.0 / sent : 0.0, sent / elapsed, sent);
                     break;
                 }
             }

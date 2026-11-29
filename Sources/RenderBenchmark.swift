@@ -152,7 +152,7 @@ enum RenderBenchmark {
             let script = Script()
             if scene.claudeBubbles { showBenchBubbles() }
             var result = Result()
-            let sceneStart = nanos(CLOCK_UPTIME_RAW)
+            var due = nanos(CLOCK_UPTIME_RAW)
             for i in 0..<(scene.warmUpFrames + frames) {
                 autoreleasepool {
                     script.frame = i
@@ -167,8 +167,10 @@ enum RenderBenchmark {
                     NSGraphicsContext.restoreGraphicsState()
                     let t2 = nanos(CLOCK_UPTIME_RAW), c1 = nanos(CLOCK_THREAD_CPUTIME_ID)
                     if paced {   // wait for the next 1/60 s (not counted: only the work above is timed)
-                        let due = sceneStart + UInt64(i + 1) * 1_000_000_000 / 60, now = nanos(CLOCK_UPTIME_RAW)
+                        due += 1_000_000_000 / 60
+                        let now = nanos(CLOCK_UPTIME_RAW)
                         if due > now { usleep(useconds_t((due - now) / 1000)) }
+                        else if now - due > 250_000_000 { due = now }   // after a stall, start again from now
                     }
                     if i >= scene.warmUpFrames {
                         result.stepMs.append(Double(t1 - t0) / 1e6)
@@ -304,8 +306,8 @@ enum RenderBenchmark {
             let elapsed = now - phaseStart
             if !measuring && elapsed >= 1 {   // one second to settle, then measure
                 measuring = true
+                serverAtStart = Self.windowServerCPUSeconds()   // first: running ps takes a moment
                 cpuAtStart = Self.processCPUSeconds()
-                serverAtStart = Self.windowServerCPUSeconds()
                 drawsAtStart = draws
                 ticks = 0
                 phaseStart = now
