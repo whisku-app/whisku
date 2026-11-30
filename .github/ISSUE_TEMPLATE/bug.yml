@@ -1,0 +1,35 @@
+name: Bug report
+description: Something in Whisku doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us! You can write in any language. Please don't paste a Cat Link pairing code.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. A screenshot or a short video helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: Optional. The steps, if you know them.
+  - type: input
+    id: version
+    attributes:
+      label: Whisku version
+      description: Settings › About shows it.
+      placeholder: "1.5.2"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: "macOS 15.4 (Apple silicon) or Windows 11"
+    validations:
+      required: true
