@@ -161,7 +161,9 @@ final class InputEngine {
                 mouseVelocity = CGVector(dx: dx / dt, dy: dy / dt)
             }
         } else {
-            mouseVelocity = CGVector(dx: mouseVelocity.dx * 0.82, dy: mouseVelocity.dy * 0.82)
+            // ×0.82 per 1/60 s, at any frame rate.
+            let fade = pow(0.82, dt * 60)
+            mouseVelocity = CGVector(dx: mouseVelocity.dx * fade, dy: mouseVelocity.dy * fade)
         }
         lastMouseLocation = loc
 

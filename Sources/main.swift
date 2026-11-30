@@ -9,6 +9,7 @@ UserDefaults.standard.register(defaults: ["NSMenuEnableActionImages": false])
 // (see RenderBenchmark.swift). They run before anything else reads the settings.
 if CommandLine.arguments.contains("--bench-render") { RenderBenchmark.runDrawing() }
 if CommandLine.arguments.contains("--bench-present") { RenderBenchmark.runSending() }
+if CommandLine.arguments.contains("--frame-pace-selftest") { FrameScheduler.runSelfTest() }
 
 // `Whisku --verify-update <Whisku.app>`: exit 0 if that app is signed like this one, so the
 // in-app updater would install it (used by scripts/release.sh before publishing).

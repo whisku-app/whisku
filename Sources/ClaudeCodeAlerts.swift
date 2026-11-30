@@ -336,6 +336,8 @@ final class ClaudeAlertCenter {
     }
 
     var needsAttention: Bool { alerts.contains { $0.kind == .needsYou } }
+    /// A bubble is still fading in (drawn at full rate so it appears smoothly).
+    func isAppearing(now: CFTimeInterval) -> Bool { alerts.contains { now - $0.start < 0.3 } }
 
     func start() {
         for name in [ClaudeHook.notificationName, ClaudeHook.whiskerkeyNotificationName, ClaudeHook.kuroCatNotificationName] {

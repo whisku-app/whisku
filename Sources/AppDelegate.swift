@@ -7,8 +7,9 @@ import CryptoKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private(set) var overlayWindow: OverlayWindow!
-    private var renderTimer: Timer?
-    private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
+    /// Runs the frames: 60 a second while the cats are busy, fewer while they idle or sleep.
+    private let frames = FrameScheduler()
+    private var lastMousePoll: CFTimeInterval = CACurrentMediaTime()
     private var lastSecureInputCheck: CFTimeInterval = 0
     /// Since when Secure Input has been on (0 = off). After a while, the menu says which app has it.
     private var secureInputSince: CFTimeInterval = 0
@@ -58,11 +59,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.overlayWindow.catView.physics.triggerKeyDown(key)
                 self?.catLink.noteKeyDown(key)
                 BreakReminderCenter.shared.noteInput()
+                self?.frames.wake()
             }
         }
         engine.onKeyUp = { [weak self] key in
             DispatchQueue.main.async {
                 self?.catLink.noteKeyUp(key)
+                self?.frames.wake()
             }
         }
         engine.onMouseClick = { [weak self] button, isDown in
@@ -70,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.overlayWindow.catView.physics.triggerMouseClick(button: button, isDown: isDown)
                 self?.catLink.noteClick(button: button, isDown: isDown)
                 if isDown { BreakReminderCenter.shared.noteInput() }
+                self?.frames.wake()
             }
         }
         engine.onScroll = { [weak self] delta in
@@ -77,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.overlayWindow.catView.physics.triggerScroll(delta: delta)
                 self?.catLink.noteScroll(delta)
                 BreakReminderCenter.shared.noteInput()
+                self?.frames.wake()
             }
         }
         engine.start()
@@ -99,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         claude.isCatVisible = { [weak self] in self?.isPetVisible ?? false }
         claude.onAlert = { [weak self] alert in
             if alert.kind == .done { self?.overlayWindow.catView.physics.cheer() }
+            self?.frames.wake()
         }
         claude.start()
 
@@ -109,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Cat Link: show a friend's cat, and ours on their screen
         catLink.menuProvider = { [weak self] in self?.buildMenu() ?? NSMenu() }
         catLink.onIndicatorChange = { [weak self] linked in self?.updateLinkIndicator(linked) }
+        catLink.onFriendActivity = { [weak self] in self?.frames.wake() }
         catLink.setup(mainWindow: overlayWindow)
 
         setupStatusItem()
@@ -147,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Quitting during launch because a newer copy is running: leave its stats alone.
         if isHandingOverToNewerCopy { return }
-        renderTimer?.invalidate()
+        frames.stop()
         catLink.shutdown()
         InputEngine.shared.flushStats()
         InputEngine.shared.stop()
@@ -220,42 +227,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: - 60 FPS Render Loop
+    // MARK: - Frames (FrameScheduler: 60 a second while busy, fewer while idle or asleep)
 
     private func startRenderLoop() {
-        lastFrameTime = CACurrentMediaTime()
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let now = CACurrentMediaTime()
-            let dt = CGFloat(now - self.lastFrameTime)
-            self.lastFrameTime = now
+        frames.onFrame = { [weak self] now, dt in self?.frame(now: now, dt: dt) ?? .full }
+        frames.start()
+    }
 
-            let claude = ClaudeAlertCenter.shared
-            claude.step(now: now)
-            let breaks = BreakReminderCenter.shared
-            breaks.step()
-            self.overlayWindow.catView.physics.wantsAttention = claude.needsAttention || breaks.isWaving
-            self.overlayWindow.catView.physics.bubblesShowing = !claude.alerts.isEmpty || breaks.isShowingBubble
-            // A password field turns on Secure Input: the cat hides every key and covers its eyes.
-            if now - self.lastSecureInputCheck > 0.25 {
-                self.lastSecureInputCheck = now
-                let secure = IsSecureEventInputEnabled()
-                self.overlayWindow.catView.physics.passwordFocused = secure
-                if !secure { self.secureInputSince = 0 } else if self.secureInputSince == 0 { self.secureInputSince = now }
-            }
-            if self.isPetVisible {
-                let view = self.overlayWindow.catView
-                view.physics.step(dt: dt, windowFrameInScreen: self.overlayWindow.frame)
-                view.updateHoverAndClickThrough()
-                view.needsDisplay = true
-            } else {
-                // Our cat is hidden, but Cat Link still needs live mouse speed for the friend.
-                InputEngine.shared.pollMouse(dt: min(dt, 1.0 / 25.0))
-            }
-            self.catLink.step(dt: dt)
+    /// Moves and draws both cats; returns the pace they want next.
+    private func frame(now: CFTimeInterval, dt: CFTimeInterval) -> FramePace {
+        let claude = ClaudeAlertCenter.shared
+        claude.step(now: now)
+        let breaks = BreakReminderCenter.shared
+        breaks.step()
+        overlayWindow.catView.physics.wantsAttention = claude.needsAttention || breaks.isWaving
+        overlayWindow.catView.physics.bubblesShowing = !claude.alerts.isEmpty || breaks.isShowingBubble
+        // A password field turns on Secure Input: the cat hides every key and covers its eyes.
+        if now - lastSecureInputCheck > 0.25 {
+            lastSecureInputCheck = now
+            let secure = IsSecureEventInputEnabled()
+            overlayWindow.catView.physics.passwordFocused = secure
+            if !secure { secureInputSince = 0 } else if secureInputSince == 0 { secureInputSince = now }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        renderTimer = timer
+        // Mouse speed is measured once per frame, over the real time since the last one (Cat Link needs it even
+        // while our cat is hidden).
+        InputEngine.shared.pollMouse(dt: CGFloat(min(now - lastMousePoll, FrameScheduler.maxCatchUp)))
+        lastMousePoll = now
+        var pace = FramePace.hidden
+        if isPetVisible {
+            let view = overlayWindow.catView
+            for step in FrameScheduler.steps(now: now, dt: dt) {
+                view.physics.step(dt: step.dt, windowFrameInScreen: overlayWindow.frame, clock: step.clock)
+            }
+            view.updateHoverAndClickThrough()
+            view.needsDisplay = true
+            pace = view.isDragging || claude.isAppearing(now: now) ? .full : view.physics.framePace(now: now)
+        }
+        return max(pace, catLink.step(now: now, dt: dt))
     }
 
     // MARK: - Menu Bar Icon & Menu

@@ -230,6 +230,30 @@ struct ScriptedFrameInput {
     var lastKeyActivityTime: CFTimeInterval
 }
 
+/// How often a cat needs drawing (CatPhysics.framePace; FrameScheduler draws at the fastest pace wanted).
+enum FramePace: Int, Comparable {
+    case hidden, asleep, gentle, full
+
+    /// Frames a second. To tune the slower rates by eye, start the app with e.g.
+    /// `--args -gentleFrameRate 30 -asleepFrameRate 12` (nothing is saved).
+    var framesPerSecond: Double {
+        switch self {
+        case .full: return 60
+        case .gentle: return Self.gentleRate
+        case .asleep, .hidden: return Self.asleepRate
+        }
+    }
+
+    private static let gentleRate = rate("gentleFrameRate", standard: 20)
+    private static let asleepRate = rate("asleepFrameRate", standard: 10)
+    private static func rate(_ key: String, standard: Double) -> Double {
+        let r = UserDefaults.standard.double(forKey: key)
+        return r >= 1 && r <= 60 ? r : standard
+    }
+
+    static func < (a: FramePace, b: FramePace) -> Bool { a.rawValue < b.rawValue }
+}
+
 // MARK: - Cat Physics & Procedural Animation State
 
 final class CatPhysics {
@@ -1292,18 +1316,57 @@ final class CatPhysics {
         }
     }
 
-    // MARK: - 60 FPS Simulation Step
+    // MARK: - How often to draw
 
-    func step(dt rawDt: CGFloat, windowFrameInScreen: CGRect, scripted: ScriptedFrameInput? = nil) {
+    /// When input last arrived and whether a key or button is held (kept by `step` for `framePace`).
+    private var lastInputTime: CFTimeInterval = 0
+    private var inputHeld = false
+
+    /// How often the cat needs drawing now: `.full` while you use the computer or anything moves quickly,
+    /// `.asleep` while it sleeps, `.gentle` for the slow idle life (breathing, tail sway, an idle glance).
+    func framePace(now: CFTimeInterval) -> FramePace {
+        if inputHeld || now - lastInputTime < 1.0 || now - lastScrollTime < 1.0 { return .full }
+        // Sleep Zs and music notes drift slowly (about 20 points a second), so they don't need full rate: music
+        // in headphones would otherwise keep it up as long as it plays.
+        if !keyGlow.isEmpty || !floatingKeycaps.isEmpty || sparkles.contains(where: { !$0.isSleepZ && $0.note == nil }) {
+            return .full
+        }
+        if isBlinking || yarn != nil || mosquito != nil || isCheering || isEarbudGesture || tailTouchStart > 0
+            || now < grumpyUntil || angerLevel > 0.01 || tailWarning > 0
+            || petHeadIntensity > 0.01 || petBodyIntensity > 0.01 { return .full }
+        if fastestMotion() > Self.gentleMotion { return .full }
+        return sleepiness > 0.9 ? .asleep : .gentle
+    }
+
+    /// Movement slower than this (canvas points a second) still looks smooth at the gentle rate.
+    private static let gentleMotion: CGFloat = 10
+
+    /// How fast the fastest part of the pose moves, roughly in canvas points a second (angles and other
+    /// values are weighted by how far they move the drawing).
+    private func fastestMotion() -> CGFloat {
+        let points = [leftPaw, rightPaw, hindFoot, mouseOffset].map { hypot($0.x.velocity, $0.y.velocity) }
+        let gaze = hypot(eyeGaze.x.velocity, eyeGaze.y.velocity) * 6
+        let weighted: [(Spring1D, CGFloat)] = [
+            (bodyShiftX, 1), (headOffsetY, 1), (bodyTilt, 60), (headTilt, 60), (bodySquash, 80),
+            (headYaw, 20), (headPitch, 20), (earFold, 15), (earTwitch, 15), (pupilScale, 10),
+            (huntIntensity, 20), (hindFootActive, 20), (mousePressLeft, 4), (mousePressRight, 4),
+            (scrollReach, 6), (coverSpring, 40),
+        ]
+        let springs = weighted.map { abs($0.0.velocity) * $0.1 }
+        return max(gaze, max(points.max() ?? 0, springs.max() ?? 0))
+    }
+
+    // MARK: - Simulation step
+
+    /// One movement step. Without `scripted`, it reads InputEngine, which the caller polls once per drawn frame;
+    /// `clock` is this step's moment when a frame takes several steps (default: now).
+    func step(dt rawDt: CGFloat, windowFrameInScreen: CGRect, scripted: ScriptedFrameInput? = nil,
+              clock: CFTimeInterval? = nil) {
         let dt = min(rawDt, 1.0 / 25.0)
         time += dt
 
         let engine = InputEngine.shared
-        if scripted == nil {
-            engine.pollMouse(dt: dt)
-        }
-
-        let now = scripted?.now ?? CACurrentMediaTime()
+        let now = scripted?.now ?? clock ?? CACurrentMediaTime()
         let demoKeysHeld = scripted == nil && now < demoKeysUntil   // a Demo button is "holding" keys
         let activeKeys = hidesKeys ? [] : (scripted?.activeKeys ?? (demoKeysHeld ? Set(demoKeys) : engine.activeKeys))
         let orderedKeys = hidesKeys ? [] : (scripted?.orderedKeys ?? (demoKeysHeld ? demoKeys : engine.pressedOrder))
@@ -1340,6 +1403,8 @@ final class CatPhysics {
 
         // 2. Sleepy idle detection
         let lastAnyActivity = max(curLastKeyTime, max(curLastMouseMove, lastPetTime))
+        lastInputTime = lastAnyActivity
+        inputHeld = !activeKeys.isEmpty || curLeftMouse || curRightMouse
         let idleSeconds = lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
         if !activeKeys.isEmpty { mosquitoDemoSleepUntil = 0 }   // typing ends the menu demo
         updateIdleLife(now: now, dt: dt, lastActivity: lastAnyActivity, keysDown: !activeKeys.isEmpty)

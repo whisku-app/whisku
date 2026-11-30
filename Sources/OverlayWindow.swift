@@ -19,7 +19,7 @@ final class CatCanvasView: NSView {
     private var isShowingBreakBubble: Bool { showsBreakReminder && BreakReminderCenter.shared.isShowingBubble }
 
     private var lastHoverCanvasPt: CGPoint?
-    private var isDragging = false
+    private(set) var isDragging = false
     private var dragStartScreenPt: CGPoint = .zero
     private var dragStartWindowOrigin: CGPoint = .zero
     private var isShowingOpenHand = false

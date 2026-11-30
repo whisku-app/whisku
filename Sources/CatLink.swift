@@ -640,13 +640,17 @@ final class RemoteCatDriver {
         syncKeys()
     }
 
-    func frameInput(now: CFTimeInterval, screen: CGRect) -> ScriptedFrameInput {
+    /// The friend's input for one frame, `dt` after the last one.
+    func frameInput(now: CFTimeInterval, dt: CFTimeInterval, screen: CGRect) -> ScriptedFrameInput {
         // Missed key-ups (lost messages) shouldn't leave a paw stuck forever.
         if heldKeys.contains(where: { now - $0.value.since > 20 }) {
             for (id, held) in heldKeys where now - held.since > 20 { heldKeys[id] = nil; order.removeAll { $0 == id } }
             syncKeys()
         }
-        if now - lastMouseSample > 0.3 { mouseVel = CGVector(dx: mouseVel.dx * 0.8, dy: mouseVel.dy * 0.8) }
+        if now - lastMouseSample > 0.3 {   // ×0.8 per 1/60 s, at any frame rate
+            let fade = CGFloat(pow(0.8, min(dt, 0.25) * 60))
+            mouseVel = CGVector(dx: mouseVel.dx * fade, dy: mouseVel.dy * fade)
+        }
         keyTimes.removeAll { now - $0 > 10 }
         physics.kpmOverride = keyTimes.count * 6
         let ordered = order.compactMap { heldKeys[$0]?.key }

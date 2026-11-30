@@ -13,6 +13,8 @@ final class CatLinkController: NSObject {
     var menuProvider: (() -> NSMenu)?
     /// True while linked with an online friend (for the menu bar indicator).
     var onIndicatorChange: ((Bool) -> Void)?
+    /// The friend did something (a key, the mouse, petting): draw at once and at full rate.
+    var onFriendActivity: (() -> Void)?
     var isLinkIndicatorOn: Bool { link.status == .linked || link.status == .friendPaused }
     /// Our sharing is paused (saved, so it survives a restart).
     var isSharingPaused: Bool { link.isPaused }
@@ -52,14 +54,18 @@ final class CatLinkController: NSObject {
         }
     }
 
-    func step(dt: CGFloat) {
-        guard let window = remoteWindow, window.isVisible, let driver else { return }
-        let now = CACurrentMediaTime()
+    /// Moves and draws the friend's cat; returns the pace it wants next (`.hidden` when it isn't shown).
+    func step(now: CFTimeInterval, dt: CFTimeInterval) -> FramePace {
+        guard let window = remoteWindow, window.isVisible, let driver else { return .hidden }
         let screen = NSScreen.main?.frame ?? window.frame
-        window.catView.physics.step(dt: dt, windowFrameInScreen: window.frame,
-                                    scripted: driver.frameInput(now: now, screen: screen))
+        var input = driver.frameInput(now: now, dt: dt, screen: screen)
+        for step in FrameScheduler.steps(now: now, dt: dt) {
+            input.now = step.clock
+            window.catView.physics.step(dt: step.dt, windowFrameInScreen: window.frame, scripted: input)
+        }
         window.catView.updateHoverAndClickThrough()
         window.catView.needsDisplay = true
+        return window.catView.isDragging ? .full : window.catView.physics.framePace(now: now)
     }
 
     func applyScale(_ scale: CGFloat) { remoteWindow?.applyScale(scale) }
@@ -88,6 +94,7 @@ final class CatLinkController: NSObject {
     private func applyFriend(_ event: CatLinkEvent) {
         // Events that were still on their way when the friend paused sharing.
         if link.status == .friendPaused && !isDemo { return }
+        defer { onFriendActivity?() }   // after the event is applied, so the frame at once shows it
         if event.k == "pet" {
             // The friend is petting OUR cat from their screen.
             guard let physics = mainWindow?.catView.physics else { return }
