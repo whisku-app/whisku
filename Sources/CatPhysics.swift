@@ -235,17 +235,19 @@ enum FramePace: Int, Comparable {
     case hidden, asleep, gentle, full
 
     /// Frames a second. To tune the slower rates by eye, start the app with e.g.
-    /// `--args -gentleFrameRate 30 -asleepFrameRate 12` (nothing is saved).
+    /// `--args -gentleFrameRate 30 -asleepFrameRate 30` (nothing is saved). Asleep is as smooth as idle: at 10 the
+    /// sleep Zs looked choppy. Hidden draws nothing, so 10 is plenty for the mouse speed Cat Link sends.
     var framesPerSecond: Double {
         switch self {
         case .full: return 60
         case .gentle: return Self.gentleRate
-        case .asleep, .hidden: return Self.asleepRate
+        case .asleep: return Self.asleepRate
+        case .hidden: return 10
         }
     }
 
     private static let gentleRate = rate("gentleFrameRate", standard: 20)
-    private static let asleepRate = rate("asleepFrameRate", standard: 10)
+    private static let asleepRate = rate("asleepFrameRate", standard: 20)
     private static func rate(_ key: String, standard: Double) -> Double {
         let r = UserDefaults.standard.double(forKey: key)
         return r >= 1 && r <= 60 ? r : standard

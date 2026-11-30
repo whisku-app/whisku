@@ -38,14 +38,16 @@ inline double commandLineRate(const wchar_t* name, double standard) {
 }
 
 /// Frames a second. To tune the slower rates by eye, start Whisku.exe with e.g.
-/// `-gentleFrameRate 30 -asleepFrameRate 12` (nothing is saved).
+/// `-gentleFrameRate 30 -asleepFrameRate 30` (nothing is saved). Asleep is as smooth as idle: at 10 the sleep Zs
+/// looked choppy. Hidden draws nothing, so 10 is plenty for the mouse speed Cat Link sends.
 inline double framesPerSecond(FramePace pace) {
     static const double gentle = commandLineRate(L"-gentleFrameRate", 20.0);
-    static const double asleep = commandLineRate(L"-asleepFrameRate", 10.0);
+    static const double asleep = commandLineRate(L"-asleepFrameRate", 20.0);
     switch (pace) {
         case FramePace::Full: return FullRate;
         case FramePace::Gentle: return gentle;
-        default: return asleep;
+        case FramePace::Asleep: return asleep;
+        default: return 10.0;
     }
 }
 
