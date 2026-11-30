@@ -3,6 +3,24 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.5.2 — 2026-11-30
+
+macOS 和 Windows。
+
+- 更省电：小猫空闲和睡觉时占用的 CPU 更少。
+- 右键菜单优化。
+- 猫咪连线配对优化。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Lighter on your computer: the cat uses less CPU while it idles or sleeps.
+- Improved right-click menu.
+- Improved Cat Link pairing.
+
 ## v1.5.1 — 2026-11-29
 
 macOS 和 Windows。
