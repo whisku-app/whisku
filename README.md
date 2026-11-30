@@ -33,7 +33,7 @@
 - **AI agent alerts.** A bubble over the cat when a [Claude Code](https://claude.com/claude-code) or [Codex](https://openai.com/codex/) session is done or needs your OK.
 - **Little habits.** It closes its eyes when you pet it, naps when you're away, gets grumpy if you keep touching its tail, and covers its eyes while you type a password.
 - **Make it yours.** Four coats, three keyboard themes, six eye colors and five sizes, in 7 languages.
-- **Small.** About 1 MB, native on both systems, and it updates itself.
+- **Small.** Under 2 MB, native on both systems, and it updates itself.
 
 | Classic black (Whisku) | Siamese | American Shorthair | Orange & white |
 | :---: | :---: | :---: | :---: |
@@ -78,7 +78,7 @@ The full policy is at [whisku.app/privacy](https://whisku.app/privacy/), and all
   - **Cat Link, only after you turn it on:** it goes through EMQX's free public relay server (broker.emqx.io) and sends:
     - which paw is typing (never the key). Nothing is sent while you type a password.
     - mouse actions (position, speed, clicks and scrolling) and petting
-    - your cat's nickname and colors, and whether headphones are on
+    - your cat's nickname and colors, and whether headphones are on and sound is playing
 
     All of it is encrypted, so the relay sees only random data, your IP address and when you send. [How it works](docs/cat-link-protocol.md)
 - **Permissions:** Input Monitoring on Mac. On Windows, the standard way to read keyboard and mouse input, with no administrator rights (except for games that run as administrator). To know when you're typing a password, Windows checks whether the text box is a password field, but never reads what's in it.
