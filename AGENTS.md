@@ -178,13 +178,24 @@ worktrees of one repository, so branches and commits are shared right away.
   1. The owner pushes the branch (with the user's OK, like every push). CI runs on every push.
   2. The review agent reviews it and tells the user and the owner which commit it checked. The review
      agent's own branches (`tests`) are reviewed by the feature agent instead.
-  3. On the user's OK, the owner moves the branch onto the latest `main` and pushes it. CI runs again, and
+  3. **The user tries it** if it changes anything the user can see or hear: a new feature, the cat's look
+     or behavior, sounds, or text in the app. Speed-only changes with identical frames, tests, CI and docs
+     skip this step.
+     - The owner sends the review agent a short "what to try" list with the review request.
+     - Once its review passes, the review agent installs that commit in its test copy, Whisku Test, and asks
+       the user to try it: "Try <feature> in Whisku Test: <what to look for>" under **Needs your OK** in its
+       status file, with CI's Windows screenshots (there's no Windows PC). It quits Whisku Test once the
+       user has tried it.
+     - If the user wants changes, they go back to the owner, and the review agent re-checks only what
+       changed.
+  4. On the user's OK, the owner moves the branch onto the latest `main` and pushes it. CI runs again, and
      this run decides the merge.
-  4. On the user's OK, the feature agent merges it, only if CI passed on that exact commit, and pushes
+  5. On the user's OK, the feature agent merges it, only if CI passed on that exact commit, and pushes
      `main`.
      - `perf`, `tests` and `marketing` are fast-forwarded (`git merge --ff-only`), so `main` gets each
        reviewed commit and the branch carries on without a reset.
      - A short feature branch becomes one squashed commit and is then deleted.
+     - For the feature agent's own branch, the user's "merge it" after trying it also covers step 4.
 - **Big releases** (a new middle number, such as 1.5.0) also get a cold read from something that hasn't
   followed the work: `/code-review`.
 
