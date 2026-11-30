@@ -131,6 +131,7 @@
   "demo": "演示",
   "bubblesAndKeyboard": "气泡和键盘",
   "showKeyBubblesS": "显示按键气泡 ([S] [W] [⇧])",
+  "showKeyBubbles": "显示按键气泡",
   "showMouseClickBubbles": "显示鼠标点击气泡 ([左键] [右键])",
   "showKeyLabels": "显示键盘字符",
   "theCatSHabits": "小猫的小动作",

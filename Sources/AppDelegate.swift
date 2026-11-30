@@ -353,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(actionItem(Loc.showMyCat, #selector(toggleVisibility), on: isPetVisible))
         }
         menu.addItem(actionItem(Loc.catCoat, #selector(openCatSettings)))   // coat, eyes, keyboard, size
+        menu.addItem(actionItem(Loc.showKeyBubbles, #selector(toggleKeyBubbles), on: CatSettings.shared.showKeyBadges))
         if catLink.isOn {
             menu.addItem(actionItem(Loc.pauseSharingMyCat, #selector(toggleSharingPaused), on: catLink.isSharingPaused))
         }
@@ -426,6 +427,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleFriendVisibility() {
         catLink.showFriendCat.toggle()
     }
+
+    /// The same switch as Settings › Fun › Show key bubbles (an open Settings window shows it within a second).
+    @objc private func toggleKeyBubbles() { CatSettings.shared.showKeyBadges.toggle() }
 
     @objc private func showAllCats() {
         if !isPetVisible { toggleVisibility() }

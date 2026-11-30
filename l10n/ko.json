@@ -131,6 +131,7 @@
   "demo": "데모",
   "bubblesAndKeyboard": "말풍선과 키보드",
   "showKeyBubblesS": "키 말풍선 표시 ([S] [W] [⇧])",
+  "showKeyBubbles": "키 말풍선 표시",
   "showMouseClickBubbles": "마우스 클릭 말풍선 표시 ([왼쪽] [오른쪽])",
   "showKeyLabels": "키 글자 표시",
   "theCatSHabits": "고양이의 습관",

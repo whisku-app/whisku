@@ -131,6 +131,7 @@
   "demo": "Demo",
   "bubblesAndKeyboard": "Burbujas y teclado",
   "showKeyBubblesS": "Mostrar burbujas de teclas ([S] [W] [⇧])",
+  "showKeyBubbles": "Mostrar burbujas de teclas",
   "showMouseClickBubbles": "Mostrar burbujas de clics ([Izq.] [Der.])",
   "showKeyLabels": "Mostrar etiquetas de las teclas",
   "theCatSHabits": "Costumbres del gato",

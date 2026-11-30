@@ -131,6 +131,7 @@
   "demo": "Demo",
   "bubblesAndKeyboard": "Bubbles and keyboard",
   "showKeyBubblesS": "Show key bubbles ([S] [W] [⇧])",
+  "showKeyBubbles": "Show key bubbles",
   "showMouseClickBubbles": "Show mouse click bubbles ([Left] [Right])",
   "showKeyLabels": "Show key labels",
   "theCatSHabits": "The cat's habits",

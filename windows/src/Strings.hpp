@@ -149,6 +149,7 @@ inline const wchar_t* const en[] = {
     L"Demo",
     L"Bubbles and keyboard",
     L"Show key bubbles ([S] [W] [⇧])",
+    L"Show key bubbles",
     L"Show mouse click bubbles ([Left] [Right])",
     L"Show key labels",
     L"The cat's habits",
@@ -445,6 +446,7 @@ inline const wchar_t* const zhHans[] = {
     L"演示",
     L"气泡和键盘",
     L"显示按键气泡 ([S] [W] [⇧])",
+    L"显示按键气泡",
     L"显示鼠标点击气泡 ([左键] [右键])",
     L"显示键盘字符",
     L"小猫的小动作",
@@ -741,6 +743,7 @@ inline const wchar_t* const zhHant[] = {
     L"示範",
     L"泡泡和鍵盤",
     L"顯示按鍵泡泡 ([S] [W] [⇧])",
+    L"顯示按鍵泡泡",
     L"顯示滑鼠點擊泡泡 ([左鍵] [右鍵])",
     L"顯示按鍵文字",
     L"貓咪的小習慣",
@@ -1037,6 +1040,7 @@ inline const wchar_t* const ja[] = {
     L"デモ",
     L"吹き出しとキーボード",
     L"キーの吹き出しを表示 ([S] [W] [⇧])",
+    L"キーの吹き出しを表示",
     L"マウスクリックの吹き出しを表示 ([左] [右])",
     L"キーの文字を表示",
     L"猫のしぐさ",
@@ -1333,6 +1337,7 @@ inline const wchar_t* const ko[] = {
     L"데모",
     L"말풍선과 키보드",
     L"키 말풍선 표시 ([S] [W] [⇧])",
+    L"키 말풍선 표시",
     L"마우스 클릭 말풍선 표시 ([왼쪽] [오른쪽])",
     L"키 글자 표시",
     L"고양이의 습관",
@@ -1629,6 +1634,7 @@ inline const wchar_t* const fr[] = {
     L"Démo",
     L"Bulles et clavier",
     L"Afficher les bulles de touches ([S] [W] [⇧])",
+    L"Afficher les bulles de touches",
     L"Afficher les bulles de clics ([Gauche] [Droite])",
     L"Afficher les libellés des touches",
     L"Les habitudes du chat",
@@ -1925,6 +1931,7 @@ inline const wchar_t* const es[] = {
     L"Demo",
     L"Burbujas y teclado",
     L"Mostrar burbujas de teclas ([S] [W] [⇧])",
+    L"Mostrar burbujas de teclas",
     L"Mostrar burbujas de clics ([Izq.] [Der.])",
     L"Mostrar etiquetas de las teclas",
     L"Costumbres del gato",
@@ -2378,329 +2385,331 @@ inline const wchar_t* demo() { return detail::s(129); }
 inline const wchar_t* bubblesAndKeyboard() { return detail::s(130); }
 /// Show key bubbles ([S] [W] [⇧])
 inline const wchar_t* showKeyBubblesS() { return detail::s(131); }
+/// Show key bubbles
+inline const wchar_t* showKeyBubbles() { return detail::s(132); }
 /// Show mouse click bubbles ([Left] [Right])
-inline const wchar_t* showMouseClickBubbles() { return detail::s(132); }
+inline const wchar_t* showMouseClickBubbles() { return detail::s(133); }
 /// Show key labels
-inline const wchar_t* showKeyLabels() { return detail::s(133); }
+inline const wchar_t* showKeyLabels() { return detail::s(134); }
 /// The cat's habits
-inline const wchar_t* theCatSHabits() { return detail::s(134); }
+inline const wchar_t* theCatSHabits() { return detail::s(135); }
 /// Types when you press keys
-inline const wchar_t* typesWhenYouPress() { return detail::s(135); }
+inline const wchar_t* typesWhenYouPress() { return detail::s(136); }
 /// 3 keys at once: presses one with a foot 🐾
-inline const wchar_t* n3KeysAtOnce() { return detail::s(136); }
+inline const wchar_t* n3KeysAtOnce() { return detail::s(137); }
 /// Closes its eyes when petted
-inline const wchar_t* closesItsEyesWhen() { return detail::s(137); }
+inline const wchar_t* closesItsEyesWhen() { return detail::s(138); }
 /// Wears AirPods with headphones 🎧
-inline const wchar_t* wearsAirPodsWithHeadphones() { return detail::s(138); }
+inline const wchar_t* wearsAirPodsWithHeadphones() { return detail::s(139); }
 /// A mosquito visits while it sleeps 🦟
-inline const wchar_t* aMosquitoVisitsWhile() { return detail::s(139); }
+inline const wchar_t* aMosquitoVisitsWhile() { return detail::s(140); }
 /// Gets grumpy if you keep touching its tail 💢
-inline const wchar_t* getsGrumpyIfYou() { return detail::s(140); }
+inline const wchar_t* getsGrumpyIfYou() { return detail::s(141); }
 /// Plays with a ball of yarn while you're away 🧶
-inline const wchar_t* playsWithABall() { return detail::s(141); }
+inline const wchar_t* playsWithABall() { return detail::s(142); }
 /// Wakes up after a 30–40 minute nap: stretches and yawns
-inline const wchar_t* wakesUpAfterA() { return detail::s(142); }
+inline const wchar_t* wakesUpAfterA() { return detail::s(143); }
 /// Covers its eyes while you type a password 🙈
-inline const wchar_t* coversItsEyesWhile() { return detail::s(143); }
+inline const wchar_t* coversItsEyesWhile() { return detail::s(144); }
 /// AI agent alerts 🤖
-inline const wchar_t* aiAgentAlerts() { return detail::s(144); }
+inline const wchar_t* aiAgentAlerts() { return detail::s(145); }
 /// Alert when a session is done or needs you
-inline const wchar_t* alertWhenASession() { return detail::s(145); }
+inline const wchar_t* alertWhenASession() { return detail::s(146); }
 /// Sound
-inline const wchar_t* sound() { return detail::s(146); }
+inline const wchar_t* sound() { return detail::s(147); }
 /// Try “done”
-inline const wchar_t* tryDone() { return detail::s(147); }
+inline const wchar_t* tryDone() { return detail::s(148); }
 /// Try “needs you”
-inline const wchar_t* tryNeedsYou() { return detail::s(148); }
+inline const wchar_t* tryNeedsYou() { return detail::s(149); }
 /// Set up hooks
-inline const wchar_t* setUpHooks() { return detail::s(149); }
+inline const wchar_t* setUpHooks() { return detail::s(150); }
 /// Copy hook settings
-inline const wchar_t* copyHookSettings() { return detail::s(150); }
+inline const wchar_t* copyHookSettings() { return detail::s(151); }
 /// Codex runs a new hook only after you trust it once: Settings → Hooks in the ChatGPT app, or /hooks in the Codex CLI.
-inline const wchar_t* codexRunsANewHook() { return detail::s(151); }
+inline const wchar_t* codexRunsANewHook() { return detail::s(152); }
 /// AI agent alerts stay on this computer and never go over Cat Link.
-inline const wchar_t* aiAgentAlertsStay() { return detail::s(152); }
+inline const wchar_t* aiAgentAlertsStay() { return detail::s(153); }
 /// Break reminder ☕
-inline const wchar_t* breakReminder() { return detail::s(153); }
+inline const wchar_t* breakReminder() { return detail::s(154); }
 /// Remind me after working
-inline const wchar_t* remindMeAfterWorking() { return detail::s(154); }
+inline const wchar_t* remindMeAfterWorking() { return detail::s(155); }
 /// Off
-inline const wchar_t* off() { return detail::s(155); }
+inline const wchar_t* off() { return detail::s(156); }
 /// Now
-inline const wchar_t* now2() { return detail::s(156); }
+inline const wchar_t* now2() { return detail::s(157); }
 /// Next reminder
-inline const wchar_t* nextReminder() { return detail::s(157); }
+inline const wchar_t* nextReminder() { return detail::s(158); }
 /// Preview the reminder
-inline const wchar_t* previewTheReminder() { return detail::s(158); }
+inline const wchar_t* previewTheReminder() { return detail::s(159); }
 /// Status
-inline const wchar_t* status() { return detail::s(159); }
+inline const wchar_t* status() { return detail::s(160); }
 /// Reason
-inline const wchar_t* reason() { return detail::s(160); }
+inline const wchar_t* reason() { return detail::s(161); }
 /// Pairing code
-inline const wchar_t* pairingCode() { return detail::s(161); }
+inline const wchar_t* pairingCode() { return detail::s(162); }
 /// Copy
-inline const wchar_t* copy() { return detail::s(162); }
+inline const wchar_t* copy() { return detail::s(163); }
 /// Disconnect
-inline const wchar_t* disconnect() { return detail::s(163); }
+inline const wchar_t* disconnect() { return detail::s(164); }
 /// Create a pairing code to invite a friend…
-inline const wchar_t* createAPairingCode() { return detail::s(164); }
+inline const wchar_t* createAPairingCode() { return detail::s(165); }
 /// Friend's pairing code
-inline const wchar_t* friendSPairingCode() { return detail::s(165); }
+inline const wchar_t* friendSPairingCode() { return detail::s(166); }
 /// Link
-inline const wchar_t* link() { return detail::s(166); }
+inline const wchar_t* link() { return detail::s(167); }
 /// That code isn't right: check that you copied all of it (it starts with WK- and has 5 groups of 4 characters).
-inline const wchar_t* thatCodeIsnT() { return detail::s(167); }
+inline const wchar_t* thatCodeIsnT() { return detail::s(168); }
 /// Reconnect ({saved})
-inline std::wstring reconnect(const std::wstring& saved) { return detail::f(168, { { L"saved", saved } }); }
+inline std::wstring reconnect(const std::wstring& saved) { return detail::f(169, { { L"saved", saved } }); }
 /// Your friend can't see your cat or any of your activity.
-inline const wchar_t* yourFriendCanT() { return detail::s(169); }
+inline const wchar_t* yourFriendCanT() { return detail::s(170); }
 /// Show my friend's cat
-inline const wchar_t* showMyFriendS() { return detail::s(170); }
+inline const wchar_t* showMyFriendS() { return detail::s(171); }
 /// My nickname
-inline const wchar_t* myNickname() { return detail::s(171); }
+inline const wchar_t* myNickname() { return detail::s(172); }
 /// Not set
-inline const wchar_t* notSet() { return detail::s(172); }
+inline const wchar_t* notSet() { return detail::s(173); }
 /// Server for new pairing codes
-inline const wchar_t* serverForNewPairing() { return detail::s(173); }
+inline const wchar_t* serverForNewPairing() { return detail::s(174); }
 /// Your nickname shows above your cat on your friend's screen (up to 16 characters).
-inline const wchar_t* yourNicknameShowsAbove() { return detail::s(174); }
+inline const wchar_t* yourNicknameShowsAbove() { return detail::s(175); }
 /// 🎬 Demo: pretend friend
-inline const wchar_t* demoPretendFriend2() { return detail::s(175); }
+inline const wchar_t* demoPretendFriend2() { return detail::s(176); }
 /// What does my friend see?
-inline const wchar_t* whatDoesMyFriend() { return detail::s(176); }
+inline const wchar_t* whatDoesMyFriend() { return detail::s(177); }
 /// Version {version}
-inline std::wstring version(const std::wstring& version) { return detail::f(177, { { L"version", version } }); }
+inline std::wstring version(const std::wstring& version) { return detail::f(178, { { L"version", version } }); }
 ///  (test build, no updates)
-inline const wchar_t* testBuildNoUpdates() { return detail::s(178); }
+inline const wchar_t* testBuildNoUpdates() { return detail::s(179); }
 /// ⏳ Downloading {update}…
-inline std::wstring downloading(const std::wstring& update) { return detail::f(179, { { L"update", update } }); }
+inline std::wstring downloading(const std::wstring& update) { return detail::f(180, { { L"update", update } }); }
 /// 🆕 Update to {update}
-inline std::wstring updateTo(const std::wstring& update) { return detail::f(180, { { L"update", update } }); }
+inline std::wstring updateTo(const std::wstring& update) { return detail::f(181, { { L"update", update } }); }
 /// Check for updates
-inline const wchar_t* checkForUpdates() { return detail::s(181); }
+inline const wchar_t* checkForUpdates() { return detail::s(182); }
 /// What's new
-inline const wchar_t* whatSNew() { return detail::s(182); }
+inline const wchar_t* whatSNew() { return detail::s(183); }
 /// Whisku on GitHub
-inline const wchar_t* whiskuOnGitHub() { return detail::s(183); }
+inline const wchar_t* whiskuOnGitHub() { return detail::s(184); }
 /// Buy the cat a treat
-inline const wchar_t* buyTheCatA() { return detail::s(184); }
+inline const wchar_t* buyTheCatA() { return detail::s(185); }
 /// Donate
-inline const wchar_t* donate() { return detail::s(185); }
+inline const wchar_t* donate() { return detail::s(186); }
 /// https://whisku.app/donate/
-inline const wchar_t* httpsWhiskuAppDonate() { return detail::s(186); }
+inline const wchar_t* httpsWhiskuAppDonate() { return detail::s(187); }
 /// Whisku is free. If you enjoy it, you can chip in on the website by card, PayPal, WeChat Pay or Alipay. It works the
-inline const wchar_t* whiskuIsFreeIf() { return detail::s(187); }
+inline const wchar_t* whiskuIsFreeIf() { return detail::s(188); }
 /// Whisku started from KuroCat v1.3.3 by chanke17, with the Shorthair and Orange & white coats by andyforfun168.
-inline const wchar_t* whiskuStartedFromKuroCat() { return detail::s(188); }
+inline const wchar_t* whiskuStartedFromKuroCat() { return detail::s(189); }
 /// Enjoy your break
-inline const wchar_t* enjoyYourBreak2() { return detail::s(189); }
+inline const wchar_t* enjoyYourBreak2() { return detail::s(190); }
 /// ● Hardware-level listening (Raw Input, typing and games)
-inline const wchar_t* hardwareLevelListeningRaw() { return detail::s(190); }
+inline const wchar_t* hardwareLevelListeningRaw() { return detail::s(191); }
 /// ⚠ Raw Input not running
-inline const wchar_t* rawInputNotRunning() { return detail::s(191); }
+inline const wchar_t* rawInputNotRunning() { return detail::s(192); }
 /// Keyboard
-inline const wchar_t* keyboard2() { return detail::s(192); }
+inline const wchar_t* keyboard2() { return detail::s(193); }
 /// Listening
-inline const wchar_t* listening() { return detail::s(193); }
+inline const wchar_t* listening() { return detail::s(194); }
 /// Administrator
-inline const wchar_t* administrator() { return detail::s(194); }
+inline const wchar_t* administrator() { return detail::s(195); }
 /// ✓ Running as administrator
-inline const wchar_t* runningAsAdministrator() { return detail::s(195); }
+inline const wchar_t* runningAsAdministrator() { return detail::s(196); }
 /// If keys don't show in a game
-inline const wchar_t* ifKeysDonT() { return detail::s(196); }
+inline const wchar_t* ifKeysDonT() { return detail::s(197); }
 /// Restart as administrator
-inline const wchar_t* restartAsAdministrator() { return detail::s(197); }
+inline const wchar_t* restartAsAdministrator() { return detail::s(198); }
 /// Always run as administrator
-inline const wchar_t* alwaysRunAsAdministrator() { return detail::s(198); }
+inline const wchar_t* alwaysRunAsAdministrator() { return detail::s(199); }
 /// Window
-inline const wchar_t* window() { return detail::s(199); }
+inline const wchar_t* window() { return detail::s(200); }
 /// Start with Windows
-inline const wchar_t* startWithWindows() { return detail::s(200); }
+inline const wchar_t* startWithWindows() { return detail::s(201); }
 /// Always on top
-inline const wchar_t* alwaysOnTop() { return detail::s(201); }
+inline const wchar_t* alwaysOnTop() { return detail::s(202); }
 /// Clicks go through the cat. Ctrl+Alt+Shift+P turns it on or off; hold Alt to right-click or drag the cat anyway.
-inline const wchar_t* clicksGoThroughTheCat() { return detail::s(202); }
+inline const wchar_t* clicksGoThroughTheCat() { return detail::s(203); }
 /// Look
-inline const wchar_t* look() { return detail::s(203); }
+inline const wchar_t* look() { return detail::s(204); }
 /// Classic black cat (original)
-inline const wchar_t* classicBlackCatOriginal() { return detail::s(204); }
+inline const wchar_t* classicBlackCatOriginal() { return detail::s(205); }
 /// Seal-point Siamese
-inline const wchar_t* sealPointSiamese() { return detail::s(205); }
+inline const wchar_t* sealPointSiamese() { return detail::s(206); }
 /// American Shorthair (silver tabby & white)
-inline const wchar_t* americanShorthairSilverTabby() { return detail::s(206); }
+inline const wchar_t* americanShorthairSilverTabby() { return detail::s(207); }
 /// Orange & white
-inline const wchar_t* orangeWhite() { return detail::s(207); }
+inline const wchar_t* orangeWhite() { return detail::s(208); }
 /// Classic neon chartreuse (original)
-inline const wchar_t* classicNeonChartreuseOriginal() { return detail::s(208); }
+inline const wchar_t* classicNeonChartreuseOriginal() { return detail::s(209); }
 /// Siamese sapphire blue
-inline const wchar_t* siameseSapphireBlue() { return detail::s(209); }
+inline const wchar_t* siameseSapphireBlue() { return detail::s(210); }
 /// Amber gold
-inline const wchar_t* amberGold() { return detail::s(210); }
+inline const wchar_t* amberGold() { return detail::s(211); }
 /// Ice blue
-inline const wchar_t* iceBlue() { return detail::s(211); }
+inline const wchar_t* iceBlue() { return detail::s(212); }
 /// Soft amber
-inline const wchar_t* softAmber() { return detail::s(212); }
+inline const wchar_t* softAmber() { return detail::s(213); }
 /// Pale gold-green
-inline const wchar_t* paleGoldGreen() { return detail::s(213); }
+inline const wchar_t* paleGoldGreen() { return detail::s(214); }
 /// Classic cream & warm yellow (original)
-inline const wchar_t* classicCreamWarmYellow() { return detail::s(214); }
+inline const wchar_t* classicCreamWarmYellow() { return detail::s(215); }
 /// Midnight hacker black
-inline const wchar_t* midnightHackerBlack() { return detail::s(215); }
+inline const wchar_t* midnightHackerBlack() { return detail::s(216); }
 /// Retro cream grey
-inline const wchar_t* retroCreamGrey() { return detail::s(216); }
+inline const wchar_t* retroCreamGrey() { return detail::s(217); }
 /// Size
-inline const wchar_t* size2() { return detail::s(217); }
+inline const wchar_t* size2() { return detail::s(218); }
 /// Mini (0.65x)
-inline const wchar_t* mini065x() { return detail::s(218); }
+inline const wchar_t* mini065x() { return detail::s(219); }
 /// Small (0.85x)
-inline const wchar_t* small085x() { return detail::s(219); }
+inline const wchar_t* small085x() { return detail::s(220); }
 /// Standard (1x)
-inline const wchar_t* standard1x() { return detail::s(220); }
+inline const wchar_t* standard1x() { return detail::s(221); }
 /// Large (1.25x)
-inline const wchar_t* large125x() { return detail::s(221); }
+inline const wchar_t* large125x() { return detail::s(222); }
 /// Extra large (1.5x)
-inline const wchar_t* extraLarge15x() { return detail::s(222); }
+inline const wchar_t* extraLarge15x() { return detail::s(223); }
 /// 3 keys at once: presses one with a foot
-inline const wchar_t* n3KeysAtOncePresses() { return detail::s(223); }
+inline const wchar_t* n3KeysAtOncePresses() { return detail::s(224); }
 /// Wears AirPods with headphones
-inline const wchar_t* wearsAirPodsWithHeadphones2() { return detail::s(224); }
+inline const wchar_t* wearsAirPodsWithHeadphones2() { return detail::s(225); }
 /// A mosquito visits while it sleeps
-inline const wchar_t* aMosquitoVisitsWhileIt() { return detail::s(225); }
+inline const wchar_t* aMosquitoVisitsWhileIt() { return detail::s(226); }
 /// Gets grumpy if you keep touching its tail
-inline const wchar_t* getsGrumpyIfYouKeep() { return detail::s(226); }
+inline const wchar_t* getsGrumpyIfYouKeep() { return detail::s(227); }
 /// Plays with a ball of yarn while you're away
-inline const wchar_t* playsWithABallOf() { return detail::s(227); }
+inline const wchar_t* playsWithABallOf() { return detail::s(228); }
 /// Covers its eyes while you type a password
-inline const wchar_t* coversItsEyesWhileYou() { return detail::s(228); }
+inline const wchar_t* coversItsEyesWhileYou() { return detail::s(229); }
 /// AI agent alerts
-inline const wchar_t* aiAgentAlerts2() { return detail::s(229); }
+inline const wchar_t* aiAgentAlerts2() { return detail::s(230); }
 /// Break reminder
-inline const wchar_t* breakReminder2() { return detail::s(230); }
+inline const wchar_t* breakReminder2() { return detail::s(231); }
 /// Or enter a friend's pairing code:
-inline const wchar_t* orEnterAFriend() { return detail::s(231); }
+inline const wchar_t* orEnterAFriend() { return detail::s(232); }
 /// Sharing
-inline const wchar_t* sharing() { return detail::s(232); }
+inline const wchar_t* sharing() { return detail::s(233); }
 /// Pause sharing my cat
-inline const wchar_t* pauseSharingMyCat2() { return detail::s(233); }
+inline const wchar_t* pauseSharingMyCat2() { return detail::s(234); }
 /// Demo: pretend friend
-inline const wchar_t* demoPretendFriend3() { return detail::s(234); }
+inline const wchar_t* demoPretendFriend3() { return detail::s(235); }
 /// Whisku keyboard cat (click for the menu)
-inline const wchar_t* whiskuKeyboardCatClick() { return detail::s(235); }
+inline const wchar_t* whiskuKeyboardCatClick() { return detail::s(236); }
 /// Whisku can't hear this game's keyboard
-inline const wchar_t* whiskuCanTHear() { return detail::s(236); }
+inline const wchar_t* whiskuCanTHear() { return detail::s(237); }
 /// This game runs as administrator, so Windows hides its keyboard input. Right-click the cat or the tray icon → “Restar
-inline const wchar_t* thisGameRunsAs() { return detail::s(237); }
+inline const wchar_t* thisGameRunsAs() { return detail::s(238); }
 /// Save
-inline const wchar_t* save() { return detail::s(238); }
+inline const wchar_t* save() { return detail::s(239); }
 ///
-inline const wchar_t* withPauseSharingMy() { return detail::s(239); }
+inline const wchar_t* withPauseSharingMy() { return detail::s(240); }
 /// Whisku · Cat Link on (sharing paused)
-inline const wchar_t* whiskuCatLinkOn() { return detail::s(240); }
+inline const wchar_t* whiskuCatLinkOn() { return detail::s(241); }
 /// Whisku · Cat Link on
-inline const wchar_t* whiskuCatLinkOn2() { return detail::s(241); }
+inline const wchar_t* whiskuCatLinkOn2() { return detail::s(242); }
 /// Your friend
-inline const wchar_t* yourFriend2() { return detail::s(242); }
+inline const wchar_t* yourFriend2() { return detail::s(243); }
 /// 🔗 Cat Link connected
-inline const wchar_t* catLinkConnected() { return detail::s(243); }
+inline const wchar_t* catLinkConnected() { return detail::s(244); }
 /// Whisku Cat Link
-inline const wchar_t* whiskuCatLink() { return detail::s(244); }
+inline const wchar_t* whiskuCatLink() { return detail::s(245); }
 /// No pairing code found on the clipboard.
-inline const wchar_t* noPairingCodeFound() { return detail::s(245); }
+inline const wchar_t* noPairingCodeFound() { return detail::s(246); }
 /// Your nickname
-inline const wchar_t* yourNickname() { return detail::s(246); }
+inline const wchar_t* yourNickname() { return detail::s(247); }
 /// Shown above your cat on your friend's screen.
-inline const wchar_t* shownAboveYourCat() { return detail::s(247); }
+inline const wchar_t* shownAboveYourCat() { return detail::s(248); }
 /// ⚠ Raw Input not running (see Settings)
-inline const wchar_t* rawInputNotRunningSee() { return detail::s(248); }
+inline const wchar_t* rawInputNotRunningSee() { return detail::s(249); }
 /// ⚠ The last game ran as administrator: click to restart as administrator
-inline const wchar_t* theLastGameRan() { return detail::s(249); }
+inline const wchar_t* theLastGameRan() { return detail::s(250); }
 /// Next break at
-inline const wchar_t* nextBreakAt2() { return detail::s(250); }
+inline const wchar_t* nextBreakAt2() { return detail::s(251); }
 /// Whisku full click-through is on
-inline const wchar_t* whiskuFullClickThrough() { return detail::s(251); }
+inline const wchar_t* whiskuFullClickThrough() { return detail::s(252); }
 /// Press Ctrl+Alt+Shift+P again, or hold Alt and right-click the cat, to turn it off
-inline const wchar_t* pressCtrlAltShift() { return detail::s(252); }
+inline const wchar_t* pressCtrlAltShift() { return detail::s(253); }
 /// Whisku full click-through is off
-inline const wchar_t* whiskuFullClickThroughIs() { return detail::s(253); }
+inline const wchar_t* whiskuFullClickThroughIs() { return detail::s(254); }
 /// You can drag, pet and right-click the cat again
-inline const wchar_t* youCanDragPet() { return detail::s(254); }
+inline const wchar_t* youCanDragPet() { return detail::s(255); }
 /// Whisku update
-inline const wchar_t* whiskuUpdate() { return detail::s(255); }
+inline const wchar_t* whiskuUpdate() { return detail::s(256); }
 /// Whisku updates
-inline const wchar_t* whiskuUpdates() { return detail::s(256); }
+inline const wchar_t* whiskuUpdates() { return detail::s(257); }
 /// Downloading or installing the update failed. Open the download page to download it manually?
-inline const wchar_t* downloadingOrInstallingThe() { return detail::s(257); }
+inline const wchar_t* downloadingOrInstallingThe() { return detail::s(258); }
 /// Whisku update
-inline const wchar_t* whiskuUpdate2() { return detail::s(258); }
+inline const wchar_t* whiskuUpdate2() { return detail::s(259); }
 /// Codex runs a new hook only after you trust it once: in the ChatGPT app, open Settings → Hooks; in the Codex CLI, typ
-inline const wchar_t* codexRunsANewHookOnly() { return detail::s(259); }
+inline const wchar_t* codexRunsANewHookOnly() { return detail::s(260); }
 /// If a Claude Code session that's already open doesn't show them, reopen it. Your old settings.json is kept as setting
-inline const wchar_t* ifAClaudeCodeSession() { return detail::s(260); }
+inline const wchar_t* ifAClaudeCodeSession() { return detail::s(261); }
 /// The cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.
-inline const wchar_t* theCatTellsYouWhen() { return detail::s(261); }
+inline const wchar_t* theCatTellsYouWhen() { return detail::s(262); }
 /// It isn't JSON that Whisku can read (or it can't be written), so it was left as it is. Use “Copy hook settings” to ad
-inline const wchar_t* itIsnTJSONThat() { return detail::s(262); }
+inline const wchar_t* itIsnTJSONThat() { return detail::s(263); }
 /// Siamese sapphire blue (Siamese default)
-inline const wchar_t* eyeSiameseBlue() { return detail::s(263); }
+inline const wchar_t* eyeSiameseBlue() { return detail::s(264); }
 /// Hardware-level listening (HID + EventTap)
-inline const wchar_t* inputFullHardware() { return detail::s(264); }
+inline const wchar_t* inputFullHardware() { return detail::s(265); }
 /// Hardware HID listening (typing and games)
-inline const wchar_t* inputHidOnly() { return detail::s(265); }
+inline const wchar_t* inputHidOnly() { return detail::s(266); }
 /// Global event listening (EventTap)
-inline const wchar_t* inputEventTapOnly() { return detail::s(266); }
+inline const wchar_t* inputEventTapOnly() { return detail::s(267); }
 /// Allow Input Monitoring to see the keyboard everywhere
-inline const wchar_t* inputNeedsPermission() { return detail::s(267); }
+inline const wchar_t* inputNeedsPermission() { return detail::s(268); }
 /// Mini
-inline const wchar_t* sizeMini() { return detail::s(268); }
+inline const wchar_t* sizeMini() { return detail::s(269); }
 /// Small
-inline const wchar_t* sizeSmall() { return detail::s(269); }
+inline const wchar_t* sizeSmall() { return detail::s(270); }
 /// Standard
-inline const wchar_t* sizeStandard() { return detail::s(270); }
+inline const wchar_t* sizeStandard() { return detail::s(271); }
 /// Large
-inline const wchar_t* sizeLarge() { return detail::s(271); }
+inline const wchar_t* sizeLarge() { return detail::s(272); }
 /// Extra large
-inline const wchar_t* sizeExtraLarge() { return detail::s(272); }
+inline const wchar_t* sizeExtraLarge() { return detail::s(273); }
 /// {count} minutes
-inline std::wstring durationMinutes(int count) { return detail::p(273, count, {  }); }
+inline std::wstring durationMinutes(int count) { return detail::p(274, count, {  }); }
 /// {count} hours
-inline std::wstring durationHours(int count) { return detail::p(274, count, {  }); }
+inline std::wstring durationHours(int count) { return detail::p(275, count, {  }); }
 /// Your friend sees: that you're typing (only whether your left or right paw is typing, never which key), mouse movemen
-inline const wchar_t* catLinkWhatIsShared() { return detail::s(275); }
+inline const wchar_t* catLinkWhatIsShared() { return detail::s(276); }
 /// With ⏸ Pause sharing my cat on, your cat disappears from your friend's screen and none of your activity is sent, onl
-inline const wchar_t* catLinkPauseAndDisconnect() { return detail::s(276); }
+inline const wchar_t* catLinkPauseAndDisconnect() { return detail::s(277); }
 /// You've worked for {duration}. Time for a break
-inline std::wstring breakTitle(const std::wstring& duration) { return detail::f(277, { { L"duration", duration } }); }
+inline std::wstring breakTitle(const std::wstring& duration) { return detail::f(278, { { L"duration", duration } }); }
 /// {who} · online
-inline std::wstring friendLabelOnline(const std::wstring& who) { return detail::f(278, { { L"who", who } }); }
+inline std::wstring friendLabelOnline(const std::wstring& who) { return detail::f(279, { { L"who", who } }); }
 /// {who} · offline
-inline std::wstring friendLabelOffline(const std::wstring& who) { return detail::f(279, { { L"who", who } }); }
+inline std::wstring friendLabelOffline(const std::wstring& who) { return detail::f(280, { { L"who", who } }); }
 /// {who} · reconnecting…
-inline std::wstring friendLabelReconnecting(const std::wstring& who) { return detail::f(280, { { L"who", who } }); }
+inline std::wstring friendLabelReconnecting(const std::wstring& who) { return detail::f(281, { { L"who", who } }); }
 /// {name} done
-inline std::wstring alertDone(const std::wstring& name) { return detail::f(281, { { L"name", name } }); }
+inline std::wstring alertDone(const std::wstring& name) { return detail::f(282, { { L"name", name } }); }
 /// Linked with {friend} ●
-inline std::wstring linkedWithDot(const std::wstring& friend_) { return detail::f(282, { { L"friend", friend_ } }); }
+inline std::wstring linkedWithDot(const std::wstring& friend_) { return detail::f(283, { { L"friend", friend_ } }); }
 /// Reconnect ({code})
-inline std::wstring reconnectCode(const std::wstring& code) { return detail::f(283, { { L"code", code } }); }
+inline std::wstring reconnectCode(const std::wstring& code) { return detail::f(284, { { L"code", code } }); }
 /// {name}'s cat is on your desktop now. It types and moves the mouse along with them.
-inline std::wstring catLinkFriendArrived(const std::wstring& name) { return detail::f(284, { { L"name", name } }); }
+inline std::wstring catLinkFriendArrived(const std::wstring& name) { return detail::f(285, { { L"name", name } }); }
 /// The pairing code is copied to the clipboard:
-inline std::wstring pairingCodeCopied(const std::wstring& code) { return detail::f(285, { { L"code", code } }); }
+inline std::wstring pairingCodeCopied(const std::wstring& code) { return detail::f(286, { { L"code", code } }); }
 /// Link with this pairing code?
-inline std::wstring linkWithThisCode(const std::wstring& code) { return detail::f(286, { { L"code", code } }); }
+inline std::wstring linkWithThisCode(const std::wstring& code) { return detail::f(287, { { L"code", code } }); }
 /// ⌨ Keys today {keys}
-inline std::wstring keysTodayWin(const std::wstring& keys) { return detail::f(287, { { L"keys", keys } }); }
+inline std::wstring keysTodayWin(const std::wstring& keys) { return detail::f(288, { { L"keys", keys } }); }
 /// 🆕 New version {version} (click to update)
-inline std::wstring newVersionClickToUpdateWin(const std::wstring& version) { return detail::f(288, { { L"version", version } }); }
+inline std::wstring newVersionClickToUpdateWin(const std::wstring& version) { return detail::f(289, { { L"version", version } }); }
 /// A new Whisku version is available: {latest}
-inline std::wstring updateAvailablePrompt(const std::wstring& latest, const std::wstring& current, const std::wstring& path) { return detail::f(289, { { L"latest", latest }, { L"current", current }, { L"path", path } }); }
+inline std::wstring updateAvailablePrompt(const std::wstring& latest, const std::wstring& current, const std::wstring& path) { return detail::f(290, { { L"latest", latest }, { L"current", current }, { L"path", path } }); }
 /// Version v{version}. No newer version has been published yet.
-inline std::wstring noNewerVersionWin(const std::wstring& version) { return detail::f(290, { { L"version", version } }); }
+inline std::wstring noNewerVersionWin(const std::wstring& version) { return detail::f(291, { { L"version", version } }); }
 /// Version v{version} is the latest version.
-inline std::wstring latestVersionWin(const std::wstring& version) { return detail::f(291, { { L"version", version } }); }
+inline std::wstring latestVersionWin(const std::wstring& version) { return detail::f(292, { { L"version", version } }); }
 /// Couldn't change {path}
-inline std::wstring couldntChange(const std::wstring& path) { return detail::f(292, { { L"path", path } }); }
+inline std::wstring couldntChange(const std::wstring& path) { return detail::f(293, { { L"path", path } }); }
 /// To turn the alerts off, use Settings → Alerts.
-inline const wchar_t* alertsOffHint() { return detail::s(293); }
+inline const wchar_t* alertsOffHint() { return detail::s(294); }
 
 }  // namespace Loc

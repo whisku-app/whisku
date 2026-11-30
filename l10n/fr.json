@@ -131,6 +131,7 @@
   "demo": "Démo",
   "bubblesAndKeyboard": "Bulles et clavier",
   "showKeyBubblesS": "Afficher les bulles de touches ([S] [W] [⇧])",
+  "showKeyBubbles": "Afficher les bulles de touches",
   "showMouseClickBubbles": "Afficher les bulles de clics ([Gauche] [Droite])",
   "showKeyLabels": "Afficher les libellés des touches",
   "theCatSHabits": "Les habitudes du chat",

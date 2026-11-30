@@ -131,6 +131,7 @@
   "demo": "デモ",
   "bubblesAndKeyboard": "吹き出しとキーボード",
   "showKeyBubblesS": "キーの吹き出しを表示 ([S] [W] [⇧])",
+  "showKeyBubbles": "キーの吹き出しを表示",
   "showMouseClickBubbles": "マウスクリックの吹き出しを表示 ([左] [右])",
   "showKeyLabels": "キーの文字を表示",
   "theCatSHabits": "猫のしぐさ",

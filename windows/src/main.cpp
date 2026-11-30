@@ -138,6 +138,7 @@ enum MenuCmd : UINT {
     CMD_LINK_NICKNAME,
     CMD_LINK_DEMO,
     CMD_LINK_PAUSE,
+    CMD_TOGGLE_KEY_BUBBLES,
     CMD_TOGGLE_EARBUDS,
     CMD_SHOW_ALL,
     CMD_HIDE_ALL,
@@ -1557,6 +1558,7 @@ HMENU buildContextMenu(AppState& app) {
         AppendMenuW(menu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, Loc::showMyCat());
     }
     AppendMenuW(menu, MF_STRING, CMD_SETTINGS_CAT, Loc::catCoat());   // coat, eyes, keyboard, size
+    AppendMenuW(menu, MF_STRING | (app.settings.showKeyBadges ? MF_CHECKED : 0), CMD_TOGGLE_KEY_BUBBLES, Loc::showKeyBubbles());
     if (linkOn) {
         AppendMenuW(menu, MF_STRING | (app.link.paused() ? MF_CHECKED : 0), CMD_LINK_PAUSE, Loc::pauseSharingMyCat2());
     }
@@ -1600,6 +1602,10 @@ void showContextMenu(AppState& app, POINT screenPt) {
         case CMD_LINK_SHOW_FRIEND:
         case CMD_LINK_PAUSE:
             handleLinkCommand(app, cmd);
+            break;
+        case CMD_TOGGLE_KEY_BUBBLES:   // the same switch as Settings › Fun › Show key bubbles
+            app.settings.showKeyBadges = !app.settings.showKeyBadges;
+            app.settings.saveToRegistry();
             break;
         case CMD_RESET_POS:
             app.settings.posX = -99999;
