@@ -190,8 +190,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             tabBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 400),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = SettingsPanelWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 400),
+                                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.contentView = container
         window.title = Self.title
         window.isReleasedWhenClosed = false
@@ -739,11 +739,22 @@ private struct CatLinkTab: View {
                     }
                     Button(Loc.disconnect) { model.catLink?.disconnect(); model.changed() }
                 } else {
-                    Button(Loc.createAPairingCode) { model.catLink?.createCode(); model.changed() }
-                    HStack {
-                        TextField(Loc.friendSPairingCode, text: $codeText, prompt: Text("WK-G-XXXX-XXXX-XXXX-XXXX-XXXX"))
-                            .onSubmit(join)
-                        Button(Loc.link, action: join).disabled(codeText.isEmpty)
+                    LabeledContent(Loc.createAndInviteA) {
+                        Button(Loc.newPairingCode) { model.catLink?.createCode(); model.changed() }
+                    }
+                    // A visible box with the hint on the left (a Settings form's own field has no border and
+                    // right-aligned text, so it looks like a value rather than a place to paste).
+                    LabeledContent(Loc.friendSPairingCode) {
+                        HStack {
+                            TextField("", text: $codeText, prompt: Text(Loc.pasteHereWkG))
+                                .labelsHidden()
+                                .accessibilityLabel(Loc.friendSPairingCode)   // the row's label, for VoiceOver
+                                .textFieldStyle(.roundedBorder)
+                                .multilineTextAlignment(.leading)
+                                .frame(minWidth: 210)
+                                .onSubmit(join)
+                            Button(Loc.link, action: join).disabled(codeText.isEmpty)
+                        }
                     }
                     if codeError {
                         Note(Loc.thatCodeIsnT)
@@ -837,5 +848,26 @@ private struct AboutTab: View {
                 Note(Loc.whiskuStartedFromKuroCat)
             }
         }
+    }
+}
+
+/// The Settings window. A click anywhere but in a text field ends typing in a field, so its focus ring goes away
+/// (AppKit keeps the field focused otherwise). Buttons, switches and pickers work as before.
+private final class SettingsPanelWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let content = contentView, !Self.isTextInput(content.hitTest(event.locationInWindow)) {
+            makeFirstResponder(nil)
+        }
+        super.sendEvent(event)
+    }
+
+    private static func isTextInput(_ view: NSView?) -> Bool {
+        var v = view
+        while let current = v {
+            if current is NSTextView { return true }
+            if let field = current as? NSTextField, field.isEditable { return true }
+            v = current.superview
+        }
+        return false
     }
 }

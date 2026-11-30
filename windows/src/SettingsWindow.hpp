@@ -395,9 +395,9 @@ inline void buildCatLink(AppState& app, Builder& b) {
             b.value(Loc::pairingCode(), catlink::Code::masked(code));
             b.buttons({ { Loc::copyCode(), IdCopyCode }, { Loc::disconnect(), IdDisconnect } });
         } else {
-            b.buttons({ { Loc::createAPairingCode(), IdCreateCode } });
+            b.labelButtons(Loc::createAndInviteA(), { { Loc::newPairingCode(), IdCreateCode } });
             b.wideField(Loc::orEnterAFriend(), st.joinText,
-                        L"WK-G-XXXX-XXXX-XXXX-XXXX-XXXX", IdJoinCode, 40, Loc::link(), IdJoin);
+                        Loc::pasteHereWkG(), IdJoinCode, 40, Loc::link(), IdJoin);
             if (st.codeError) {
                 b.note(Loc::thatCodeIsnT());
             }
@@ -775,6 +775,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         case WM_TIMER:
             if (wParam == RefreshTimer && app) refresh(*app);
+            return 0;
+        case WM_LBUTTONDOWN:   // a click on the page (not a control): stop typing in a text box, like the Mac
+            SetFocus(hwnd);
             return 0;
         case WM_DPICHANGED: {
             auto* r = reinterpret_cast<RECT*>(lParam);
