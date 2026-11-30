@@ -428,6 +428,12 @@ public:
         return false;
     }
 
+    /// A bubble is still fading in (drawn at full rate so it appears smoothly).
+    bool isAppearing(double now) const {
+        for (auto& a : alerts) if (now - a.start < 0.3) return true;
+        return false;
+    }
+
     /// A "needs you" bubble that doesn't know its tool call ignores finished tools this long, so a tool
     /// that runs alongside can't close it before PermissionRequest tells it which call it waits for.
     static constexpr double UnknownToolGrace = 3.0;

@@ -9,6 +9,7 @@
 #include <functional>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include "KeyMap.hpp"
 
 /// High-precision monotonic clock in seconds.
@@ -163,8 +164,9 @@ public:
             mouseVelocity.x = dx / dt;
             mouseVelocity.y = dy / dt;
         } else {
-            mouseVelocity.x *= 0.82f;
-            mouseVelocity.y *= 0.82f;
+            float fade = std::pow(0.82f, dt * 60.0f);   // ×0.82 per 1/60 s, at any frame rate
+            mouseVelocity.x *= fade;
+            mouseVelocity.y *= fade;
         }
 
         double now = nowSeconds();

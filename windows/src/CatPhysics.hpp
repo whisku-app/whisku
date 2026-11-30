@@ -124,6 +124,10 @@ struct CatSettings {
     }
 };
 
+/// How often a cat needs drawing (CatPhysics::framePace; the frame loop draws at the fastest pace wanted, see
+/// FrameScheduler.hpp).
+enum class FramePace { Hidden, Asleep, Gentle, Full };
+
 struct Spring1D {
     float value = 0.0f;
     float velocity = 0.0f;
@@ -662,12 +666,30 @@ public:
         headOffsetY.velocity += 18.0f;
     }
 
-    void step(float rawDt, const RECT& windowRect, InputEngine& engine, const CatSettings& settings) {
+    // ---- How often to draw ----
+
+    /// How often the cat needs drawing now: Full while you use the computer or anything moves quickly, Asleep while
+    /// it sleeps, Gentle for the slow idle life (breathing, tail sway, an idle glance).
+    FramePace framePace(double now) const {
+        if (inputHeld_ || now - lastInputTime_ < 1.0 || now - lastScrollTime_ < 1.0) return FramePace::Full;
+        // Sleep Zs and music notes drift slowly (about 20 points a second), so they don't need full rate: music
+        // in headphones would otherwise keep it up as long as it plays.
+        if (!keyGlow.empty() || !floatingKeycaps.empty()) return FramePace::Full;
+        for (const auto& s : sparkles) if (!s.isSleepZ && s.note.empty()) return FramePace::Full;
+        if (isBlinking_ || yarn.active || mosquito.active || isCheering() || isEarbudGesture() || tailTouchStart_ > 0.0
+            || now < grumpyUntil_ || angerLevel > 0.01f || tailWarning_ > 0
+            || petHeadIntensity > 0.01f || petBodyIntensity > 0.01f) return FramePace::Full;
+        if (fastestMotion() > GentleMotion) return FramePace::Full;
+        return sleepiness > 0.9f ? FramePace::Asleep : FramePace::Gentle;
+    }
+
+    /// One movement step. It reads `engine`, which the caller polls once per drawn frame; `clock` is this step's
+    /// moment when a frame takes several steps (default: now).
+    void step(float rawDt, const RECT& windowRect, InputEngine& engine, const CatSettings& settings, double clock = -1.0) {
         float dt = std::min(rawDt, 1.0f / 25.0f);
         time += dt;
-        engine.pollMouse(dt);
 
-        double now = nowSeconds();
+        double now = clock >= 0.0 ? clock : nowSeconds();
         const bool demoKeysHeld = now < demoKeysUntil_;   // a Demo button is "holding" keys
         const auto& activeKeys = hidesKeys() ? noKeys_ : (demoKeysHeld ? demoActiveKeys_ : engine.activeKeys);
         const auto& orderedKeys = hidesKeys() ? noKeyOrder_ : (demoKeysHeld ? demoKeys_ : engine.pressedOrder);
@@ -700,6 +722,8 @@ public:
 
         // 2. Sleepy idle detection
         double lastAny = std::max(engine.lastKeyActivityTime, std::max(engine.lastMouseMoveTime, lastPetTime_));
+        lastInputTime_ = lastAny;
+        inputHeld_ = !activeKeys.empty() || engine.leftMouseDown || engine.rightMouseDown;
         double idleSec = lastAny > 0.0 ? (now - lastAny) : 0.0;
         if (!activeKeys.empty()) mosquitoDemoSleepUntil_ = 0.0;   // typing ends the menu demo
         updateIdleLife(now, dt, lastAny, !activeKeys.empty());
@@ -1069,6 +1093,28 @@ private:
     float nextBlinkTime_ = 3.2f;
     float blinkProgress_ = 0.0f;
     bool isBlinking_ = false;
+    // For framePace: when input last arrived, and whether a key or button is held (kept by step).
+    double lastInputTime_ = 0.0;
+    bool inputHeld_ = false;
+    /// Movement slower than this (canvas points a second) still looks smooth at the gentle rate.
+    static constexpr float GentleMotion = 10.0f;
+
+    /// How fast the fastest part of the pose moves, roughly in canvas points a second (angles and other values are
+    /// weighted by how far they move the drawing).
+    float fastestMotion() const {
+        float fastest = 0.0f;
+        for (const Spring2D* s : { &leftPaw, &rightPaw, &hindFoot, &mouseOffset })
+            fastest = std::max(fastest, std::hypot(s->x.velocity, s->y.velocity));
+        fastest = std::max(fastest, std::hypot(eyeGaze.x.velocity, eyeGaze.y.velocity) * 6.0f);
+        const std::pair<const Spring1D*, float> weighted[] = {
+            { &bodyShiftX, 1.0f }, { &headOffsetY, 1.0f }, { &bodyTilt, 60.0f }, { &headTilt, 60.0f },
+            { &bodySquash, 80.0f }, { &headYaw, 20.0f }, { &headPitch, 20.0f }, { &earFold, 15.0f },
+            { &earTwitch, 15.0f }, { &pupilScale, 10.0f }, { &huntIntensity, 20.0f }, { &hindFootActive, 20.0f },
+            { &mousePressLeft, 4.0f }, { &mousePressRight, 4.0f }, { &scrollReach, 6.0f }, { &coverSpring_, 40.0f },
+        };
+        for (const auto& w : weighted) fastest = std::max(fastest, std::fabs(w.first->velocity) * w.second);
+        return fastest;
+    }
     float blinkTimer_ = 0.0f;
 
     float petStrokeAccum_ = 0.0f;

@@ -28,6 +28,7 @@
 #include "InputEngine.hpp"
 #include "CatPhysics.hpp"
 #include "TextCache.hpp"
+#include "FrameScheduler.hpp"
 #include "CatRenderer.hpp"
 #include "CatLink.hpp"
 #include "ClaudeAlerts.hpp"
@@ -201,8 +202,11 @@ struct AppState {
     double nextUpdateCheckTime = 0.0;
     bool isUpdating = false;
 
+    // Frames: 60 a second while the cats are busy, fewer while they idle or sleep (FrameScheduler.hpp)
+    frames::Scheduler frames;
+    UINT renderTimerMs = 16;   // the WM_TIMER fallback (menus, message boxes) follows the frame rate
+
     // Robustness against games, Win+L, sleep and display changes
-    double nextFrameTime = 0.0;
     double lastRenderTime = 0.0;
     double nextHousekeepingTime = 0.0;
     double pendingTopmostTime = 0.0;
@@ -837,10 +841,12 @@ void recoverAfterSystemEvent(AppState& app) {
     app.ulwFailures = 0;
     app.isDragging = false;
     app.lastTickTime = now;
-    app.nextFrameTime = 0.0;
+    app.frames.nextFrame = 0.0;
+    app.frames.wake(now);
     app.lastRenderTime = now;
     KillTimer(app.hwnd, TIMER_RENDER);
-    SetTimer(app.hwnd, TIMER_RENDER, 16, nullptr);
+    app.renderTimerMs = 16;
+    SetTimer(app.hwnd, TIMER_RENDER, app.renderTimerMs, nullptr);
     if (app.isVisible && !app.hiddenForFullScreen) ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
     applyWindowScaleAndPosition(app, false, false);
     app.pendingTopmostTime = now + 1.5; // some games re-assert topmost shortly after a mode switch
@@ -1290,6 +1296,7 @@ void linkTick(AppState& app) {
         due.push_back(app.demoQueue.front());
         app.demoQueue.pop_front();
     }
+    if (!due.empty()) app.frames.wake(now);   // the friend did something: draw it at once
     for (auto& d : due) {
         const catlink::Event& e = d.e;
         if (e.k == "pet") {   // the friend is petting OUR cat from their screen
@@ -1467,6 +1474,7 @@ void handleLinkCommand(AppState& app, UINT cmd) {
 void onClaudeAlert(AppState& app, const claude::Alert* alert) {
     if (!alert) return;
     if (alert->kind == claude::Kind::Done) app.physics.cheer();
+    app.frames.wake(nowSeconds());
     if (app.claude.sound && app.isVisible) MessageBeep(alert->kind == claude::Kind::Done ? MB_OK : MB_ICONASTERISK);
 }
 
@@ -1651,9 +1659,10 @@ void drawFriendLabel(Gdiplus::Graphics& g, const std::wstring& text, bool dim) {
 }
 
 /// The friend's cat: same physics and renderer, driven by their events instead of this PC's input.
-void renderFriendCat(AppState& app, float dt) {
+/// Moves and draws the friend's cat; returns the pace it wants next (Hidden when it isn't shown).
+FramePace renderFriendCat(AppState& app, double dt) {
     auto& f = app.friendCat;
-    if (!f.hwnd || !f.shown) return;
+    if (!f.hwnd || !f.shown) return FramePace::Hidden;
     double now = nowSeconds();
     RECT wr = {};
     GetWindowRect(f.hwnd, &wr);
@@ -1666,8 +1675,8 @@ void renderFriendCat(AppState& app, float dt) {
     f.settings.showMouseBadges = app.settings.showMouseBadges;
     f.settings.showKeyBadges = app.settings.showKeyBadges;   // bubbles show the random stand-in keys
     f.settings.showKeyLegends = app.settings.showKeyLegends;
-    f.driver.prepareFrame(now);
-    f.physics.step(dt, wr, f.driver.input, f.settings);
+    f.driver.prepareFrame(now, dt);
+    for (const auto& step : frames::steps(now, dt)) f.physics.step(step.dt, wr, f.driver.input, f.settings, step.clock);
     if (!physicsLooksSane(f.physics)) f.physics = CatPhysics();
 
     // Petting the friend's cat: it purrs here, and their own cat feels it too.
@@ -1706,8 +1715,9 @@ void renderFriendCat(AppState& app, float dt) {
         }
     }
 
+    FramePace pace = f.dragging ? FramePace::Full : f.physics.framePace(now);
     f.ensureBuffer(w, h);
-    if (!f.memDC || !f.dibBits) return;
+    if (!f.memDC || !f.dibBits) return pace;
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(f.dibBits));
     Gdiplus::Graphics g(&bmp);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
@@ -1725,24 +1735,26 @@ void renderFriendCat(AppState& app, float dt) {
     HDC screenDC = GetDC(nullptr);
     if (!UpdateLayeredWindow(f.hwnd, screenDC, &ptDst, &szWnd, f.memDC, &ptSrc, 0, &blend, ULW_ALPHA)) f.destroyBuffer();
     ReleaseDC(nullptr, screenDC);
+    return pace;
 }
 
-void tickAndRender(AppState& app) {
-    if (!app.hwnd) return;
+/// Moves and draws both cats; returns the pace they want next. `woken`: input started this frame early.
+FramePace tickAndRender(AppState& app, bool woken = false) {
+    if (!app.hwnd) return FramePace::Hidden;
 
     double now = nowSeconds();
     app.lastRenderTime = now;
     double elapsed = now - app.lastTickTime;
-    float dt = (float)elapsed;
     app.lastTickTime = now;
-    if (dt <= 0.0f || dt > 0.2f) dt = 1.0f / 60.0f;
+    // Movement to step: the time since the last frame, but one full-rate step in a frame that input started.
+    // The input is already applied, so stepping the whole slow-rate wait with it would make a paw jump; the slow
+    // idle or sleeping movement skipped (under 0.1 s) doesn't show.
+    double dt = woken ? std::min(elapsed, FRAME_INTERVAL) : elapsed;
+    // Mouse speed is measured once per frame, over the real time since the last one (Cat Link sends it even
+    // while our cat is hidden).
+    app.input.pollMouse((float)std::clamp(elapsed, 0.001, frames::MaxCatchUp));
 
-    if (!app.isVisible || app.hiddenForFullScreen) {
-        // Our cat is hidden: still track mouse speed (Cat Link sends it) and draw the friend's cat.
-        app.input.pollMouse((float)std::clamp(elapsed, 0.001, 0.5));
-        renderFriendCat(app, dt);
-        return;
-    }
+    if (!app.isVisible || app.hiddenForFullScreen) return renderFriendCat(app, dt);
 
     // Optional menu demo typing burst
     if (app.demoActive) {
@@ -1775,7 +1787,7 @@ void tickAndRender(AppState& app) {
     }
     // A password field has focus: the cat hides every key and covers its eyes.
     app.physics.passwordFocused = g_passwordWatcher.isPassword.load();
-    app.physics.step(dt, wr, app.input, app.settings);
+    for (const auto& step : frames::steps(now, dt)) app.physics.step(step.dt, wr, app.input, app.settings, step.clock);
     if (!physicsLooksSane(app.physics)) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
@@ -1826,11 +1838,13 @@ void tickAndRender(AppState& app) {
         }
     }
 
-    renderFriendCat(app, dt);
+    FramePace pace = app.isDragging || app.demoActive || app.claude.isAppearing(now) ? FramePace::Full
+                                                                                       : app.physics.framePace(now);
+    pace = std::max(pace, renderFriendCat(app, dt));
 
     // Render 32-bit Premultiplied ARGB frame directly into DIB and present via UpdateLayeredWindow
     app.ensureBuffer(w, h);
-    if (!app.memDC || !app.dibBits) return;
+    if (!app.memDC || !app.dibBits) return pace;
 
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(app.dibBits));
     Gdiplus::Graphics g(&bmp);
@@ -1859,16 +1873,23 @@ void tickAndRender(AppState& app) {
         app.ulwFailures = 0;
         app.destroyBuffer();
     }
+    return pace;
 }
 
-/// Renders at most once per FRAME_INTERVAL; called from both the main loop and WM_TIMER (the latter
-/// keeps the cat alive while a menu / message box runs its own modal loop).
+/// Renders when a frame is due (60 a second while busy, fewer while idle or asleep, at once on input); called from
+/// both the main loop and WM_TIMER (the latter keeps the cat alive while a menu / message box runs its own modal
+/// loop).
 void renderIfDue(AppState& app) {
     double now = nowSeconds();
-    if (now < app.nextFrameTime) return;
-    app.nextFrameTime = (now - app.nextFrameTime < FRAME_INTERVAL) ? app.nextFrameTime + FRAME_INTERVAL
-                                                                    : now + FRAME_INTERVAL;
-    tickAndRender(app);
+    bool woken = false;
+    if (!app.frames.due(now, woken)) return;
+    app.frames.frameDone(now, tickAndRender(app, woken));
+    UINT ms = (UINT)std::lround(1000.0 / frames::framesPerSecond(app.frames.pace));
+    if (app.frames.pace == FramePace::Full) ms = 16;
+    if (ms != app.renderTimerMs && app.hwnd) {
+        app.renderTimerMs = ms;
+        SetTimer(app.hwnd, TIMER_RENDER, ms, nullptr);
+    }
 }
 
 /// Wheel scrolling (mouse wheels and touchpads) anywhere on screen -> the paw on the mini mouse.
@@ -1881,6 +1902,7 @@ LRESULT CALLBACK mouseHookProc(int code, WPARAM wParam, LPARAM lParam) {
         g_app->physics.triggerScroll(delta, g_app->settings);
         g_app->link.noteScroll(delta);
         g_app->breaks.noteInput(breaks::clock());
+        g_app->frames.wake(nowSeconds());
     }
     return CallNextHookEx(nullptr, code, wParam, lParam);
 }
@@ -3080,6 +3102,124 @@ int runTextSelfTest() {
     bench::writeLog(L"whisku-text-selftest.txt", log);
     textcache::shutdownGdiplus(token);
     return failed == 0 && used ? 0 : 1;
+}
+
+/// `Whisku.exe --frame-pace-selftest`: the movement steps, that the cat moves the same at 60, 30, 20 and 10 frames a
+/// second, and the paces it asks for (the same checks as the Mac's `Whisku --frame-pace-selftest`).
+/// Writes whisku-frame-pace-selftest.txt; exit code 0 = pass.
+int runFramePaceSelfTest() {
+    std::string log;
+    int failures = 0;
+    auto check = [&](bool ok, std::string what) {   // `what` may come from bench::line, which ends the line
+        if (!what.empty() && what.back() == '\n') what.pop_back();
+        log += (ok ? "PASS  " : "FAIL  ") + what + "\n";
+        if (!ok) ++failures;
+    };
+
+    // 1. Steps: equal, 1/60 s at the usual rates, adding up to the frame (capped), the last one at `now`.
+    bool stepsOK = true;
+    for (double dt : { 0.0, 0.001, 1.0 / 60, 0.0175, 1.0 / 45, 0.023, 1.0 / 30, 0.05, 0.1, 0.25, 1.0, 100.0 }) {
+        auto s = frames::steps(500.0, dt);
+        double total = 0.0;
+        bool ascending = true, sixtieths = true, short40 = true;
+        for (size_t i = 0; i < s.size(); ++i) {
+            total += s[i].dt;
+            if (i > 0 && !(s[i - 1].clock < s[i].clock)) ascending = false;
+            if (std::fabs(s[i].dt - 1.0 / 60) > 1e-6) sixtieths = false;
+            if (s[i].dt > 1.0 / 40 + 1e-6) short40 = false;
+        }
+        bool nominal = dt == 1.0 / 60 || dt == 1.0 / 30 || dt == 0.05 || dt == 0.1;
+        stepsOK = stepsOK && !s.empty() && short40 && std::fabs(total - std::min(dt, frames::MaxCatchUp)) < 1e-5
+                  && s.back().clock == 500.0 && ascending && (dt > 0.025 || s.size() == 1) && (!nominal || sixtieths);
+    }
+    check(stepsOK, "movement steps: 1/60 s at 60, 30, 20 and 10 fps, never over 1/40 s, adding up to the frame (up to 0.25 s)");
+
+    // 2. The same input, drawn at 60, 30, 20 and 10 frames a second: the cat must move the same.
+    const double start = 1000.0;
+    const RECT window = { 0, 0, (LONG)CatPhysics::CanvasWidth, (LONG)CatPhysics::CanvasHeight };
+    CatSettings st;
+    auto input = [&](InputEngine& e, double t) {
+        e.activeKeys.clear();
+        e.pressedOrder.clear();
+        auto hold = [&](PhysicalKey k) { e.activeKeys.insert(k); e.pressedOrder.push_back(k); };
+        if (t >= 0.5 && t < 1.5) hold(PhysicalKey::A);
+        if (t >= 1.0 && t < 2.0) hold(PhysicalKey::J);
+        if (t >= 2.5 && t < 3.0) hold(PhysicalKey::Space);
+        // Input just before the start, so the cat isn't idle (idle life may start a game of yarn at random).
+        double lastKey = t >= 2.5 ? 2.5 : t >= 1.0 ? 1.0 : t >= 0.5 ? 0.5 : -0.1;
+        e.lastKeyActivityTime = start + lastKey;
+        // The mouse circles from 3.5 s to 5 s, then a click from 5.5 s to 5.8 s.
+        double m = std::max(0.0, std::min(t, 5.0) - 3.5);
+        bool moving = t >= 3.5 && t < 5.0;
+        e.lastCursorPos = { (LONG)std::lround(300 + 160 * std::cos(m * 4)), (LONG)std::lround(400 + 160 * std::sin(m * 4)) };
+        e.mouseVelocity = moving ? Pt{ (float)(-640 * std::sin(m * 4)), (float)(640 * std::cos(m * 4)) } : Pt{ 0.0f, 0.0f };
+        e.leftMouseDown = t >= 5.5 && t < 5.8;
+        double lastMove = t >= 5.8 ? 5.8 : t >= 5.5 ? 5.5 : t >= 3.5 ? std::min(t, 5.0) : 0.0;
+        e.lastMouseMoveTime = lastMove > 0.0 ? start + lastMove : 0.0;
+        e.lastMouseClickTime = t >= 5.5 ? start + 5.5 : 0.0;
+    };
+    struct Frame { double t; FramePace pace; bool asleep; };
+    // Runs `seconds` at `rate` frames a second; the pose every 0.5 s, and the pace after every frame (with the
+    // scheduler's HoldFull).
+    auto run = [&](int rate, int seconds, std::vector<std::vector<float>>& poses, std::vector<Frame>& paces) {
+        CatPhysics p;
+        InputEngine e;
+        e.externalFeed = true;
+        e.kpmOverride = 0;
+        double lastFull = -1e9;
+        for (int k = 0; k <= seconds * rate; ++k) {
+            double t = (double)k / rate;
+            for (const auto& step : frames::steps(start + t, k == 0 ? 1.0 / 60 : 1.0 / rate)) {
+                input(e, step.clock - start);
+                p.step(step.dt, window, e, st, step.clock);
+            }
+            FramePace pace = p.framePace(start + t);
+            if (pace == FramePace::Full) lastFull = t;
+            paces.push_back({ t, t - lastFull < frames::HoldFull ? FramePace::Full : pace, p.sleepiness > 0.9f });
+            if (k % (rate / 2) == 0) {
+                poses.push_back({ p.leftPaw.x.value, p.leftPaw.y.value, p.rightPaw.x.value, p.rightPaw.y.value,
+                                  p.hindFoot.x.value, p.hindFoot.y.value, p.bodyShiftX.value, p.headOffsetY.value,
+                                  p.bodySquash.value * 80, p.mouseOffset.x.value, p.mouseOffset.y.value, p.tailPhase * 10 });
+            }
+        }
+    };
+    std::vector<std::vector<float>> reference;
+    std::vector<Frame> unused;
+    run(60, 8, reference, unused);
+    for (int rate : { 30, 20, 10 }) {
+        std::vector<std::vector<float>> other;
+        std::vector<Frame> ignored;
+        run(rate, 8, other, ignored);
+        float worst = other.size() == reference.size() ? 0.0f : 1e9f;
+        for (size_t i = 0; i < std::min(other.size(), reference.size()); ++i)
+            for (size_t j = 0; j < other[i].size(); ++j) worst = std::max(worst, std::fabs(other[i][j] - reference[i][j]));
+        // Windows physics uses float, so steps that start from slightly different clocks round a little differently.
+        check(worst <= 1e-3f, bench::line("the cat moves the same at %d fps as at 60 (largest difference %.2g, allowed 0.001)",
+                                          rate, worst));
+    }
+
+    // 3. Paces: full while typing and using the mouse, gentle once it settles, sleeping rate once it sleeps.
+    std::vector<std::vector<float>> poses;
+    std::vector<Frame> paces;
+    run(60, 200, poses, paces);
+    auto share = [&](FramePace pace, double from, double to) {
+        int n = 0, hit = 0;
+        for (auto& f : paces) if (f.t >= from && f.t < to) { ++n; if (f.pace == pace) ++hit; }
+        return n ? (double)hit / n : 0.0;
+    };
+    check(share(FramePace::Full, 0.5, 6.8) == 1.0, "full rate while typing, moving the mouse and clicking");
+    double gentle = share(FramePace::Gentle, 8, 20);   // before idle life may start a game of yarn (15 s on)
+    check(gentle >= 0.6, bench::line("mostly gentle while awake and idle (%d%% of frames)", (int)(gentle * 100)));
+    // When it falls asleep depends on idle life (a game of yarn puts it off), so look at the frames it sleeps.
+    int sleeping = 0, sleepingRate = 0;
+    for (auto& f : paces) if (f.asleep) { ++sleeping; if (f.pace == FramePace::Asleep) ++sleepingRate; }
+    double asleep = sleeping ? (double)sleepingRate / sleeping : 0.0;
+    check(sleeping >= 600 && asleep >= 0.6, bench::line("mostly the sleeping rate while asleep (%d%% of %d sleeping frames)",
+                                                        (int)(asleep * 100), sleeping));
+
+    log += failures == 0 ? "RESULT: all passed\n" : bench::line("RESULT: %d failed", failures);
+    bench::writeLog(L"whisku-frame-pace-selftest.txt", log);
+    return failures == 0 ? 0 : 1;
 }
 
 // MARK: - Cat Link self-test (run on GitHub Actions by windows/selftest.ps1)
@@ -4513,6 +4653,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (commandLineHasFlag(L"--bench-present")) return bench::runPresent();
     if (commandLineHasFlag(L"--keyboard-selftest")) return runKeyboardSelfTest();
     if (commandLineHasFlag(L"--text-selftest")) return runTextSelfTest();
+    if (commandLineHasFlag(L"--frame-pace-selftest")) return runFramePaceSelfTest();
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();
@@ -4610,12 +4751,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         app.physics.triggerKeyDown(k, app.settings);
         app.link.noteKeyDown(k, prefersViewerLeftPaw(k), g_passwordWatcher.isPassword.load());
         app.breaks.noteInput(breaks::clock());
+        app.frames.wake(nowSeconds());
     };
-    app.input.onKeyUp = [&](PhysicalKey k) { app.link.noteKeyUp(k); };
+    app.input.onKeyUp = [&](PhysicalKey k) { app.link.noteKeyUp(k); app.frames.wake(nowSeconds()); };
     app.input.onMouseClick = [&](int btn, bool down) {
         app.physics.triggerMouseClick(btn, down, app.settings);
         app.link.noteClick(btn, down);
         if (down) app.breaks.noteInput(breaks::clock());
+        app.frames.wake(nowSeconds());
     };
 
     WNDCLASSEXW wc = {};
@@ -4714,9 +4857,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     app.lastTickTime = nowSeconds();
-    tickAndRender(app);
-    app.nextFrameTime = nowSeconds() + FRAME_INTERVAL;
-    SetTimer(app.hwnd, TIMER_RENDER, 16, nullptr);
+    app.frames.frameDone(nowSeconds(), tickAndRender(app));
+    app.frames.fullUntil = nowSeconds() + frames::HoldFull;
+    SetTimer(app.hwnd, TIMER_RENDER, app.renderTimerMs, nullptr);
     SetTimer(app.hwnd, TIMER_OFFER_HOOKS, 4000, nullptr);
 
     // Frame loop. WM_TIMER is only generated when the queue is empty, so a 1000-8000 Hz gaming mouse
@@ -4729,7 +4872,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     while (running) {
         double now = nowSeconds();
         bool frameRate = app.isVisible || app.friendCat.shown || app.link.connected();
-        double waitSec = frameRate ? (app.nextFrameTime - now) : 0.25;
+        double waitSec = frameRate ? (app.frames.wakeRequested ? 0.0 : app.frames.nextFrame - now) : 0.25;
         if (waitSec > 0.0) {
             MsgWaitForMultipleObjectsEx(0, nullptr, (DWORD)(waitSec * 1000.0), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }

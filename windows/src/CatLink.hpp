@@ -1094,12 +1094,16 @@ public:
         velX_ = velY_ = 0;
     }
 
-    /// Before each physics step: cursor/velocity in this PC's screen space, stuck-key safety, KPM.
-    void prepareFrame(double now) {
+    /// Once per drawn frame, `dt` after the last one: cursor/velocity in this PC's screen space, stuck-key safety, KPM.
+    void prepareFrame(double now, double dt) {
         std::vector<int> stale;
         for (auto& kv : held_) if (now - kv.second.second > 20) stale.push_back(kv.first);
         for (int id : stale) release(id);
-        if (now - lastSample_ > 0.3) { velX_ *= 0.8; velY_ *= 0.8; }
+        if (now - lastSample_ > 0.3) {   // ×0.8 per 1/60 s, at any frame rate
+            double fade = std::pow(0.8, std::min(dt, 0.25) * 60.0);
+            velX_ *= fade;
+            velY_ *= fade;
+        }
         while (!keyTimes_.empty() && now - keyTimes_.front() > 10) keyTimes_.pop_front();
         input.kpmOverride = (int)keyTimes_.size() * 6;
         MONITORINFO mi = {};
