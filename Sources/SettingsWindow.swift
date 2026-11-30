@@ -837,6 +837,15 @@ private struct AboutTab: View {
                 Link(Loc.whiskuOnGitHub, destination: URL(string: "https://github.com/whisku-app/whisku")!)
             }
             Section {
+                LabeledContent(Loc.foundABug) {
+                    HStack {
+                        Button(Loc.reportOnGitHub) { NSWorkspace.shared.open(BugReport.formURL(version: model.version)) }
+                        Button(Loc.emailUs) { NSWorkspace.shared.open(BugReport.mailURL(version: model.version)) }
+                    }
+                }
+                Note(Loc.emailAddress(BugReport.address)).textSelection(.enabled)   // for people without a mail app
+            }
+            Section {
                 LabeledContent(Loc.buyTheCatA) {
                     Button(Loc.donate) {
                         NSWorkspace.shared.open(URL(string: Loc.httpsWhiskuAppDonate)!)
@@ -848,6 +857,46 @@ private struct AboutTab: View {
                 Note(Loc.whiskuStartedFromKuroCat)
             }
         }
+    }
+}
+
+/// Settings › About: a bug report as GitHub's form (.github/ISSUE_TEMPLATE/bug.yml) in the browser, or as an email
+/// in the mail app, with the Whisku version and the system filled in. People see both and can change them; the
+/// app itself sends nothing.
+enum BugReport {
+    static let address = "support@whisku.app"
+
+    static func formURL(version: String) -> URL {
+        URL(string: "https://github.com/whisku-app/whisku/issues/new?template=bug.yml&version=" + encoded(shown(version))
+            + "&system=" + encoded(system))!
+    }
+
+    /// Room to write at the top, the versions under a line.
+    static func mailURL(version: String) -> URL {
+        URL(string: "mailto:\(address)?subject=" + encoded("Whisku bug report")
+            + "&body=" + encoded("\r\n\r\n\r\n--\r\nWhisku \(shown(version))\r\n\(system)\r\n"))!
+    }
+
+    private static func shown(_ version: String) -> String {
+        DevBuild.isDev ? "\(version) (\(DevBuild.name) \(DevBuild.source))" : version
+    }
+
+    /// "macOS 26.4.1 (Apple silicon), language zh-Hans"
+    private static var system: String {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        var text = "macOS \(os.majorVersion).\(os.minorVersion)" + (os.patchVersion > 0 ? ".\(os.patchVersion)" : "")
+        #if arch(arm64)
+        text += " (Apple silicon)"
+        #else
+        text += " (Intel)"
+        #endif
+        return text + ", language " + Loc.languages[Loc.current]
+    }
+
+    /// Everything but ASCII letters, digits and -._~ as %XX (UTF-8), the same in a web link and a mail link.
+    private static func encoded(_ text: String) -> String {
+        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return text.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
     }
 }
 

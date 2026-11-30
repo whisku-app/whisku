@@ -32,7 +32,7 @@ enum Id : int {
     IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
     IdLinkDemo, IdLinkExplain,
-    IdCheckUpdate, IdLinks, IdDonate,
+    IdCheckUpdate, IdLinks, IdReportBug, IdEmailBug, IdSupportAddress, IdDonate,
 };
 
 constexpr UINT_PTR RefreshTimer = 1;
@@ -420,6 +420,61 @@ inline void buildCatLink(AppState& app, Builder& b) {
     b.buttons({ { Loc::demoPretendFriend3(), IdLinkDemo }, { Loc::whatDoesMyFriend(), IdLinkExplain } });
 }
 
+/// "Windows 11 (build 26100, x64)": the real version (GetVersionEx answers what the app's manifest names),
+/// and ARM64 when this x64 app runs emulated on an ARM PC.
+inline std::wstring systemDescription() {
+    std::wstring text = L"Windows";
+    OSVERSIONINFOW info = {};
+    info.dwOSVersionInfoSize = sizeof(info);
+    using RtlGetVersionFn = LONG (WINAPI*)(OSVERSIONINFOW*);
+    auto rtlGetVersion = (RtlGetVersionFn)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    std::wstring build;
+    if (rtlGetVersion && rtlGetVersion(&info) == 0) {
+        bool eleven = info.dwMajorVersion == 10 && info.dwBuildNumber >= 22000;
+        text += L" " + (eleven ? std::wstring(L"11") : std::to_wstring(info.dwMajorVersion));
+        build = L"build " + std::to_wstring(info.dwBuildNumber) + L", ";
+    }
+    using IsWow64Process2Fn = BOOL (WINAPI*)(HANDLE, USHORT*, USHORT*);
+    auto isWow64Process2 = (IsWow64Process2Fn)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+    USHORT process = 0, native = 0;
+    bool arm = isWow64Process2 && isWow64Process2(GetCurrentProcess(), &process, &native) && native == 0xAA64;   // IMAGE_FILE_MACHINE_ARM64
+    text += L" (" + build + (arm ? L"ARM64)" : L"x64)");
+    return text;
+}
+
+constexpr const wchar_t* SupportAddress = L"support@whisku.app";
+
+/// Everything but ASCII letters, digits and -._~ as %XX (UTF-8), the same in a web link and a mail link.
+inline std::wstring urlEncoded(const std::wstring& text) {
+    const wchar_t* hex = L"0123456789ABCDEF";
+    std::wstring out;
+    for (unsigned char c : catlink::narrow(text)) {
+        bool plain = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_' || c == '.' || c == '~';
+        if (plain) { out += (wchar_t)c; continue; }
+        out += L'%';
+        out += hex[c >> 4];
+        out += hex[c & 15];
+    }
+    return out;
+}
+
+/// "Windows 11 (build 26100, x64), language en"
+inline std::wstring bugReportSystem() { return systemDescription() + L", language " + Loc::languages[Loc::current()]; }
+
+/// Settings › About: a bug report as GitHub's form (.github/ISSUE_TEMPLATE/bug.yml) in the browser, or as an email
+/// in the mail app, with the Whisku version and the system filled in. People see both and can change them; the
+/// app itself sends nothing.
+inline std::wstring bugReportUrl() {
+    return L"https://github.com/whisku-app/whisku/issues/new?template=bug.yml&version=" + urlEncoded(APP_VERSION)
+         + L"&system=" + urlEncoded(bugReportSystem());
+}
+
+/// Room to write at the top, the versions under a line.
+inline std::wstring bugReportMailUrl() {
+    return std::wstring(L"mailto:") + SupportAddress + L"?subject=" + urlEncoded(L"Whisku bug report") + L"&body="
+         + urlEncoded(std::wstring(L"\r\n\r\n\r\n--\r\nWhisku ") + APP_VERSION + L"\r\n" + bugReportSystem() + L"\r\n");
+}
+
 inline void buildAbout(AppState& app, Builder& b) {
     State& st = state();
     int top = b.y();
@@ -446,6 +501,12 @@ inline void buildAbout(AppState& app, Builder& b) {
                        + L"</a>      <a href=\"https://github.com/whisku-app/whisku\">" + Loc::whiskuOnGitHub() + L"</a>";
     b.make(WC_LINK, links, WS_TABSTOP, b.left(), b.y(), b.width(), px(22), IdLinks);
     b.space(30);
+    b.labelButtons(Loc::foundABug(), { { Loc::reportOnGitHub(), IdReportBug }, { Loc::emailUs(), IdEmailBug } });
+    // The address, grey like a note, in a read-only field so it can be copied (for people without a mail app).
+    HWND address = b.make(L"EDIT", Loc::emailAddress(SupportAddress), ES_READONLY | ES_AUTOHSCROLL, b.left(), b.y(), b.width(), px(20), IdSupportAddress);
+    SendMessageW(address, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+    st.notes.push_back(address);
+    b.space(28);
     b.labelButton(Loc::buyTheCatA(), Loc::donate(), IdDonate);
     b.note(Loc::whiskuIsFreeIf());
     b.space(14);
@@ -733,6 +794,12 @@ inline void onCommand(AppState& app, int id, int notification) {
             if (!app.availableUpdateVersion.empty()) startInAppUpdate(app);
             else if (app.menuOwnerHwnd) startAsyncUpdateCheck(app.menuOwnerHwnd, true, 0);
             break;
+        case IdReportBug:
+            ShellExecuteW(st.hwnd, L"open", bugReportUrl().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return;
+        case IdEmailBug:
+            ShellExecuteW(st.hwnd, L"open", bugReportMailUrl().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return;
         case IdDonate:
             ShellExecuteW(st.hwnd, L"open", Loc::httpsWhiskuAppDonate(), nullptr, nullptr, SW_SHOWNORMAL);
             return;
@@ -765,6 +832,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SetBkMode(dc, TRANSPARENT);
             bool note = std::find(st.notes.begin(), st.notes.end(), (HWND)lParam) != st.notes.end();
             SetTextColor(dc, GetSysColor(note ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+            if (GetDlgCtrlID((HWND)lParam) == IdSupportAddress) {   // a read-only field repaints its text: draw it solid
+                SetBkMode(dc, OPAQUE);
+                SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            }
             return (LRESULT)st.background;
         }
         case WM_ERASEBKGND: {

@@ -161,6 +161,7 @@ enum MenuCmd : UINT {
     CMD_SETTINGS_CAT,
     CMD_SETTINGS_ALERTS,
     CMD_SETTINGS_LINK,
+    CMD_SETTINGS_ABOUT,
     CMD_QUIT
 };
 
@@ -1571,6 +1572,7 @@ HMENU buildContextMenu(AppState& app) {
             : Loc::newVersionClickToUpdateWin(app.availableUpdateVersion);
         AppendMenuW(menu, MF_STRING | (app.isUpdating ? MF_GRAYED : 0), CMD_OPEN_UPDATE, upTxt.c_str());
     }
+    AppendMenuW(menu, MF_STRING, CMD_SETTINGS_ABOUT, Loc::aboutWhisku());
     AppendMenuW(menu, MF_STRING, CMD_SETTINGS, Loc::settingsCatLinkAnd());
     AppendMenuW(menu, MF_STRING, CMD_QUIT, Loc::quitWhisku());
     return menu;
@@ -1624,6 +1626,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
         case CMD_SETTINGS_CAT: settingsui::open(app, settingsui::Cat); break;
         case CMD_SETTINGS_ALERTS: settingsui::open(app, settingsui::Alerts); break;
         case CMD_SETTINGS_LINK: settingsui::open(app, settingsui::CatLink); break;
+        case CMD_SETTINGS_ABOUT: settingsui::open(app, settingsui::About); break;
         case CMD_QUIT:
             quitApp(app);
             break;
@@ -4042,8 +4045,21 @@ int runSettingsSelfTest() {
         check(has(L"Working for") && has(L"Next break at"), "menu: the break timer (working time and next break)");
         check(has(L"Show my cat") && !has(L"Cats to show") && !has(L"Pause sharing"), "menu: Cat Link off -> 'Show my cat', no 'Cats to show' or pause");
         check(has(L"Cat coat") && has(L"Move to corner") && has(L"Settings (Cat Link and more)") && has(L"Quit Whisku"), "menu: cat coat, corner, settings, quit");
+        check(has(L"About Whisku"), "menu: About Whisku");
         check(!has(L"click-through") && !has(L"KPM") && !has(L"Pets") && !has(L"Eye color"), "menu: no click-through, KPM, pets or old submenus");
         check(items.size() <= 14, "menu: short (" + std::to_string(items.size()) + " lines)");
+    }
+    {   // Settings › About › Report a bug: GitHub's form, with the version and the system filled in.
+        std::string url = catlink::narrow(ui::bugReportUrl());
+        report += "      bug report: " + url + "\r\n";
+        check(url.rfind("https://github.com/whisku-app/whisku/issues/new?template=bug.yml&version=", 0) == 0
+              && url.find("&system=Windows%20") != std::string::npos && url.find("language%20en") != std::string::npos,
+              "about: the bug report link names the form, the version and the system");
+        std::string mail = catlink::narrow(ui::bugReportMailUrl());
+        report += "      bug email: " + mail + "\r\n";
+        check(mail.rfind("mailto:support@whisku.app?subject=Whisku%20bug%20report&body=", 0) == 0
+              && mail.find("%0D%0AWhisku%20") != std::string::npos && mail.find("Windows%20") != std::string::npos,
+              "about: the bug email goes to the support address, with the version and the system");
     }
     for (const auto& choice : l10n::choices()) {   // every language with text ("zh" = Simplified Chinese, as before)
         const wchar_t* code = l10n::codeOf(choice.language);
@@ -4072,6 +4088,9 @@ int runSettingsSelfTest() {
             saveWindowPng(w, L"whisku-settings-" + std::to_wstring(t) + L"-" + tag + L".png");
         }
         check(ui::tallestPage() < MulDiv(860, (int)ui::state().dpi, 96), "every tab fits on a 1080p screen (" + t8 + ")");
+        wchar_t address[64] = {};
+        GetWindowTextW(GetDlgItem(w, ui::IdSupportAddress), address, 64);
+        check(std::wstring(address).find(ui::SupportAddress) != std::wstring::npos, "about: shows the support address (" + t8 + ")");
         DestroyWindow(w);
         pump(100);
     }

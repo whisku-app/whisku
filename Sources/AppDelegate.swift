@@ -368,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         // No ⌘ shortcuts shown: they'd widen the menu, and a pop-up menu can't use them anyway.
+        menu.addItem(actionItem(Loc.aboutWhisku, #selector(openAboutSettings)))
         menu.addItem(actionItem(Loc.settingsCatLinkAnd, #selector(openSettings)))
         menu.addItem(actionItem(Loc.quitWhisku, #selector(quitApp)))
         return menu
@@ -457,6 +458,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openAlertsSettings() { SettingsWindow.shared.show(app: self, tab: .alerts) }
 
     @objc private func openCatSettings() { SettingsWindow.shared.show(app: self, tab: .cat) }
+
+    @objc private func openAboutSettings() { SettingsWindow.shared.show(app: self, tab: .about) }
 
     // MARK: - Launch at Login (macOS LaunchAgent — works reliably for signed & ad-hoc builds)
 
