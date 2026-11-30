@@ -6,8 +6,8 @@
 // "done" when a session finishes (Stop), "needs you" when Claude waits for an approval
 // (Notification / PermissionRequest). Later events of that session tell it you answered, so it closes
 // the bubble: the approved tool call finished (PostToolUse / PostToolUseFailure), or you typed a new
-// prompt or ended the session (UserPromptSubmit / SessionEnd). Everything stays on this computer:
-// nothing is sent over Cat Link.
+// prompt or ended the session (UserPromptSubmit / SessionEnd). A bubble names the session (see
+// session::name below), else its folder. Everything stays on this computer: nothing is sent over Cat Link.
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -102,6 +102,185 @@ inline std::wstring toolKey(const catlink::JsonReader::Value& v) {
     return buf;
 }
 
+// The name a bubble shows for a Claude Code session, same as macOS (Sources/SessionNames.swift): the name
+// given to the session (for example with /rename), else the folder the session started in. Claude Code
+// doesn't pass the name to hooks, but every hook gets the session file's path (transcript_path), and Claude
+// Code writes the name into that file now and then as a line like {"type":"custom-title","customTitle":"…"}.
+// Only the end of the file is read (it can be hundreds of MB), and only the name is kept.
+namespace session {
+
+enum class Search { Found, ReadMore, None };
+
+/// The newest name line in `data` (the end of the file). ReadMore when there's none, or when the newest
+/// one starts before `data` does, so it's cut off.
+inline Search lastName(const std::string& data, bool wholeFile, std::string& name) {
+    static const char* const markers[] = { "\"type\":\"custom-title\"", "\"type\":\"agent-name\"" };
+    size_t end = data.size();
+    while (end > 0) {
+        size_t hit = std::string::npos;
+        for (const char* m : markers) {
+            size_t len = strlen(m);
+            if (end < len) continue;
+            size_t at = data.rfind(m, end - len);
+            if (at != std::string::npos && (hit == std::string::npos || at > hit)) hit = at;
+        }
+        if (hit == std::string::npos) return wholeFile ? Search::None : Search::ReadMore;
+        size_t nl = hit == 0 ? std::string::npos : data.rfind('\n', hit - 1);
+        if (nl == std::string::npos && !wholeFile) return Search::ReadMore;
+        size_t start = nl == std::string::npos ? 0 : nl + 1;
+        size_t lineEnd = data.find('\n', hit);
+        if (lineEnd == std::string::npos) lineEnd = data.size();
+        auto v = catlink::JsonReader::parse(data.substr(start, lineEnd - start));
+        if (v && v->type == catlink::JsonReader::Value::Object) {
+            const auto* s = v->get("customTitle");
+            if (!s) s = v->get("agentName");
+            if (s && s->type == catlink::JsonReader::Value::String) {
+                std::string n = s->str;
+                const char* space = " \t\r\n";
+                n.erase(0, n.find_first_not_of(space));
+                size_t last = n.find_last_not_of(space);
+                n.erase(last == std::string::npos ? 0 : last + 1);
+                if (n.empty()) return Search::None;   // the name was cleared
+                name = n;
+                return Search::Found;
+            }
+        }
+        end = hit;   // not a whole line yet (still being written?): try the one before
+    }
+    return wholeFile ? Search::None : Search::ReadMore;
+}
+
+/// Reads `count` bytes at `offset` (Claude Code may be writing to the file at the same time).
+inline bool readAt(HANDLE f, unsigned long long offset, size_t count, std::string& out) {
+    LARGE_INTEGER pos; pos.QuadPart = (LONGLONG)offset;
+    if (!SetFilePointerEx(f, pos, nullptr, FILE_BEGIN)) return false;
+    out.assign(count, '\0');
+    DWORD got = 0;
+    if (!ReadFile(f, &out[0], (DWORD)count, &got, nullptr)) return false;
+    out.resize(got);
+    return true;
+}
+
+inline HANDLE openShared(const std::wstring& path) {
+    return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+/// The name given to the session, from the end of its file, or "". A little is read first, then more:
+/// names are written again every few hundred KB, and 8 MB covers the longest gap seen.
+inline std::wstring name(const std::wstring& transcriptPath) {
+    HANDLE f = openShared(transcriptPath);
+    if (f == INVALID_HANDLE_VALUE) return L"";
+    std::wstring result;
+    LARGE_INTEGER size = {};
+    if (GetFileSizeEx(f, &size) && size.QuadPart > 0) {
+        unsigned long long total = (unsigned long long)size.QuadPart;
+        for (unsigned long long limit : { 64ULL << 10, 1ULL << 20, 8ULL << 20 }) {
+            unsigned long long count = std::min(limit, total);
+            std::string data, found;
+            if (!readAt(f, total - count, (size_t)count, data)) break;
+            Search s = lastName(data, count == total, found);
+            if (s == Search::Found) { result = catlink::widen(found); break; }
+            if (s == Search::None || count == total) break;
+        }
+    }
+    CloseHandle(f);
+    return result;
+}
+
+/// The last part of a path ("" for a drive root or nothing).
+inline std::wstring lastPart(std::wstring path) {
+    while (!path.empty() && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
+    size_t slash = path.find_last_of(L"\\/");
+    std::wstring part = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    return part.size() == 2 && part[1] == L':' ? L"" : part;
+}
+
+/// The first "cwd" value in `data`. Only that string is decoded, so a line too long to read whole (a big
+/// first message) still gives it.
+inline std::string firstCwd(const std::string& data) {
+    const std::string key = "\"cwd\":\"";
+    size_t start = data.find(key);
+    if (start == std::string::npos) return "";
+    start += key.size();
+    size_t i = start;
+    for (bool escaped = false; i < data.size(); ++i) {
+        if (escaped) escaped = false;
+        else if (data[i] == '\\') escaped = true;
+        else if (data[i] == '"') break;
+    }
+    if (i >= data.size()) return "";
+    auto v = catlink::JsonReader::parse("{\"cwd\":\"" + data.substr(start, i - start) + "\"}");
+    const auto* cwd = v && v->type == catlink::JsonReader::Value::Object ? v->get("cwd") : nullptr;
+    return cwd && cwd->type == catlink::JsonReader::Value::String ? cwd->str : "";
+}
+
+/// The folder the session started in: the last part of the first "cwd" in the file, or "".
+inline std::wstring startFolder(const std::wstring& transcriptPath) {
+    HANDLE f = openShared(transcriptPath);
+    if (f == INVALID_HANDLE_VALUE) return L"";
+    std::string data;
+    bool ok = readAt(f, 0, 64 << 10, data);
+    CloseHandle(f);
+    if (!ok) return L"";
+    return lastPart(catlink::widen(firstCwd(data)));
+}
+
+inline bool isWide(unsigned int c) {
+    return (c >= 0x1100 && c <= 0x115F) || (c >= 0x1F1E6 && c <= 0x1F1FF) || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3)
+        || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF60)
+        || (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F300 && c <= 0x1FAFF) || (c >= 0x20000 && c <= 0x3FFFD);
+}
+
+/// Code points that belong to the character before them: joiners, variation selectors, skin tones,
+/// combining marks and emoji tags.
+inline bool joinsPrevious(unsigned int c) {
+    return c == 0x200D || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0x1F3FB && c <= 0x1F3FF) || (c >= 0x0300 && c <= 0x036F)
+        || (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xE0020 && c <= 0xE007F);
+}
+
+/// Short enough for a bubble: at most `columns` columns, where Chinese, Japanese and Korean characters and
+/// emoji count as 2; longer names are cut and end with "…". Like the Mac, whole characters only: a flag,
+/// an emoji joined with ZWJ, a skin tone or an accent stays with the character it belongs to.
+inline std::wstring shortened(const std::wstring& name, int columns = 28) {
+    struct Piece { size_t start, length; int width; bool afterJoiner; int flagHalves; };
+    std::vector<Piece> pieces;
+    for (size_t i = 0; i < name.size();) {
+        unsigned int c = name[i];
+        size_t n = 1;
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < name.size() && name[i + 1] >= 0xDC00 && name[i + 1] <= 0xDFFF) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (name[i + 1] - 0xDC00);
+            n = 2;
+        }
+        bool flagHalf = c >= 0x1F1E6 && c <= 0x1F1FF;
+        bool join = !pieces.empty() && (joinsPrevious(c) || pieces.back().afterJoiner
+                                        || (flagHalf && pieces.back().flagHalves == 1));
+        if (join) {
+            Piece& p = pieces.back();
+            p.length += n;
+            if (isWide(c)) p.width = 2;
+            p.afterJoiner = c == 0x200D;
+            if (flagHalf) ++p.flagHalves;
+        } else {
+            pieces.push_back({ i, n, isWide(c) ? 2 : 1, false, flagHalf ? 1 : 0 });
+        }
+        i += n;
+    }
+    int total = 0;
+    for (auto& p : pieces) total += p.width;
+    if (total <= columns) return name;
+    size_t cut = 0;
+    int used = 0;
+    for (auto& p : pieces) {
+        if (used + p.width > columns - 1) break;
+        used += p.width;
+        cut = p.start + p.length;
+    }
+    return name.substr(0, cut) + L"…";
+}
+
+}  // namespace session
+
 /// Hook JSON -> event, or nothing for events the cat ignores.
 inline std::optional<HookEvent> parseHook(const std::string& json, Agent agent = Agent::Claude) {
     auto v = catlink::JsonReader::parse(json);
@@ -134,12 +313,17 @@ inline std::optional<HookEvent> parseHook(const std::string& json, Agent agent =
         return std::nullopt;
     }
     e.tool = toolKey(*v);
-    std::wstring cwd = catlink::widen(str("cwd"));
-    while (!cwd.empty() && (cwd.back() == L'\\' || cwd.back() == L'/')) cwd.pop_back();
-    size_t slash = cwd.find_last_of(L"\\/");
-    std::wstring folder = slash == std::wstring::npos ? cwd : cwd.substr(slash + 1);
-    if (folder.empty() || (folder.size() == 2 && folder[1] == L':')) folder = agentName(agent);
+    std::wstring folder = session::lastPart(catlink::widen(str("cwd")));
+    if (folder.empty()) folder = agentName(agent);
     e.project = folder;
+    // Claude Code bubbles show the session's name, else the folder it started in (Codex sessions have no
+    // names). Only for events that show a bubble: the others run after every tool call, so stay quick.
+    std::wstring transcript = catlink::widen(str("transcript_path"));
+    if (agent == Agent::Claude && (e.kind == Kind::Done || e.kind == Kind::NeedsYou) && !transcript.empty()) {
+        std::wstring name = session::name(transcript);
+        if (name.empty()) name = session::startFolder(transcript);
+        if (!name.empty()) e.project = name;
+    }
     e.agent = agent;
     e.session = catlink::widen(str("session_id"));
     return e;
@@ -227,7 +411,7 @@ struct Alert {
 
     double lifetime() const { return kind == Kind::Done ? 45.0 : 600.0; }
     std::wstring text() const {
-        std::wstring name = bubblePrefix(agent) + (project.size() > 18 ? project.substr(0, 17) + L"…" : project);
+        std::wstring name = bubblePrefix(agent) + session::shortened(project);
         return kind == Kind::Done ? Loc::alertDone(name) : Loc::needsYou(name);
     }
 };

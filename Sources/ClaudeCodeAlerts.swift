@@ -8,8 +8,8 @@ import AppKit
 // approval (Notification / PermissionRequest). Later events of that session tell it you answered,
 // so it closes the bubble: the approved tool call finished (PostToolUse / PostToolUseFailure), or
 // you typed a new prompt or ended the session (UserPromptSubmit / SessionEnd). Nothing leaves this
-// computer and nothing goes over Cat Link; only the project folder name, the event kind, a hash of
-// the tool call and the app to bring back are passed.
+// computer and nothing goes over Cat Link; only the session's name (see SessionNames) or project folder
+// name, the event kind, a hash of the tool call and the app to bring back are passed.
 
 enum ClaudeAlertKind: String { case done, needsYou }
 
@@ -238,8 +238,15 @@ enum ClaudeHook {
         }
         let cwd = obj["cwd"] as? String ?? ""
         let folder = URL(fileURLWithPath: cwd).lastPathComponent
+        var project = folder.isEmpty || folder == "/" ? agent.name : folder
+        // Claude Code bubbles show the session's name, else the folder it started in (Codex sessions have no
+        // names). Only for events that show a bubble: the others run after every tool call, so stay quick.
+        if agent == .claude, ClaudeAlertKind(rawValue: kind) != nil,
+           let transcript = obj["transcript_path"] as? String, !transcript.isEmpty {
+            project = SessionNames.name(transcript: transcript) ?? SessionNames.startFolder(transcript: transcript) ?? project
+        }
         return ["kind": kind,
-                "project": folder.isEmpty || folder == "/" ? agent.name : folder,
+                "project": project,
                 "session": obj["session_id"] as? String ?? "",
                 "tool": toolKey(obj),
                 "agent": agent.rawValue]
@@ -303,7 +310,7 @@ struct ClaudeAlert {
     var lifetime: CFTimeInterval { kind == .done ? 45 : 600 }
 
     var text: String {
-        let name = agent.bubblePrefix + (project.count > 18 ? String(project.prefix(17)) + "…" : project)
+        let name = agent.bubblePrefix + SessionNames.shortened(project)
         return kind == .done ? Loc.done2(name) : Loc.needsYou(name)
     }
 }

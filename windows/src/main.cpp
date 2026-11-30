@@ -2803,6 +2803,81 @@ int runClaudeSelfTest() {
     save();
     using claude::Kind;
     {
+        // Session names: made-up session files in %TEMP%, read the way the hook reads Claude Code's.
+        wchar_t tmp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp);
+        std::vector<std::wstring> made;
+        auto write = [&](const std::wstring& name, const std::string& text) {
+            std::wstring path = std::wstring(tmp) + L"whisku-session-" + name + L".jsonl";
+            HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (f != INVALID_HANDLE_VALUE) {
+                for (size_t done = 0; done < text.size();) {
+                    DWORD n = 0, part = (DWORD)std::min<size_t>(text.size() - done, 1 << 20);
+                    if (!WriteFile(f, text.data() + done, part, &n, nullptr) || n == 0) break;
+                    done += n;
+                }
+                CloseHandle(f);
+            }
+            made.push_back(path);
+            return path;
+        };
+        auto filler = [](size_t bytes) {
+            std::string row = "{\"type\":\"assistant\",\"message\":\"" + std::string(900, 'x') + "\"}\n", out;
+            while (out.size() < bytes) out += row;
+            return out;
+        };
+        const std::string first = "{\"type\":\"user\",\"cwd\":\"C:\\\\Users\\\\a\\\\projects\\\\x_project\",\"sessionId\":\"s\"}\n";
+        auto title = [](const std::string& t) { return "{\"type\":\"custom-title\",\"customTitle\":\"" + t + "\",\"sessionId\":\"s\"}\n"; };
+        auto nearFile = write(L"near", first + title("Whisku feature agent") + "{\"type\":\"user\",\"cwd\":\"C:\\\\Users\\\\a\\\\other\"}\n");
+        check(claude::session::name(nearFile) == L"Whisku feature agent", "session name near the end of the file");
+        auto farFile = write(L"far", first + title("far name") + filler(3u << 20));
+        check(claude::session::name(farFile) == L"far name", "session name 3 MB before the end");
+        auto tooFar = write(L"toofar", first + title("too far") + filler(9u << 20));
+        check(claude::session::name(tooFar).empty() && claude::session::startFolder(tooFar) == L"x_project",
+              "name more than 8 MB back: not found, start folder from the first cwd");
+        auto renamed = write(L"renamed", first + title("old") + "{\"type\":\"agent-name\",\"agentName\":\"newer\",\"sessionId\":\"s\"}\n");
+        check(claude::session::name(renamed) == L"newer", "renamed: the newest name of either kind");
+        auto cleared = write(L"cleared", first + title("had a name") + title(""));
+        check(claude::session::name(cleared).empty(), "name cleared: none");
+        auto partial = write(L"partial", first + title("complete one") + "{\"type\":\"custom-title\",\"customTi");
+        check(claude::session::name(partial) == L"complete one", "half-written last line: the one before");
+        auto cjk = write(L"cjk", first + title("\\\"hi\\\" \xe7\x8c\xab"));
+        check(claude::session::name(cjk) == L"\"hi\" \u732b", "escaped quotes and CJK in the name");
+        auto straddle = write(L"straddle", first + title("straddling") + "{\"type\":\"assistant\",\"message\":\"" + std::string((64 << 10) - 40, 'y') + "\"}\n");
+        check(claude::session::name(straddle) == L"straddling", "name line cut by the first read");
+        check(claude::session::name(std::wstring(tmp) + L"whisku-session-missing.jsonl").empty(), "missing file");
+        // The hook uses the name only for Claude Code events that show a bubble.
+        std::string json = catlink::narrow(nearFile);
+        std::string escaped;
+        for (char c : json) { if (c == '\\') escaped += "\\\\"; else escaped += c; }
+        auto stop = claude::parseHook("{\"hook_event_name\":\"Stop\",\"cwd\":\"C:\\\\a\\\\sub\",\"session_id\":\"s\",\"transcript_path\":\"" + escaped + "\"}");
+        check(stop && stop->project == L"Whisku feature agent", "Stop with transcript_path -> the session's name");
+        auto none = write(L"none", first + "{\"type\":\"assistant\",\"message\":\"hi\"}\n");
+        std::string noneEscaped;
+        for (char c : catlink::narrow(none)) { if (c == '\\') noneEscaped += "\\\\"; else noneEscaped += c; }
+        auto unnamed = claude::parseHook("{\"hook_event_name\":\"PermissionRequest\",\"cwd\":\"C:\\\\a\\\\sub\",\"session_id\":\"s\",\"transcript_path\":\"" + noneEscaped + "\"}");
+        check(unnamed && unnamed->project == L"x_project", "no name -> the folder the session started in");
+        auto codex = claude::parseHook("{\"hook_event_name\":\"Stop\",\"cwd\":\"C:\\\\a\\\\web\",\"session_id\":\"s\",\"transcript_path\":\"" + escaped + "\"}", claude::Agent::Codex);
+        check(codex && codex->project == L"web", "Codex keeps the folder");
+        // Bubble length: 28 columns, CJK and emoji count 2, never cut inside a character.
+        check(claude::session::shortened(L"Whisku feature agent") == L"Whisku feature agent", "short name unchanged");
+        check(claude::session::shortened(L"Whisku review and testing agent") == L"Whisku review and testing a\u2026", "long name cut to 28 columns");
+        check(claude::session::shortened(std::wstring(16, L'\u732b')) == std::wstring(13, L'\u732b') + L"\u2026", "CJK counts 2");
+        std::wstring emoji;
+        for (int i = 0; i < 16; ++i) emoji += L"\U0001F431";
+        std::wstring cut = claude::session::shortened(emoji);
+        check(cut == emoji.substr(0, 26) + L"\u2026", "emoji count 2 and aren't split");
+        check(claude::session::shortened(std::wstring(26, L'a') + L"\U0001F1EF\U0001F1F5bcd") == std::wstring(26, L'a') + L"\u2026",
+              "a flag stays whole (cut before it)");
+        check(claude::session::shortened(std::wstring(25, L'a') + L"\U0001F469\u200D\U0001F4BBbcd") == std::wstring(25, L'a') + L"\U0001F469\u200D\U0001F4BB\u2026",
+              "a ZWJ emoji stays whole");
+        check(claude::session::shortened(std::wstring(27, L'a') + L"e\u0301xyz") == std::wstring(27, L'a') + L"\u2026", "an accent stays with its letter");
+        // A first line too long to read whole (a big first message) still gives its "cwd".
+        auto bigFirst = write(L"bigfirst", "{\"type\":\"user\",\"cwd\":\"C:\\\\Users\\\\a\\\\big \\\"q\\\"\",\"message\":\"" + std::string(100 << 10, 'z') + "\"}\n");
+        check(claude::session::startFolder(bigFirst) == L"big \"q\"", "start folder from a first line longer than 64 KB");
+        for (auto& p : made) DeleteFileW(p.c_str());
+    }
+    {
         auto e = claude::parseHook(R"({"hook_event_name":"Stop","cwd":"C:\\Users\\\u5f20\u4e09\\projects\\x_project\\","session_id":"s1"})");
         check(e && e->kind == Kind::Done && e->project == L"x_project" && e->session == L"s1", "Stop -> done, project from a Windows path");
         auto n = claude::parseHook(R"({"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash","cwd":"/home/a/Whiskerkey","session_id":"s2"})");
