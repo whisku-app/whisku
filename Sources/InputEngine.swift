@@ -63,6 +63,10 @@ final class InputEngine {
     var onKeyUp: ((PhysicalKey) -> Void)?
     var onMouseClick: ((Int, Bool) -> Void)?   // button (0=L,1=R,2=Other), isDown
     var onScroll: ((CGFloat) -> Void)?         // scroll delta in points (vertical, or horizontal if no vertical)
+    /// The mouse moved (at most every 50 ms), so a cat drawn at a slow rate notices the pointer, and catches a click
+    /// on it, right away. Its position and speed are still read once per frame (pollMouse).
+    var onMouseMove: (() -> Void)?
+    private var lastMouseMoveCallback: CFTimeInterval = 0
     var onStatusChanged: ((InputEngineStatus) -> Void)?
 
     private var lastModifierFlags: CGEventFlags = []
@@ -324,7 +328,7 @@ final class InputEngine {
             .leftMouseDown, .leftMouseUp,
             .rightMouseDown, .rightMouseUp,
             .otherMouseDown, .otherMouseUp,
-            .scrollWheel
+            .scrollWheel, .mouseMoved
         ]
         for t in types {
             mask |= (1 << t.rawValue)
@@ -414,6 +418,12 @@ final class InputEngine {
             updateMouseButton(2, isDown: true)
         case .otherMouseUp:
             updateMouseButton(2, isDown: false)
+        case .mouseMoved:
+            let now = CACurrentMediaTime()
+            if now - lastMouseMoveCallback >= 0.05 {
+                lastMouseMoveCallback = now
+                onMouseMove?()
+            }
         case .scrollWheel:
             lastMouseMoveTime = CACurrentMediaTime()
             // Skip trackpad inertia (momentum) events so the paw stops when the fingers lift.

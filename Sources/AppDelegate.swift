@@ -76,6 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.frames.wake()
             }
         }
+        engine.onMouseMove = { [weak self] in
+            DispatchQueue.main.async { self?.frames.wake() }
+        }
         engine.onScroll = { [weak self] delta in
             DispatchQueue.main.async {
                 self?.overlayWindow.catView.physics.triggerScroll(delta: delta)

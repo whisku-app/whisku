@@ -4754,6 +4754,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         app.frames.wake(nowSeconds());
     };
     app.input.onKeyUp = [&](PhysicalKey k) { app.link.noteKeyUp(k); app.frames.wake(nowSeconds()); };
+    app.input.onMouseMove = [&] { app.frames.wake(nowSeconds()); };
     app.input.onMouseClick = [&](int btn, bool down) {
         app.physics.triggerMouseClick(btn, down, app.settings);
         app.link.noteClick(btn, down);

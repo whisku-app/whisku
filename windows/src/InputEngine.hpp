@@ -49,6 +49,9 @@ public:
     std::function<void(PhysicalKey)> onKeyDown;
     std::function<void(PhysicalKey)> onKeyUp;
     std::function<void(int, bool)> onMouseClick;
+    /// The mouse moved (at most every 50 ms), so a cat drawn at a slow rate notices the pointer, and catches a click
+    /// on it, right away. Its position and speed are still read once per frame (pollMouse).
+    std::function<void()> onMouseMove;
 
     bool registerRawInput(HWND hwnd) {
         RAWINPUTDEVICE rid[2] = {};
@@ -131,6 +134,11 @@ public:
                 rawDeltaAccumY += (float)m.lLastY;
                 lastMouseMoveTime = now;
             }
+            bool moved = (m.usFlags & MOUSE_MOVE_ABSOLUTE) != 0 || m.lLastX != 0 || m.lLastY != 0;
+            if (moved && onMouseMove && now - lastMouseMoveCallback_ >= 0.05) {
+                lastMouseMoveCallback_ = now;
+                onMouseMove();
+            }
             if (m.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN)   updateMouseButton(0, true);
             if (m.usButtonFlags & RI_MOUSE_LEFT_BUTTON_UP)     updateMouseButton(0, false);
             if (m.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_DOWN)  updateMouseButton(1, true);
@@ -187,6 +195,7 @@ private:
     std::unordered_set<PhysicalKey> asyncKeys_;
     double lastRawKbTime_ = 0.0;
     double lastRawMouseTime_ = 0.0;
+    double lastMouseMoveCallback_ = 0.0;
 
     void setRawKeyState(PhysicalKey key, bool isDown) {
         if (isDown) {
