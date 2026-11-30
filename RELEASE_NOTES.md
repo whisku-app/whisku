@@ -3,6 +3,22 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.5.3 — 2026-11-30
+
+macOS 和 Windows。
+
+- 右键菜单新增「关于 Whisku」。
+- 新增问题反馈：在「设置 → 关于」里通过 GitHub 或邮件报告问题。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- New "About Whisku" in the right-click menu.
+- Report a bug from Settings › About, on GitHub or by email.
+
 ## v1.5.2 — 2026-11-30
 
 macOS 和 Windows。
