@@ -165,9 +165,9 @@ worktrees of one repository, so branches and commits are shared right away.
     a CPU core.
   - The first time a copy starts, macOS asks the user for Input Monitoring. Tell the user before you start
     yours for the first time.
-- **Ignored files stay in their own folder.** Each folder has its own `notes/`. The detailed changelogs
-  (`CHANGELOG.md`, `CHANGELOG.en.md`) and `dist/` exist only in `Whisku/`, and the feature agent keeps the
-  changelogs.
+- **Ignored files stay in their own folder.** Each folder has its own `notes/`. `dist/` exists only in
+  `Whisku/`. The detailed changelogs (`CHANGELOG.md`, `CHANGELOG.en.md`) are in the feature agent's
+  `notes/`, and the feature agent keeps them.
 - **Handoffs:**
   - When work is ready, commit it on your branch and tell the user, or send the review agent a message.
   - The review agent reports problems to the user and to the agent that owns the branch. It doesn't fix

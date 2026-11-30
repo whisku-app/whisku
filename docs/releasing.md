@@ -28,7 +28,7 @@ A release is "newer" when its tag has larger numbers: `v1.0.1` > `v1.0.0`. KuroC
    「打开下载页」 in the update prompt, so keep it general (no step-by-step details). If the section is already
    there as `— unreleased`, replace that with the date.
    The detailed `CHANGELOG.md` (中文) and `CHANGELOG.en.md` (English) are kept up to date too, but only on
-   this Mac: they're in `.gitignore`.
+   this Mac, in the feature agent's `notes/` (never in the repo).
 3. Commit, merge to `main` and push.
 4. On the Mac that holds the "Whisku Code Signing" certificate, run:
 
