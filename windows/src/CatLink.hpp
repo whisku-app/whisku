@@ -161,7 +161,7 @@ private:
 // MARK: - Pairing code
 
 struct Code {
-    char server = 'C';      // 'C' = broker-cn.emqx.io (Shanghai), 'G' = broker.emqx.io (US)
+    char server = 'G';      // 'G' = broker.emqx.io (all new codes); 'C' = broker-cn.emqx.io (older codes; same servers today)
     std::string secret;     // 20 characters from kAlphabet
 
     static constexpr const char* kAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";   // no 0/O, 1/I/L

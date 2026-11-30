@@ -128,8 +128,6 @@ enum MenuCmd : UINT {
     CMD_LINK_RECONNECT,
     CMD_LINK_COPY,
     CMD_LINK_DISCONNECT,
-    CMD_LINK_SERVER_CN,
-    CMD_LINK_SERVER_GLOBAL,
     CMD_LINK_SHOW_FRIEND,
     CMD_LINK_EXPLAIN,
     CMD_LINK_NICKNAME,
@@ -215,7 +213,6 @@ struct AppState {
     // Cat Link: our cat on a friend's screen, theirs on ours
     catlink::Session link;
     catlink::Status lastLinkStatus = catlink::Status::Off;
-    char linkServer = 'G';   // new codes: EMQX global (US) unless changed; existing codes keep theirs
     bool showFriendCat = true;
     std::wstring savedLinkCode;
     std::wstring nickname;
@@ -1397,7 +1394,7 @@ void handleLinkCommand(AppState& app, UINT cmd) {
     HWND owner = app.menuOwnerHwnd ? app.menuOwnerHwnd : app.hwnd;
     switch (cmd) {
         case CMD_LINK_CREATE: {
-            catlink::Code code = catlink::Code::generate(app.linkServer);
+            catlink::Code code = catlink::Code::generate('G');
             startLink(app, code);
             writeClipboardText(owner, code.display());
             std::wstring msg = Loc::pairingCodeCopied(code.display()) + L"\n\n" + linkWhatIsShared();
@@ -1427,13 +1424,6 @@ void handleLinkCommand(AppState& app, UINT cmd) {
             regWrite(L"LinkEnabled", nullptr, 0);
             app.link.stop();
             break;
-        case CMD_LINK_SERVER_CN:
-        case CMD_LINK_SERVER_GLOBAL: {
-            app.linkServer = cmd == CMD_LINK_SERVER_CN ? 'C' : 'G';
-            std::wstring v(1, (wchar_t)app.linkServer);
-            regWrite(L"LinkServer", &v, 0);
-            break;
-        }
         case CMD_LINK_SHOW_FRIEND:
             app.showFriendCat = !app.showFriendCat;
             regWrite(L"LinkShowFriend", nullptr, app.showFriendCat ? 1 : 0);
@@ -2603,9 +2593,9 @@ int runLinkSelfTest(const std::wstring& joinCode) {
         log += "WINDOWS_SEALED=" + catlink::Session::sealForTest(*code, json, nonce) + "\n";
     }
 
-    // 3. Two sessions over the real relay (broker-cn.emqx.io)
+    // 3. Two sessions over the real relay (broker.emqx.io, the server every new code uses)
     {
-        catlink::Code live = catlink::Code::generate('C');
+        catlink::Code live = catlink::Code::generate('G');
         catlink::Session a, b, c;
         a.profile = [] { return testHello("A", "siamese"); };
         b.profile = [] { return testHello("B", "orangeWhite"); };
@@ -2632,7 +2622,7 @@ int runLinkSelfTest(const std::wstring& joinCode) {
         pump(25, [&] { return a.status() == catlink::Status::Linked && b.status() == catlink::Status::Linked; });
         char buf[64];
         snprintf(buf, sizeof buf, " (%.1f s)", nowSeconds() - t0);
-        check(a.status() == catlink::Status::Linked && b.status() == catlink::Status::Linked, std::string("two sessions linked over broker-cn.emqx.io") + buf);
+        check(a.status() == catlink::Status::Linked && b.status() == catlink::Status::Linked, std::string("two sessions linked over broker.emqx.io") + buf);
         if (a.status() != catlink::Status::Linked) log += "  last error: " + catlink::narrow(a.lastError()) + "\n";
         const PhysicalKey keys[] = { PhysicalKey::H, PhysicalKey::E, PhysicalKey::L, PhysicalKey::L, PhysicalKey::O };
         for (PhysicalKey k : keys) {
@@ -3946,7 +3936,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.settings.loadFromRegistry();
     app.isElevated = isCurrentProcessElevated();
     app.savedLinkCode = regReadString(L"LinkCode");
-    app.linkServer = regReadString(L"LinkServer") == L"C" ? 'C' : 'G';
     app.showFriendCat = regReadDword(L"LinkShowFriend", 1) != 0;
     app.nickname = regReadString(L"LinkNickname");
     app.claude.enabled = regReadDword(L"ClaudeAlerts", 1) != 0;

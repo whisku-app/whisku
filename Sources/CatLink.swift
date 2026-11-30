@@ -11,13 +11,14 @@ import Carbon   // IsSecureEventInputEnabled
 
 // MARK: - Pairing code & encryption
 
-/// A pairing code like "WK-C-7KQ2-M9XA-P3TD-W8RF-Z5HN". The letter after "WK" picks the relay server;
+/// A pairing code like "WK-G-7KQ2-M9XA-P3TD-W8RF-Z5HN". The letter after "WK" picks the relay server;
 /// the 20 random characters (~99 bits) derive the encryption key and the private topic.
 struct CatLinkCode: Equatable {
+    /// New codes always use G. C codes (made by older versions, once a server in Shanghai) still work: today both
+    /// names lead to the same EMQX servers.
     enum Server: String, CaseIterable {
         case global = "G", china = "C"
         var host: String { self == .global ? "broker.emqx.io" : "broker-cn.emqx.io" }
-        var title: String { self == .global ? Loc.emqxGlobalUS : Loc.emqxChinaShanghai }
         var url: URL { URL(string: "wss://\(host):8084/mqtt")! }
     }
 

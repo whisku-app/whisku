@@ -78,7 +78,7 @@ Whisku sees every key you press, so here is exactly what it does with that.
 - **No tracking.** No analytics, no accounts, no ads.
 - **When it goes online:**
   - **Update checks.** It asks GitHub for this repository's latest release, and downloads it only after you agree to update.
-  - **Cat Link, only after you turn it on.** It connects to EMQX's free public relay server (broker-cn.emqx.io in Shanghai, or broker.emqx.io in the US) and sends:
+  - **Cat Link, only after you turn it on.** It connects to EMQX's free public relay server (broker.emqx.io; codes from older versions use broker-cn.emqx.io, which leads to the same servers) and sends:
     - which paw is typing (left or right, never the key)
     - mouse position and speed, clicks, scrolling and petting
     - your cat's nickname and colors, and whether headphones are on

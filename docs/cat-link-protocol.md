@@ -2,16 +2,16 @@
 
 Cat Link lets two Whisku apps show each other's cat. The protocol names below say `whiskerkey`, Whisku's name until v1.1.0; they stay that way so links keep working. (KuroCat used the same design with `kurocat` names instead of `whiskerkey`, so the two don't link.)
 
-Cat Link uses EMQX's public servers (`broker-cn.emqx.io` and `broker.emqx.io`). They're open to anyone with no sign-up, no username and no password. EMQX runs them free so developers can test MQTT apps, a bit like a public Wi-Fi hotspot.
+Cat Link uses EMQX's public servers (`broker.emqx.io`, and `broker-cn.emqx.io` for older codes; today both names lead to the same servers). They're open to anyone with no sign-up, no username and no password. EMQX runs them free so developers can test MQTT apps, a bit like a public Wi-Fi hotspot.
 
 Both apps connect to the same MQTT server and exchange small, encrypted, anonymized activity events. The Mac version is in `Sources/CatLink.swift`; any other version (Windows, Linux) must follow this document byte for byte.
 
 ## Pairing code
 
 ```
-WK-C-7KQ2-M9XA-P3TD-W8RF-Z5HN
+WK-G-7KQ2-M9XA-P3TD-W8RF-Z5HN
    │ └────────── secret ────────┘
-   └─ server: C = broker-cn.emqx.io (Shanghai), G = broker.emqx.io (US)
+   └─ server: G = broker.emqx.io (every new code), C = broker-cn.emqx.io (codes from older versions; still accepted)
 ```
 
 - The secret is 20 characters from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, which leaves out 0/O and 1/I/L. That's about 99 bits.

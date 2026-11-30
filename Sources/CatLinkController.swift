@@ -28,11 +28,6 @@ final class CatLinkController: NSObject {
             if shouldShowRemote { remoteWindow?.orderFrontRegardless() } else { remoteWindow?.orderOut(nil) }
         }
     }
-    /// The server a new pairing code uses: EMQX global (US) unless changed in Settings › Cat Link.
-    /// (Codes say which server they use, so this never affects an existing code.)
-    private var newCodeServer: CatLinkCode.Server {
-        CatLinkCode.Server(rawValue: defaults.string(forKey: "Whisku.LinkServer") ?? "") ?? .global
-    }
     private var isDemo: Bool { CACurrentMediaTime() < demoUntil }
 
     static var whatIsShared: String { Loc.catLinkWhatIsShared }
@@ -201,15 +196,11 @@ final class CatLinkController: NSObject {
         }
     }
 
-    /// The code in use while on, e.g. "WK-C-7KQ2-…".
+    /// The code in use while on, e.g. "WK-G-7KQ2-…".
     var currentCode: String? { link.code?.display }
     /// The last code, offered for reconnecting while off.
     var savedCodeDisplay: String? { savedCode?.display }
     var currentNickname: String { nickname }
-    var server: CatLinkCode.Server {
-        get { newCodeServer }
-        set { defaults.set(newValue.rawValue, forKey: "Whisku.LinkServer") }
-    }
 
     func setSharingPaused(_ paused: Bool) {
         if paused != link.isPaused { togglePause() }
@@ -239,7 +230,7 @@ final class CatLinkController: NSObject {
     }
 
     @objc func createCode() {
-        let code = CatLinkCode.generate(server: newCodeServer)
+        let code = CatLinkCode.generate(server: .global)
         start(code)
         let alert = NSAlert()
         alert.messageText = Loc.sendThisPairingCode

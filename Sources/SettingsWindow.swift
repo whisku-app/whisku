@@ -95,12 +95,11 @@ final class SettingsModel: ObservableObject {
         return previewLinked ? Loc.linkedWithMia : Loc.notLinked
     }
     var linkReason: String? { catLink?.reasonText }
-    var linkCode: String? { catLink?.currentCode ?? (previewLinked ? "WK-C-7KQ2-M9XA-P3TD-W8RF-Z5HN" : nil) }
+    var linkCode: String? { catLink?.currentCode ?? (previewLinked ? "WK-G-7KQ2-M9XA-P3TD-W8RF-Z5HN" : nil) }
     var savedLinkCode: String? { catLink?.savedCodeDisplay }
     var linkPaused: Bool { catLink?.isSharingPaused ?? false }
     var showFriendCat: Bool { catLink?.showFriendCat ?? true }
     var linkNickname: String { catLink?.currentNickname ?? "" }
-    var linkServer: CatLinkCode.Server { catLink?.server ?? .global }
 
     var version: String { app?.currentAppVersion ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") }
     var availableUpdate: String? { app?.availableUpdateVersion }
@@ -741,7 +740,7 @@ private struct CatLinkTab: View {
                 } else {
                     Button(Loc.createAPairingCode) { model.catLink?.createCode(); model.changed() }
                     HStack {
-                        TextField(Loc.friendSPairingCode, text: $codeText, prompt: Text("WK-C-XXXX-XXXX-XXXX-XXXX-XXXX"))
+                        TextField(Loc.friendSPairingCode, text: $codeText, prompt: Text("WK-G-XXXX-XXXX-XXXX-XXXX-XXXX"))
                             .onSubmit(join)
                         Button(Loc.link, action: join).disabled(codeText.isEmpty)
                     }
@@ -770,10 +769,7 @@ private struct CatLinkTab: View {
                     .onChange(of: nickname) { value in
                         if value.count > 16 { nickname = String(value.prefix(16)) }
                     }
-                Picker(Loc.serverForNewPairing,
-                       selection: model.binding({ model.linkServer }, { model.catLink?.server = $0 })) {
-                    ForEach(CatLinkCode.Server.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
+                LabeledContent(Loc.serverForNewPairing, value: Loc.emqxGlobal)   // the only server now
                 Note(Loc.yourNicknameShowsAbove)
             }
             Section {

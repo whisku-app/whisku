@@ -31,7 +31,7 @@ enum Id : int {
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
     IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
-    IdServer, IdLinkDemo, IdLinkExplain,
+    IdLinkDemo, IdLinkExplain,
     IdCheckUpdate, IdLinks, IdDonate,
 };
 
@@ -397,7 +397,7 @@ inline void buildCatLink(AppState& app, Builder& b) {
         } else {
             b.buttons({ { Loc::createAPairingCode(), IdCreateCode } });
             b.wideField(Loc::orEnterAFriend(), st.joinText,
-                        L"WK-C-XXXX-XXXX-XXXX-XXXX-XXXX", IdJoinCode, 40, Loc::link(), IdJoin);
+                        L"WK-G-XXXX-XXXX-XXXX-XXXX-XXXX", IdJoinCode, 40, Loc::link(), IdJoin);
             if (st.codeError) {
                 b.note(Loc::thatCodeIsnT());
             }
@@ -414,9 +414,7 @@ inline void buildCatLink(AppState& app, Builder& b) {
     b.group(Loc::myCat(), [&] {
         if (!st.nicknameLoaded) { st.nicknameText = app.nickname; st.nicknameLoaded = true; }
         b.field(Loc::myNickname(), st.nicknameText, Loc::notSet(), IdNickname, 16);
-        b.choice(Loc::serverForNewPairing(), IdServer,
-                 { Loc::emqxGlobalUS(), Loc::emqxChinaShanghai() },
-                 app.linkServer == 'C' ? 1 : 0);
+        b.value(Loc::serverForNewPairing(), Loc::emqxGlobal());   // the only server now
         b.note(Loc::yourNicknameShowsAbove());
     });
     b.buttons({ { Loc::demoPretendFriend3(), IdLinkDemo }, { Loc::whatDoesMyFriend(), IdLinkExplain } });
@@ -580,7 +578,6 @@ inline void refresh(AppState& app) {
     setChoice(IdBreakMinutes, breakIndex(app.breaks.minutes));
     setCheck(IdPause, app.link.paused());
     setCheck(IdShowFriend, app.showFriendCat);
-    setChoice(IdServer, app.linkServer == 'C' ? 1 : 0);
 }
 
 // ---- Acting on the controls ----
@@ -618,7 +615,7 @@ inline void onCommand(AppState& app, int id, int notification) {
     State& st = state();
     auto checked = [&](int i) { return SendMessageW(GetDlgItem(st.hwnd, i), BM_GETCHECK, 0, 0) == BST_CHECKED; };
     auto chosen = [&](int i) { return (int)SendMessageW(GetDlgItem(st.hwnd, i), CB_GETCURSEL, 0, 0); };
-    bool isChoice = id == IdLanguage || id == IdCoat || id == IdEye || id == IdKeyboard || id == IdSize || id == IdBreakMinutes || id == IdServer;
+    bool isChoice = id == IdLanguage || id == IdCoat || id == IdEye || id == IdKeyboard || id == IdSize || id == IdBreakMinutes;
     if (isChoice && notification != CBN_SELCHANGE) return;
     if (id == IdNickname) { if (notification == EN_KILLFOCUS) saveNickname(app); return; }
     if (id == IdJoinCode) return;
@@ -730,7 +727,6 @@ inline void onCommand(AppState& app, int id, int notification) {
         case IdDisconnect: handleLinkCommand(app, CMD_LINK_DISCONNECT); break;
         case IdPause: if (checked(id) != app.link.paused()) handleLinkCommand(app, CMD_LINK_PAUSE); break;
         case IdShowFriend: if (checked(id) != app.showFriendCat) handleLinkCommand(app, CMD_LINK_SHOW_FRIEND); break;
-        case IdServer: handleLinkCommand(app, chosen(id) == 1 ? CMD_LINK_SERVER_CN : CMD_LINK_SERVER_GLOBAL); break;
         case IdLinkDemo: handleLinkCommand(app, CMD_LINK_DEMO); break;
         case IdLinkExplain: handleLinkCommand(app, CMD_LINK_EXPLAIN); break;
         case IdCheckUpdate:
