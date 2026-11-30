@@ -55,6 +55,15 @@ struct CatLinkCode: Equatable {
         return "WK-\(server.rawValue)-" + groups.joined(separator: "-")
     }
 
+    /// A code as Settings shows it, "WK-G-••••-••••-••••-••••-Z5HN": only the server letter and the last 4
+    /// characters, since the code works like a password (screenshots, screen sharing). Copy still copies it all.
+    static func masked(_ display: String) -> String {
+        var groups = display.split(separator: "-").map(String.init)
+        guard groups.count > 3 else { return String(repeating: "•", count: max(0, display.count - 4)) + display.suffix(4) }
+        for i in 2..<(groups.count - 1) { groups[i] = String(repeating: "•", count: groups[i].count) }
+        return groups.joined(separator: "-")
+    }
+
     private func derive(_ info: String, _ count: Int) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(secret.utf8)),
                                salt: Data("whiskerkey-link-v1".utf8), info: Data(info.utf8), outputByteCount: count)

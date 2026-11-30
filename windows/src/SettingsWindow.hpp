@@ -392,7 +392,7 @@ inline void buildCatLink(AppState& app, Builder& b) {
         }
         if (on) {
             std::wstring code = app.link.code() ? app.link.code()->display() : L"";
-            b.value(Loc::pairingCode(), code);
+            b.value(Loc::pairingCode(), catlink::Code::masked(code));
             b.buttons({ { Loc::copyCode(), IdCopyCode }, { Loc::disconnect(), IdDisconnect } });
         } else {
             b.buttons({ { Loc::createAPairingCode(), IdCreateCode } });
@@ -402,7 +402,7 @@ inline void buildCatLink(AppState& app, Builder& b) {
                 b.note(Loc::thatCodeIsnT());
             }
             if (!app.savedLinkCode.empty()) {
-                b.buttons({ { Loc::reconnectCode(app.savedLinkCode), IdReconnect } });
+                b.buttons({ { Loc::reconnectCode(catlink::Code::masked(app.savedLinkCode)), IdReconnect } });
             }
         }
     });

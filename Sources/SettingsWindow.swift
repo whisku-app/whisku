@@ -733,7 +733,7 @@ private struct CatLinkTab: View {
                 if model.linkIsOn {
                     LabeledContent(Loc.pairingCode) {
                         HStack {
-                            Text(model.linkCode ?? "").font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                            Text(CatLinkCode.masked(model.linkCode ?? "")).font(.system(.body, design: .monospaced))
                             Button(Loc.copy) { model.catLink?.copyCode() }
                         }
                     }
@@ -749,7 +749,7 @@ private struct CatLinkTab: View {
                         Note(Loc.thatCodeIsnT)
                     }
                     if let saved = model.savedLinkCode {
-                        Button(Loc.reconnect(saved)) { model.catLink?.reconnect(); model.changed() }
+                        Button(Loc.reconnect(CatLinkCode.masked(saved))) { model.catLink?.reconnect(); model.changed() }
                     }
                 }
             }

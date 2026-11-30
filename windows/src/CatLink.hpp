@@ -200,6 +200,28 @@ struct Code {
         return widen(s);
     }
 
+    /// A code as Settings shows it, "WK-G-••••-••••-••••-••••-Z5HN": only the server letter and the last 4
+    /// characters, since the code works like a password (screenshots, screen sharing). Copy still copies it all.
+    static std::wstring masked(const std::wstring& display) {
+        std::vector<std::wstring> groups;
+        for (size_t start = 0;;) {
+            size_t dash = display.find(L'-', start);
+            groups.push_back(display.substr(start, dash == std::wstring::npos ? std::wstring::npos : dash - start));
+            if (dash == std::wstring::npos) break;
+            start = dash + 1;
+        }
+        if (groups.size() <= 3) {
+            size_t keep = std::min<size_t>(4, display.size());
+            return std::wstring(display.size() - keep, L'\u2022') + display.substr(display.size() - keep);
+        }
+        std::wstring out;
+        for (size_t i = 0; i < groups.size(); ++i) {
+            if (i) out += L'-';
+            out += i >= 2 && i + 1 < groups.size() ? std::wstring(groups[i].size(), L'\u2022') : groups[i];
+        }
+        return out;
+    }
+
     const wchar_t* host() const { return server == 'G' ? L"broker.emqx.io" : L"broker-cn.emqx.io"; }
     Bytes key() const { return hkdf32(secret, "whiskerkey-link-v1", "aes-gcm-key", 32); }
     std::string topic() const {

@@ -2559,6 +2559,8 @@ int runLinkSelfTest(const std::wstring& joinCode) {
     check(kuroCatCode && code && kuroCatCode->secret == code->secret && kuroCatCode->server == code->server, "a KuroCat code (KC-…) is the same code");
     if (code) {
         check(code->display() == L"WK-C-2345-6789-ABCD-EFGH-JKMN", "display format");
+        check(catlink::Code::masked(code->display()) == L"WK-C-\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022-JKMN",
+              "Settings shows only the server letter and the last 4 characters");
         check(code->topic() == "whiskerkey/v1/7ec2a518abf1e18f8212a0099ef14038", "topic matches macOS");
         catlink::Bytes key = code->key();
         check(catlink::toHex(key.data(), key.size()) == "a5de3d642d78922fe3cc9f9c112ebb9082b41a76d67f3c862aa98357d4cfb7c9", "AES key matches macOS");
