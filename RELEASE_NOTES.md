@@ -3,6 +3,26 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.5.1 — 2026-11-29
+
+macOS 和 Windows。
+
+- AI 助手提醒的气泡会显示 Claude Code 会话的名字（没有名字时显示会话开始时所在的文件夹）。
+- 设置里的配对码只显示最后几位，复制时仍是完整的。
+- 猫咪连线：新的配对码统一使用 EMQX 国际服务器，以前的配对码照常可用。
+- 更省电：小猫占用的 CPU 更少，Windows 上尤其明显。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- AI agent alert bubbles show the Claude Code session's name (or, without one, the folder it started in).
+- Settings shows only the end of your pairing code; Copy still copies all of it.
+- Cat Link: new pairing codes all use EMQX's global server, and older codes keep working.
+- Lighter on your computer: the cat uses less CPU, especially on Windows.
+
 ## v1.5.0 — 2026-11-29
 
 macOS 和 Windows。
