@@ -98,6 +98,8 @@
 - **Windows：进游戏后小猫消失？** 把游戏从「独占全屏」改成「无边框窗口」或「窗口化全屏」。
 - **点击会穿过小猫，打不开它的菜单？** 这是开启了「完全鼠标穿透」。按住 **Alt**（Windows）或 **⌥ Option**（Mac）再右键小猫，或者用托盘/菜单栏图标。Windows 上也可以按 **Ctrl + Alt + Shift + P**。
 
+还有别的问题？在「设置 → 关于」里点「在 GitHub 上报告」或「发邮件」，两者都会自动填好你的 Whisku 版本和系统。也可以直接[提个 Issue](https://github.com/whisku-app/whisku/issues/new?template=bug.yml)，或者发邮件到 [support@whisku.app](mailto:support@whisku.app)。
+
 ## 从源码构建
 
 - **Mac**：运行 `./build.sh`，然后 `open Whisku.app`。想让「输入监控」权限在重新构建后保留，先运行一次 `bash scripts/create-macos-signing-cert.sh`。它会创建一张免费的自签名证书，备份在 `~/Whisku-signing`。不要上传这份备份。

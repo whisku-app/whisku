@@ -98,6 +98,8 @@ The full policy is at [whisku.app/privacy](https://whisku.app/privacy/), and all
 - **Windows: the cat disappears in a game.** Switch the game from exclusive fullscreen to borderless or windowed.
 - **Clicks go through the cat and you can't open its menu.** That's **Full click-through**. Hold **Alt** (Windows) or **⌥ Option** (Mac) while right-clicking the cat, or use the tray or menu bar icon. On Windows, **Ctrl + Alt + Shift + P** also works.
 
+Something else? In **Settings → About**, click **Report on GitHub** or **Email us**. Both fill in your Whisku version and system. You can also [open an issue](https://github.com/whisku-app/whisku/issues/new?template=bug.yml) or email [support@whisku.app](mailto:support@whisku.app) yourself.
+
 ## Build from source
 
 - **Mac:** `./build.sh`, then `open Whisku.app`. To keep the Input Monitoring permission across rebuilds, run `bash scripts/create-macos-signing-cert.sh` once first. It makes a free self-signed certificate, with a private backup in `~/Whisku-signing`. Never upload that backup.
