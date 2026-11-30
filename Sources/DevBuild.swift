@@ -29,6 +29,47 @@ enum DevBuild {
         Notification.Name((Bundle.main.bundleIdentifier ?? "app.whisku.dev") + ".settings")
     }
 
+    /// Test copies only: the copy's tag (DEV, ARCH, …) beside the cat's head, so the cats on screen can be told
+    /// apart. It's a view on top of the cat, not part of its drawing, so pictures made from the drawing code
+    /// (README, website, checks, benchmarks) never show it.
+    static func addTag(to catView: NSView) {
+        guard isDev else { return }
+        let tag = TagView(label)
+        catView.addSubview(tag)
+        tag.place()
+    }
+
+    private final class TagView: NSView {
+        /// Where the tag goes in the cat's 360 x 320 drawing: its left edge and its middle, right of the head at
+        /// cheek height. The whiskers reach x 252 at most (body shift 16 plus tilt), the tail and key bubbles
+        /// stay below y 180, and agent bubbles stay above the head.
+        static let left: CGFloat = 264, middle: CGFloat = 136
+        private let text: NSAttributedString
+        init(_ label: String) {
+            text = NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: 9.5, weight: .bold),
+                                                                  .foregroundColor: NSColor.white])
+            let size = text.size()
+            super.init(frame: NSRect(x: 0, y: 0, width: ceil(size.width) + 12, height: ceil(size.height) + 4))
+            autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]   // else AppKit never calls resize(…)
+        }
+        required init?(coder: NSCoder) { nil }
+        /// Keeps its place on the cat when the cat is resized.
+        func place() {
+            guard let view = superview else { return }
+            let sx = view.bounds.width / CatPhysics.canvasSize.width, sy = view.bounds.height / CatPhysics.canvasSize.height
+            let middle = view.isFlipped ? Self.middle * sy : view.bounds.height - Self.middle * sy
+            setFrameOrigin(NSPoint(x: min(Self.left * sx, view.bounds.width - frame.width).rounded(),   // inside the window
+                                   y: (middle - frame.height / 2).rounded()))
+        }
+        override func resize(withOldSuperviewSize oldSize: NSSize) { place() }
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor(calibratedWhite: 0.12, alpha: 0.65).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+            text.draw(at: NSPoint(x: 6, y: 2))
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }   // clicks go to the cat
+    }
+
     /// ~/Library/Logs/"<name> <kind>.log", e.g. "Whisku Arch hooks.log".
     static func logURL(_ kind: String) -> URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/\(name) \(kind).log")

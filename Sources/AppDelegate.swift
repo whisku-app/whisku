@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !DevBuild.isDev { KuroCatMigration.quitRunningKuroCat() }
 
         overlayWindow = OverlayWindow(defaultPlacement: DevBuild.isDev ? DevBuild.startOrigin : nil)
+        DevBuild.addTag(to: overlayWindow.catView)
         overlayWindow.orderFrontRegardless()
 
         let catView = overlayWindow.catView

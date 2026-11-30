@@ -121,7 +121,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var tabWatch: AnyCancellable?
     private let topLeftKey = "Whisku.SettingsTopLeft"
 
-    static var title: String { Loc.whiskuSettings }
+    /// Test copies add their tag ("Whisku Settings · ARCH"), so their windows can be told apart.
+    static var title: String { DevBuild.isDev ? Loc.whiskuSettings + " · " + DevBuild.label : Loc.whiskuSettings }
 
     /// Opens the window (on `tab`, or the tab it showed last), or switches tabs if it's already open.
     func show(app: AppDelegate, tab: SettingsTab? = nil) {
