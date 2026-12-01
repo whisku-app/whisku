@@ -869,6 +869,27 @@ void computeDefaultOrigin(int w, int h, int& outX, int& outY) {
     outY = work.bottom - h - 12;
 }
 
+void regWrite(const wchar_t* name, const std::wstring* str, DWORD dword);
+
+/// The friend's cat is always the same size as ours (as on the Mac): after a size change, its window is resized
+/// around its bottom centre, and where it is now is remembered (as after a drag).
+void fitFriendCatToScale(AppState& app, bool persist) {
+    HWND fw = app.friendCat.hwnd;
+    if (!fw) return;
+    int newW = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
+    int newH = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
+    RECT r = {};
+    GetWindowRect(fw, &r);
+    if (r.right - r.left == newW && r.bottom - r.top == newH) return;
+    int x = (r.left + r.right) / 2 - newW / 2, y = r.bottom - newH;
+    SetWindowPos(fw, nullptr, x, y, newW, newH, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (persist) {
+        regWrite(L"FriendHasPos", nullptr, 1);
+        regWrite(L"FriendPosX", nullptr, (DWORD)x);
+        regWrite(L"FriendPosY", nullptr, (DWORD)y);
+    }
+}
+
 void applyWindowScaleAndPosition(AppState& app, bool anchorBottomCenter, bool persist = true) {
     int newW = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
     int newH = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
@@ -902,6 +923,7 @@ void applyWindowScaleAndPosition(AppState& app, bool anchorBottomCenter, bool pe
         app.settings.posY = y;
         app.settings.saveToRegistry();
     }
+    fitFriendCatToScale(app, persist);
 }
 
 /// Puts the cat back on top of other topmost windows (borderless/fullscreen games that make
@@ -4231,6 +4253,31 @@ int runSettingsSelfTest() {
         }
         DeleteObject(sheet);
         DeleteDC(dc);
+    }
+    {   // A friend's cat follows our cat's size (Settings › Cat › Size), keeping its bottom centre.
+        HWND friendWnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, 300, 200,
+                                         (int)std::round(CatPhysics::CanvasWidth * 1.2f), (int)std::round(CatPhysics::CanvasHeight * 1.2f),
+                                         nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        RECT before = {}, after = {};
+        GetWindowRect(friendWnd, &before);
+        float scaleBefore = app.settings.scale;
+        HWND ownBefore = app.hwnd;
+        app.hwnd = nullptr;   // only the friend's window is checked here
+        app.friendCat.hwnd = friendWnd;
+        app.settings.scale = 0.7f;
+        applyWindowScaleAndPosition(app, true, false);
+        GetWindowRect(friendWnd, &after);
+        int wantW = (int)std::round(CatPhysics::CanvasWidth * 0.7f), wantH = (int)std::round(CatPhysics::CanvasHeight * 0.7f);
+        report += "      friend's cat: " + std::to_string(before.right - before.left) + "x" + std::to_string(before.bottom - before.top)
+                  + " -> " + std::to_string(after.right - after.left) + "x" + std::to_string(after.bottom - after.top) + "\r\n";
+        check(after.right - after.left == wantW && after.bottom - after.top == wantH,
+              "cat link: a friend's cat changes size with ours");
+        check(std::abs((after.left + after.right) / 2 - (before.left + before.right) / 2) <= 1 && after.bottom == before.bottom,
+              "cat link: a friend's cat keeps its bottom centre when it changes size");
+        app.friendCat.hwnd = nullptr;
+        app.hwnd = ownBefore;
+        app.settings.scale = scaleBefore;
+        DestroyWindow(friendWnd);
     }
     {   // Settings › About › Report a bug: GitHub's form, with the version and the system filled in.
         std::string url = catlink::narrow(ui::bugReportUrl());
