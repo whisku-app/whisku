@@ -451,6 +451,8 @@ final class CatPhysics {
     private(set) var mosquitoDisturb: CGFloat = 0
     private var swatStart: CGFloat?
     private var swatIsLeft = false
+    /// The paw striking at the mosquito right now (true = left), for the renderer: that paw shows its palm.
+    var swattingLeftPaw: Bool? { swatStart != nil && mosquito != nil ? swatIsLeft : nil }
     private var swatTarget: CGPoint = .zero
     private var swatsDone = 0
     private var mosquitoEarCooldown: CGFloat = 0

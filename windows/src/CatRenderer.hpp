@@ -140,7 +140,19 @@ private:
     static Gdiplus::Color limbColor(CatCoatTheme c) { return c == CatCoatTheme::OrangeWhite ? rgb(0xD8AA73) : bodyColor(c); }
     static Gdiplus::Color pawColor(CatCoatTheme c) { return patterned(c) ? rgb(0xF2EEE4) : (c == CatCoatTheme::Siamese ? siamesePoint() : catBlack()); }
     static Gdiplus::Color earTailColor(CatCoatTheme c) { return c == CatCoatTheme::Siamese ? siamesePoint() : limbColor(c); }
-    static Gdiplus::Color creaseColor(CatCoatTheme c, BYTE a = 255) { return patterned(c) ? rgb(0x8B8171, (BYTE)(a*0.60f)) : contourMint(a); }
+    /// The coat's line color: with no alpha, its own (60% on the patterned coats, mint's 76%), as on the Mac; an
+    /// alpha given replaces it (the Mac's withAlphaComponent).
+    static Gdiplus::Color creaseColor(CatCoatTheme c, int a = -1) {
+        if (a < 0) return patterned(c) ? rgb(0x8B8171, 153) : contourMint();
+        return patterned(c) ? rgb(0x8B8171, (BYTE)a) : contourMint((BYTE)a);
+    }
+    /// Whether the cat may be waving now (the break reminder, or an AI agent waiting). The paw's height says how far.
+    static bool mayWave(const CatPhysics& physics) { return physics.wantsAttention; }
+    /// The outline and toe lines on the front of a paw, as on the sitting paw.
+    static Gdiplus::Color pawLineColor(CatCoatTheme c) { return c == CatCoatTheme::Siamese ? siameseOutline(158) : creaseColor(c); }
+    /// The pad on the back of a paw: brown on the dark paws (black, Siamese), pink on the white ones.
+    static Gdiplus::Color padColor(CatCoatTheme c, BYTE a = 255) { return patterned(c) ? rgb(0xF5A3B5, a) : rgb(0x8F6352, a); }
+    static Gdiplus::Color padEdgeColor(CatCoatTheme c, BYTE a = 255) { return patterned(c) ? rgb(0xC9788A, (BYTE)(a*0.6f)) : rgb(0x5E3E33, (BYTE)(a*0.6f)); }
     static Gdiplus::PointF coatMarkPoint(CoatPoint p, bool headSurface, bool skull, CatCoatTheme coat, float seatX, float seatY, Pt head, const CatPhysics& physics) {
         if (headSurface) {
             float depth=coat==CatCoatTheme::OrangeWhite ? 29.6f*std::sqrt(std::max(0.0f,1-p.x*p.x/(46*46)-p.y*p.y/(40*40))) : 27.5f;
@@ -1221,7 +1233,8 @@ private:
                 ? Pt{ std::min(leftShoulder.x, lPos.x) - 22.0f, (leftShoulder.y + lPos.y) * 0.5f }
                 : Pt{ (leftShoulder.x + lPos.x) * 0.5f - (physics.leftPawOnMouse ? 8.0f : 4.0f),
                       (leftShoulder.y + lPos.y) * 0.5f - 6.0f };
-            drawLimb(g, leftRoot, coverElbow(mid, leftRoot, lPos, -1.0f), lPos, armWidth, pawWidth, false, 0.78f, coat, cover);
+            drawLimb(g, leftRoot, coverElbow(mid, leftRoot, lPos, -1.0f), lPos, armWidth, pawWidth, false, 0.78f, coat, cover,
+                     physics.swattingPaw() == 1 ? CatPhysics::smoothstep(8.0f, 30.0f, lDist) : 0.0f);
         }
 
         if (rDist < 6.0f && !physics.rightPawTyping) {
@@ -1230,7 +1243,14 @@ private:
             Pt mid = physics.isEarbudGesture()
                 ? Pt{ std::max(rightShoulder.x, rPos.x) + 22.0f, (rightShoulder.y + rPos.y) * 0.5f }
                 : Pt{ (rightShoulder.x + rPos.x) * 0.5f + 4.0f, (rightShoulder.y + rPos.y) * 0.5f - 6.0f };
-            drawLimb(g, rightRoot, coverElbow(mid, rightRoot, rPos, 1.0f), rPos, armWidth, pawWidth, true, 0.78f, coat, cover);
+            // Waving: the palm turns to the viewer as the paw rises (0 at rest, 1 raised; CatPhysics's wave raises
+            // the paw to y = 146).
+            Pt rest = CatPhysics::RightPawRest;
+            float raised = mayWave(physics) && cover < 0.01f && !physics.isEarbudGesture()
+                ? std::max(0.0f, std::min(1.0f, (rest.y - rPos.y) / (rest.y - 146.0f))) : 0.0f;
+            float palm = std::max(CatPhysics::smoothstep(0.35f, 0.85f, raised),
+                                  physics.swattingPaw() == 0 ? CatPhysics::smoothstep(8.0f, 30.0f, rDist) : 0.0f);
+            drawLimb(g, rightRoot, coverElbow(mid, rightRoot, rPos, 1.0f), rPos, armWidth, pawWidth, true, 0.78f, coat, cover, palm);
         }
     }
 
@@ -1300,7 +1320,26 @@ private:
         }
     }
 
-    static void drawLimb(Gdiplus::Graphics& g, Pt start, Pt ctrl, Pt end, float startW, float endW, bool outlineOnLeft, float outlineAlpha, CatCoatTheme coat, float coverOutline = 0.0f) {
+    /// Turns local "up" (-y) to where the paw points (`dir`) and moves the origin to the paw's centre.
+    static void pawMatrix(Gdiplus::Matrix& m, Pt end, Pt dir) {
+        m.Translate(end.x, end.y);
+        m.Rotate((std::atan2(dir.y, dir.x) + 3.14159265f / 2.0f) * 180.0f / 3.14159265f);
+    }
+    /// The paw's outline, only the half toward the toes, so no line crosses the wrist.
+    static void strokeToeEnd(Gdiplus::Graphics& g, const Gdiplus::Pen& pen, const Gdiplus::RectF& pawRect, Pt end, Pt dir, float pawR) {
+        using namespace Gdiplus;
+        Matrix m;
+        pawMatrix(m, end, dir);
+        GraphicsPath half;
+        half.AddRectangle(RectF(-3.0f * pawR, -3.0f * pawR, 6.0f * pawR, 3.1f * pawR));
+        half.Transform(&m);
+        GraphicsState s = g.Save();
+        g.SetClip(&half, CombineModeIntersect);
+        g.DrawEllipse(&pen, pawRect);
+        g.Restore(s);
+    }
+
+    static void drawLimb(Gdiplus::Graphics& g, Pt start, Pt ctrl, Pt end, float startW, float endW, bool outlineOnLeft, float outlineAlpha, CatCoatTheme coat, float coverOutline = 0.0f, float palm = 0.0f) {
         using namespace Gdiplus;
         constexpr int steps = 14;
         std::vector<PointF> leftEdge, rightEdge;
@@ -1399,6 +1438,55 @@ private:
             g.DrawLines(&op, outerEdge.data() + 3, (INT)outerEdge.size() - 4);
         }
 
+        // The arm's outer edge, as on the Siamese: the second line along the arm, like the first one.
+        if (coat != CatCoatTheme::Siamese) {
+            const auto& outerEdge = outlineOnLeft ? rightEdge : leftEdge;
+            Pen op(creaseColor(coat, (BYTE)(outlineAlpha * 229)), 1.35f);
+            op.SetStartCap(LineCapRound); op.SetEndCap(LineCapRound); op.SetLineJoin(LineJoinRound);
+            g.DrawLines(&op, outerEdge.data() + 3, (INT)outerEdge.size() - 4);
+        }
+
+        // The paw, pointing the way the forearm ends: its front (outline + two toe lines, as when sitting) or,
+        // while waving or swatting (`palm`), its back (one pad, its narrow tip toward the toes). While it covers
+        // its eyes, the cover lines below take over, cross-fading with these.
+        float notCovering = 1.0f - std::min(1.0f, coverOutline * 1.4f);
+        if (notCovering > 0.001f) {
+            Pt tan = quadTangent(start, ctrl, end, 1.0f);
+            float len = std::max(0.001f, std::hypot(tan.x, tan.y));
+            Pt dir{ tan.x / len, tan.y / len }, perp{ -dir.y, dir.x };
+            // Both sides have the outline round the toe end; only the front has the two toe lines.
+            Color base = pawLineColor(coat);
+            Pen outline(Color((BYTE)(base.GetA() * notCovering), base.GetR(), base.GetG(), base.GetB()), 1.3f);
+            strokeToeEnd(g, outline, pawRect, end, dir, pawR);
+            if (palm < 0.999f) {
+                Color lc((BYTE)(base.GetA() * notCovering * (1.0f - palm)), base.GetR(), base.GetG(), base.GetB());
+                Pen toe(lc, 1.2f);
+                toe.SetStartCap(LineCapRound); toe.SetEndCap(LineCapRound);
+                for (float k : { -1.0f, 1.0f }) {
+                    PointF tip(end.x + dir.x * pawR * 0.80f + perp.x * k * pawR * 0.34f,
+                               end.y + dir.y * pawR * 0.80f + perp.y * k * pawR * 0.34f);
+                    g.DrawLine(&toe, tip, PointF(tip.X - dir.x * pawR * 0.38f, tip.Y - dir.y * pawR * 0.38f));
+                }
+            }
+            if (palm > 0.001f) {
+                float w = pawR, h = pawR * 0.80f, cy = pawR * 0.05f;
+                GraphicsPath pad;
+                pad.AddBezier(PointF(0, cy - h * 0.55f), PointF(w * 0.30f, cy - h * 0.55f), PointF(w * 0.55f, cy - h * 0.10f), PointF(w * 0.5f, cy + h * 0.25f));
+                pad.AddBezier(PointF(w * 0.5f, cy + h * 0.25f), PointF(w * 0.45f, cy + h * 0.62f), PointF(w * 0.15f, cy + h * 0.62f), PointF(0, cy + h * 0.45f));
+                pad.AddBezier(PointF(0, cy + h * 0.45f), PointF(-w * 0.15f, cy + h * 0.62f), PointF(-w * 0.45f, cy + h * 0.62f), PointF(-w * 0.5f, cy + h * 0.25f));
+                pad.AddBezier(PointF(-w * 0.5f, cy + h * 0.25f), PointF(-w * 0.55f, cy - h * 0.10f), PointF(-w * 0.30f, cy - h * 0.55f), PointF(0, cy - h * 0.55f));
+                pad.CloseFigure();
+                Matrix m;
+                pawMatrix(m, end, dir);
+                pad.Transform(&m);
+                BYTE a = (BYTE)(255 * palm * notCovering);
+                SolidBrush fill(padColor(coat, a));
+                g.FillPath(&fill, &pad);
+                Pen edge(padEdgeColor(coat, a), 0.5f);
+                g.DrawPath(&edge, &pad);
+            }
+        }
+
         const auto& hiEdge = outlineOnLeft ? leftEdge : rightEdge;
         int startIdx = 2;
         int endIdx = (int)((hiEdge.size() - 1) * 0.68f);
@@ -1414,7 +1502,7 @@ private:
         // Covering its eyes: the raised forearm and paw are in front of the face, so outline them (in the
         // coat's leg-line color) and add two toe lines, or a black paw would vanish against a black face.
         if (coverOutline > 0.01f) {
-            Color base = coat == CatCoatTheme::Siamese ? siameseOutline() : (patterned(coat) ? creaseColor(coat) : contourMint());
+            Color base = coat == CatCoatTheme::Siamese ? siameseOutline() : creaseColor(coat);
             Color lc((BYTE)(base.GetA() * std::min(1.0f, coverOutline * 1.4f)), base.GetR(), base.GetG(), base.GetB());
             Pen cp(lc, 1.4f);
             cp.SetStartCap(LineCapRound); cp.SetEndCap(LineCapRound); cp.SetLineJoin(LineJoinRound);
@@ -1427,13 +1515,11 @@ private:
                     g.DrawLine(&sp, (*edge)[i], (*edge)[i + 1]);
                 }
             }
-            g.DrawEllipse(&cp, pawRect);
-            // Toes point mostly up (the paw is raised), leaning a little along the forearm.
+            // The toes point the way the paw points (along the forearm), as on every other paw.
             Pt tan = quadTangent(start, ctrl, end, 1.0f);
             float len = std::max(0.001f, std::hypot(tan.x, tan.y));
-            Pt raw{ tan.x / len * 0.35f, tan.y / len * 0.35f - 0.65f };
-            float rl = std::max(0.001f, std::hypot(raw.x, raw.y));
-            Pt dir{ raw.x / rl, raw.y / rl }, perp{ -dir.y, dir.x };
+            Pt dir{ tan.x / len, tan.y / len }, perp{ -dir.y, dir.x };
+            strokeToeEnd(g, cp, pawRect, end, dir, pawR);   // the outline goes round the toe end only, not across the wrist
             for (float k : { -1.0f, 1.0f }) {
                 PointF tip(end.x + dir.x * pawR * 0.80f + perp.x * k * pawR * 0.34f,
                            end.y + dir.y * pawR * 0.80f + perp.y * k * pawR * 0.34f);

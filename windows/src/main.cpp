@@ -2420,6 +2420,21 @@ int renderPreviewSheet(const std::wstring& outPath) {
             snap(p, cs, L"resting paws");
         }
     }
+    {   // the front of the paws (typing) and the back of one (waving: a pad), on every coat
+        for (bool waving : { false, true }) {
+            for (CatCoatTheme coat : { CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::Shorthair, CatCoatTheme::OrangeWhite }) {
+                CatSettings cs = st; cs.coatTheme = coat;
+                cs.eyeTheme = defaultEyeFor(coat);
+                cs.showKeyBadges = false;
+                CatPhysics p; InputEngine eng = feed();
+                eng.lastMouseMoveTime = nowSeconds() - 10;
+                if (waving) p.wantsAttention = true;
+                else { eng.activeKeys = { PhysicalKey::F, PhysicalKey::J }; eng.pressedOrder = { PhysicalKey::F, PhysicalKey::J }; }
+                run(p, eng, cs, waving ? 0.62 : 0.4, [&] { if (!waving) eng.lastKeyActivityTime = nowSeconds(); });
+                snap(p, cs, waving ? L"waving: the pad" : L"typing: front of the paws");
+            }
+        }
+    }
     {   // scroll paw
         CatPhysics p; InputEngine eng = feed();
         run(p, eng, st, 0.8, [&] { eng.lastMouseMoveTime = nowSeconds(); p.triggerScroll(4.0f, st); });

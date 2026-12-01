@@ -32,6 +32,19 @@ enum CatRenderer {
     private static func creaseColor(_ coat: CatCoatTheme) -> NSColor {
         patterned(coat) ? rgb(0x8B8171, 0.60) : contourMint
     }
+    /// Whether the cat may be waving now (the break reminder, or an AI agent waiting). The paw's height says how far.
+    private static func mayWave(_ physics: CatPhysics) -> Bool { physics.wantsAttention }
+    /// The outline and toe lines on the front of a paw, as on the sitting paw.
+    private static func pawLineColor(_ coat: CatCoatTheme) -> NSColor {
+        coat == .siamese ? siameseOutline.withAlphaComponent(0.62) : creaseColor(coat)
+    }
+    /// The pad on the back of a paw: brown on the dark paws (black, Siamese), pink on the white ones.
+    private static func padColor(_ coat: CatCoatTheme) -> NSColor {
+        patterned(coat) ? rgb(0xF5A3B5) : rgb(0x8F6352)
+    }
+    private static func padEdgeColor(_ coat: CatCoatTheme) -> NSColor {
+        patterned(coat) ? rgb(0xC9788A, 0.6) : rgb(0x5E3E33, 0.6)
+    }
 
     static let catBlack = NSColor(calibratedRed: 0.085, green: 0.085, blue: 0.095, alpha: 1.0)
     static let contourMint = NSColor(calibratedRed: 0.82, green: 0.92, blue: 0.89, alpha: 0.76)
@@ -1432,7 +1445,8 @@ enum CatRenderer {
                 outlineOnLeftSide: false,
                 outlineAlpha: 0.78,
                 coat: coat,
-                coverOutline: cover
+                coverOutline: cover,
+                palm: physics.swattingLeftPaw == true ? CatPhysics.smoothstep(8, 30, lDist) : 0
             )
         }
 
@@ -1446,6 +1460,11 @@ enum CatRenderer {
                     x: (rightShoulder.x + rPos.x) * 0.5 + 4,
                     y: (rightShoulder.y + rPos.y) * 0.5 - 6
                 ), shoulder: rightRoot, paw: rPos, sign: 1)
+            // Waving: the palm turns to the viewer as the paw rises (0 at rest, 1 raised; CatPhysics's wave raises
+            // the paw to y = 146).
+            let rest = CatPhysics.rightPawRest
+            let raised = mayWave(physics) && cover < 0.01 && !physics.isEarbudGesture
+                ? max(0, min(1, (rest.y - rPos.y) / (rest.y - 146))) : 0
             drawLimb(
                 in: ctx,
                 start: rightRoot,
@@ -1456,7 +1475,9 @@ enum CatRenderer {
                 outlineOnLeftSide: true,
                 outlineAlpha: 0.78,
                 coat: coat,
-                coverOutline: cover
+                coverOutline: cover,
+                palm: max(CatPhysics.smoothstep(0.35, 0.85, raised),
+                          physics.swattingLeftPaw == false ? CatPhysics.smoothstep(8, 30, rDist) : 0)
             )
         }
     }
@@ -1559,7 +1580,8 @@ enum CatRenderer {
         outlineOnLeftSide: Bool,
         outlineAlpha: CGFloat,
         coat: CatCoatTheme,
-        coverOutline: CGFloat = 0
+        coverOutline: CGFloat = 0,
+        palm: CGFloat = 0
     ) {
         let steps = 14
         var leftEdge: [CGPoint] = []
@@ -1652,6 +1674,66 @@ enum CatRenderer {
             }
         }
 
+        // The arm's outer edge, as on the Siamese: the second line along the arm.
+        if coat != .siamese {
+            let outerEdge = outlineOnLeftSide ? rightEdge : leftEdge
+            ctx.setStrokeColor(creaseColor(coat).withAlphaComponent(outlineAlpha * 0.9).cgColor)   // as the first line
+            ctx.setLineWidth(1.35)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.move(to: outerEdge[3])
+            for idx in 4..<(outerEdge.count - 1) { ctx.addLine(to: outerEdge[idx]) }
+            ctx.strokePath()
+        }
+
+        // The paw, pointing the way the forearm ends: its front (outline + two toe lines, as when sitting) or,
+        // while waving or swatting (`palm`), its back (one pad, its narrow tip toward the toes). While it covers
+        // its eyes, the cover lines below take over, cross-fading with these.
+        let notCovering = 1 - min(1, coverOutline * 1.4)
+        if notCovering > 0.001 {
+            let tan = quadTangent(start, control, end, t: 1)
+            let len = max(0.001, hypot(tan.x, tan.y))
+            let dir = CGPoint(x: tan.x / len, y: tan.y / len)
+            let angle = atan2(dir.y, dir.x) + .pi / 2   // turns local "up" (-y) to the paw's direction
+            // Both sides have the outline round the toe end; only the front has the two toe lines.
+            ctx.saveGState()
+            ctx.setAlpha(notCovering)
+            ctx.setStrokeColor(pawLineColor(coat).cgColor)
+            ctx.setLineCap(.round)
+            ctx.setLineWidth(1.3)
+            strokeToeEnd(in: ctx, pawRect: pawRect, end: end, angle: angle, pawR: pawR)
+            if palm < 0.999 {
+                ctx.setAlpha(notCovering * (1 - palm))
+                ctx.translateBy(x: end.x, y: end.y); ctx.rotate(by: angle)
+                ctx.setLineWidth(1.2)
+                for k in [-1.0, 1.0] as [CGFloat] {
+                    ctx.move(to: CGPoint(x: k * pawR * 0.34, y: -pawR * 0.80))
+                    ctx.addLine(to: CGPoint(x: k * pawR * 0.34, y: -pawR * 0.42))
+                }
+                ctx.strokePath()
+            }
+            ctx.restoreGState()
+            if palm > 0.001 {
+                ctx.saveGState()
+                ctx.setAlpha(palm * notCovering)
+                ctx.translateBy(x: end.x, y: end.y); ctx.rotate(by: angle)
+                let w = pawR, h = pawR * 0.80, cy = pawR * 0.05
+                let pad = CGMutablePath()
+                pad.move(to: CGPoint(x: 0, y: cy - h * 0.55))
+                pad.addCurve(to: CGPoint(x: w * 0.5, y: cy + h * 0.25), control1: CGPoint(x: w * 0.30, y: cy - h * 0.55), control2: CGPoint(x: w * 0.55, y: cy - h * 0.10))
+                pad.addCurve(to: CGPoint(x: 0, y: cy + h * 0.45), control1: CGPoint(x: w * 0.45, y: cy + h * 0.62), control2: CGPoint(x: w * 0.15, y: cy + h * 0.62))
+                pad.addCurve(to: CGPoint(x: -w * 0.5, y: cy + h * 0.25), control1: CGPoint(x: -w * 0.15, y: cy + h * 0.62), control2: CGPoint(x: -w * 0.45, y: cy + h * 0.62))
+                pad.addCurve(to: CGPoint(x: 0, y: cy - h * 0.55), control1: CGPoint(x: -w * 0.55, y: cy - h * 0.10), control2: CGPoint(x: -w * 0.30, y: cy - h * 0.55))
+                pad.closeSubpath()
+                ctx.setFillColor(padColor(coat).cgColor)
+                ctx.setStrokeColor(padEdgeColor(coat).cgColor)
+                ctx.setLineWidth(0.5)
+                ctx.addPath(pad)
+                ctx.drawPath(using: .fillStroke)
+                ctx.restoreGState()
+            }
+        }
+
         // Crisp separation stroke along upper-to-mid arm where it crosses the torso
         let highlightEdge = outlineOnLeftSide ? leftEdge : rightEdge
         if highlightEdge.count > 6 {
@@ -1690,13 +1772,12 @@ enum CatRenderer {
                 }
             }
             ctx.setStrokeColor(line.withAlphaComponent(lineAlpha).cgColor)
-            ctx.strokeEllipse(in: pawRect)
-            // Toes point mostly up (the paw is raised), leaning a little along the forearm.
+            // The toes point the way the paw points (along the forearm), as on every other paw.
             let tan = quadTangent(start, control, end, t: 1)
             let len = max(0.001, hypot(tan.x, tan.y))
-            let raw = CGPoint(x: tan.x / len * 0.35, y: tan.y / len * 0.35 - 0.65)
-            let rl = max(0.001, hypot(raw.x, raw.y))
-            let dir = CGPoint(x: raw.x / rl, y: raw.y / rl), perp = CGPoint(x: -dir.y, y: dir.x)
+            let dir = CGPoint(x: tan.x / len, y: tan.y / len), perp = CGPoint(x: -dir.y, y: dir.x)
+            // The outline goes round the toe end only (as on the sitting paw), not across the wrist.
+            strokeToeEnd(in: ctx, pawRect: pawRect, end: end, angle: atan2(dir.y, dir.x) + .pi / 2, pawR: pawR)
             for k in [-1.0, 1.0] as [CGFloat] {
                 let tip = CGPoint(x: end.x + dir.x * pawR * 0.80 + perp.x * k * pawR * 0.34,
                                   y: end.y + dir.y * pawR * 0.80 + perp.y * k * pawR * 0.34)
@@ -1705,6 +1786,17 @@ enum CatRenderer {
                 ctx.strokePath()
             }
         }
+        ctx.restoreGState()
+    }
+
+    /// The paw's outline, only the half toward the toes (`angle` turns local "up" to where the paw points), so no
+    /// line crosses the wrist.
+    private static func strokeToeEnd(in ctx: CGContext, pawRect: CGRect, end: CGPoint, angle: CGFloat, pawR: CGFloat) {
+        ctx.saveGState()
+        ctx.translateBy(x: end.x, y: end.y); ctx.rotate(by: angle)
+        ctx.clip(to: CGRect(x: -3 * pawR, y: -3 * pawR, width: 6 * pawR, height: 3.1 * pawR))
+        ctx.rotate(by: -angle); ctx.translateBy(x: -end.x, y: -end.y)
+        ctx.strokeEllipse(in: pawRect)
         ctx.restoreGState()
     }
 

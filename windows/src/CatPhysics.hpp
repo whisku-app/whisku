@@ -296,6 +296,9 @@ public:
     };
     Mosquito mosquito;
     float mosquitoDisturb = 0.0f;          // 0 = asleep, 1 = fully bothered
+    /// The paw striking at the mosquito right now, for the renderer (that paw shows its palm): -1 = none,
+    /// 0 = right, 1 = left.
+    int swattingPaw() const { return swatStart_ >= 0.0f && mosquito.active ? (swatIsLeft_ ? 1 : 0) : -1; }
     static constexpr float MosquitoFirstDelay = 180.0f;   // seconds of deep sleep before the first visit
     static constexpr float MosquitoRepeatMin = 300.0f, MosquitoRepeatMax = 540.0f;
     static constexpr float MosquitoFlight = 6.6f;
