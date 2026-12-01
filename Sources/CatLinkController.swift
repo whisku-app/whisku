@@ -104,6 +104,11 @@ final class CatLinkController: NSObject {
             if now - lastHeart > 1.1 { lastHeart = now; physics.spawnFloatingNote("♥") }
             return
         }
+        if event.k == "tail" {
+            // The friend is touching OUR cat's tail from their screen, `d` ms so far.
+            mainWindow?.catView.physics.registerRemoteTailTouch(held: (event.d ?? 0) / 1000)
+            return
+        }
         ensureRemoteWindow()
         driver?.apply(event, now: CACurrentMediaTime())
         if event.k == "hello" { updateLabel() }
@@ -128,6 +133,10 @@ final class CatLinkController: NSObject {
             window.catView.onPetStroke = { [weak self] pt, delta, isHead in
                 guard let self, !self.isDemo else { return }
                 self.link.notePetFriendCat(canvasPoint: pt, delta: delta, isHead: isHead)
+            }
+            window.catView.onTailTouch = { [weak self, weak window] in
+                guard let self, !self.isDemo, let held = window?.catView.physics.tailTouchHeld() else { return }
+                self.link.noteTailFriendCat(held: held)
             }
             window.catView.onRightClickMenu = { [weak self, weak window] event in
                 guard let self, let window, let menu = self.menuProvider?() else { return }

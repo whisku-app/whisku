@@ -86,14 +86,14 @@ struct CatLinkCode: Equatable {
 
 /// One event. Fields are short and optional to keep messages tiny; see docs/cat-link-protocol.md.
 struct CatLinkEvent: Codable, Equatable {
-    var k: String                 // kind: hello, kd, ku, m, c, w, pet, hide, bye
+    var k: String                 // kind: hello, kd, ku, m, c, w, pet, tail, hide, bye
     var o: Int? = nil             // milliseconds after the batch's first event
     var id: Int? = nil            // kd/ku: anonymous press id (not the key)
     var s: String? = nil          // kd: paw, "l" or "r" (viewer's left/right paw)
     var x: Double? = nil, y: Double? = nil      // m: cursor, 0...1 of the screen (y up); pet: canvas point
     var vx: Double? = nil, vy: Double? = nil    // m: velocity in screen-heights per second
     var b: Int? = nil             // c: button 0 left, 1 right, 2 other
-    var d: Double? = nil          // c: 1 down / 0 up; w: scroll delta (points); pet: stroke length
+    var d: Double? = nil          // c: 1 down / 0 up; w: scroll delta (points); pet: stroke length; tail: ms touched so far
     var h: Bool? = nil            // pet: on the head (else the body)
     var n: String? = nil          // hello: nickname
     var coat: String? = nil, kb: String? = nil, eye: String? = nil   // hello: theme names
@@ -437,6 +437,17 @@ final class CatLinkSession {
         guard isSending else { return }
         queue(CatLinkEvent(k: "pet", x: round1(canvasPoint.x), y: round1(canvasPoint.y), d: round1(delta), h: isHead))
     }
+
+    /// We're touching the tail of the friend's cat on our screen, `held` seconds so far: their own cat feels it too.
+    /// One event per 100 ms is enough, since the receiver goes by `held` and not by how many arrive.
+    func noteTailFriendCat(held: CFTimeInterval) {
+        guard isSending else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastTailSent >= 0.1 else { return }
+        lastTailSent = now
+        queue(CatLinkEvent(k: "tail", d: (held * 1000).rounded()))
+    }
+    private var lastTailSent: CFTimeInterval = 0
 
     /// Our nickname, themes or headphones changed.
     func profileChanged() {

@@ -356,6 +356,24 @@ public:
         sleepiness = 0.0f;
     }
 
+    /// How long the tail has been touched without a break, or -1 while it isn't (or the cat is already grumpy).
+    double tailTouchHeld(double at = -1.0) const {
+        double now = at >= 0.0 ? at : nowSeconds();
+        if (tailTouchStart_ <= 0.0 || now < grumpyUntil_ || now - lastTailTouch_ > PetStrokeGap) return -1.0;
+        return now - tailTouchStart_;
+    }
+
+    /// A friend is touching this cat's tail from their screen (Cat Link), `held` seconds so far. The count follows
+    /// theirs, so a network pause only delays the grumpy moment and never starts it over.
+    void registerRemoteTailTouch(double held, double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        if (now < grumpyUntil_) return;
+        double start = now - std::max(0.0, held);
+        if (tailTouchStart_ <= 0.0 || now - lastTailTouch_ > PetStrokeGap || start < tailTouchStart_) tailTouchStart_ = start;
+        lastTailTouch_ = now;
+        sleepiness = 0.0f;
+    }
+
     /// Menu demo: the cat dozes off, a mosquito visits, the cat dozes off again, then wakes up.
     /// The nap ends once the cat has slept again for 2.5 s after the visit (60 s at most), so a slow
     /// frame rate can't end it mid-visit.

@@ -473,6 +473,24 @@ final class CatPhysics {
         sleepiness = 0
     }
 
+    /// How long the tail has been touched without a break, or nil while it isn't (or the cat is already grumpy).
+    func tailTouchHeld(at timestamp: CFTimeInterval? = nil) -> CFTimeInterval? {
+        let now = timestamp ?? CACurrentMediaTime()
+        guard tailTouchStart > 0, now >= grumpyUntil, now - lastTailTouch <= CatPhysics.petStrokeGap else { return nil }
+        return now - tailTouchStart
+    }
+
+    /// A friend is touching this cat's tail from their screen (Cat Link), `held` seconds so far. The count follows
+    /// theirs, so a network pause only delays the grumpy moment and never starts it over.
+    func registerRemoteTailTouch(held: CFTimeInterval, at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        guard now >= grumpyUntil else { return }
+        let start = now - max(0, held)
+        if tailTouchStart == 0 || now - lastTailTouch > CatPhysics.petStrokeGap || start < tailTouchStart { tailTouchStart = start }
+        lastTailTouch = now
+        sleepiness = 0
+    }
+
     /// Demo: as if the tail were touched for 3 seconds.
     func demoGrumpyTail(at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()

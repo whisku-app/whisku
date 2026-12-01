@@ -1406,6 +1406,10 @@ void linkTick(AppState& app) {
     if (!due.empty()) app.frames.wake(now);   // the friend did something: draw it at once
     for (auto& d : due) {
         const catlink::Event& e = d.e;
+        if (e.k == "tail") {   // the friend is touching OUR cat's tail from their screen, d ms so far
+            app.physics.registerRemoteTailTouch(e.d.value_or(0.0) / 1000.0);
+            continue;
+        }
         if (e.k == "pet") {   // the friend is petting OUR cat from their screen
             Pt cp = { (float)e.x.value_or(184.0), (float)e.y.value_or(100.0) };
             app.physics.registerPetStroke(cp, (float)e.d.value_or(6.0), e.h.value_or(true), app.settings);
@@ -1814,7 +1818,11 @@ FramePace renderFriendCat(AppState& app, double dt) {
             } else if (zone == CatHitZone::Tail) {   // keep touching the tail and the cat gets grumpy
                 if (f.hasLastHover) {
                     float d = std::hypot(cp.x - f.lastHover.x, cp.y - f.lastHover.y);
-                    if (d > 0.5f && d < 80.0f) f.physics.registerTailTouch();
+                    if (d > 0.5f && d < 80.0f) {
+                        f.physics.registerTailTouch();
+                        double held = f.physics.tailTouchHeld();   // their own cat feels it too (not in the demo)
+                        if (held >= 0.0 && now >= app.demoUntil) app.link.noteTail(held);
+                    }
                 }
                 f.lastHover = cp;
                 f.hasLastHover = true;
@@ -3468,10 +3476,12 @@ int runLinkSelfTest(const std::wstring& joinCode) {
         a.noteKeyUp(PhysicalKey::X);
         a.noteClick(0, true); pump(0.08, nullptr); a.noteClick(0, false);
         for (int i = 0; i < 12; ++i) { b.notePet({172.0f + (i % 4) * 5.0f, 100.0f}, 6.0f, true); pump(0.05, nullptr); }
+        for (int i = 0; i < 6; ++i) { b.noteTail(0.12 * i); pump(0.12, nullptr); }
         pump(2.5, nullptr);
         check(gotB["kd"] == 5 && gotB["ku"] == 5, "5 key presses arrive (password-field press not sent): kd=" + std::to_string(gotB["kd"]) + " ku=" + std::to_string(gotB["ku"]));
         check(gotB["c"] == 2, "click down + up arrive");
         check(gotA["pet"] == 12, "12 petting strokes arrive the other way: " + std::to_string(gotA["pet"]));
+        check(gotA["tail"] == 6, "6 tail touches arrive the other way: " + std::to_string(gotA["tail"]));
         check(helloOnB == "A/siamese", "friend's hello arrives: " + helloOnB);
 
         // Pausing: only a "hide" heartbeat goes out, so the friend hides our cat; we still see theirs.
@@ -4253,6 +4263,17 @@ int runSettingsSelfTest() {
         }
         DeleteObject(sheet);
         DeleteDC(dc);
+    }
+    {   // Cat Link: a friend touching our cat's tail. Their count is followed, so a network pause doesn't start it over
+        // (our own touches do start over after a pause, as before).
+        CatPhysics remote, own;
+        double t0 = nowSeconds() + 100.0;
+        for (double t : { 0.0, 0.4, 2.5 }) remote.registerRemoteTailTouch(t, t0 + t);   // 2.1 s with nothing in between
+        for (double t : { 0.0, 0.4, 2.5 }) own.registerTailTouch(t0 + t);
+        double held = remote.tailTouchHeld(t0 + 2.5), ownHeld = own.tailTouchHeld(t0 + 2.5);
+        report += "      tail touches after a 2.1 s pause: friend's " + std::to_string(held) + " s, own " + std::to_string(ownHeld) + " s\r\n";
+        check(std::fabs(held - 2.5) < 0.01 && ownHeld < 0.01, "cat link: a friend's tail touches keep their count through a network pause");
+        check(remote.tailTouchHeld(t0 + 2.5 + 0.7) < 0.0, "cat link: a friend's tail touches end 0.6 s after the last one");
     }
     {   // A friend's cat follows our cat's size (Settings › Cat › Size), keeping its bottom centre.
         HWND friendWnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, 300, 200,

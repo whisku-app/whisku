@@ -685,6 +685,18 @@ public:
         queue(e);
     }
 
+    /// We're touching the tail of the friend's cat on our screen, `held` seconds so far: their own cat feels it too.
+    /// One event per 100 ms is enough, since the receiver goes by `held` and not by how many arrive.
+    void noteTail(double held) {
+        if (!sending()) return;
+        double now = nowSeconds();
+        if (now - lastTailSent_ < 0.1) return;
+        lastTailSent_ = now;
+        Event e; e.k = "tail";
+        e.d = std::round(held * 1000.0);
+        queue(e);
+    }
+
     void profileChanged() { if (!paused_) helloDue_ = 0; }
 
     /// Once per frame on the UI thread: mouse samples, batching, hello, keep-alive, presence.
@@ -780,6 +792,7 @@ private:
     POINT lastMouseSent_ = {-1, -1};
     bool mouseWasMoving_ = false;
     bool paused_ = false;
+    double lastTailSent_ = 0.0;   // noteTail: at most one event per 100 ms
 
     bool sending() const { return connected() && !paused_; }
 

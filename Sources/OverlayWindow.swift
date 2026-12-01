@@ -8,6 +8,8 @@ final class CatCanvasView: NSView {
     /// Cat Link: this view shows a friend's cat (no permission pill; petting is also sent to them).
     var isRemote = false
     var onPetStroke: ((_ canvasPoint: CGPoint, _ delta: CGFloat, _ isHead: Bool) -> Void)?
+    /// The pointer moved over the tail (after the cat felt it).
+    var onTailTouch: (() -> Void)?
     /// Small name tag above the cat, e.g. "小明 · 在线"; dimmed while the friend is offline.
     var nameLabel: String? { didSet { if nameLabel != oldValue { needsDisplay = true } } }
     var nameLabelDimmed = false
@@ -121,7 +123,7 @@ final class CatCanvasView: NSView {
         } else if zone == .tail {
             if let prev = lastHoverCanvasPt {
                 let delta = hypot(pt.x - prev.x, pt.y - prev.y)
-                if delta > 0.5 && delta < 80 { physics.registerTailTouch() }
+                if delta > 0.5 && delta < 80 { physics.registerTailTouch(); onTailTouch?() }
             }
             lastHoverCanvasPt = pt
         } else {

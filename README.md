@@ -77,7 +77,7 @@ The full policy is at [whisku.app/privacy](https://whisku.app/privacy/), and all
   - **Update checks:** it asks GitHub for the latest release, and downloads it only if you agree.
   - **Cat Link, only after you turn it on:** it goes through EMQX's free public relay server (broker.emqx.io) and sends:
     - which paw is typing (never the key). Nothing is sent while you type a password.
-    - mouse actions (position, speed, clicks and scrolling) and petting
+    - mouse actions (position, speed, clicks and scrolling), and petting and tail touches on your friend's cat
     - your cat's nickname and colors, and whether headphones are on and sound is playing
 
     All of it is encrypted, so the relay sees only random data, your IP address and when you send. [How it works](docs/cat-link-protocol.md)
