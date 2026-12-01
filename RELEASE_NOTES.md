@@ -3,6 +3,24 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.5.5 — 2026-11-30
+
+macOS 和 Windows。
+
+- 猫咪连线互动调整。
+- 蚊子来得少了。
+- Windows 猫咪连线 bug 修复。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Changes to Cat Link interactions.
+- The mosquito visits less often.
+- A Cat Link bug fix on Windows.
+
 ## v1.5.4 — 2026-11-30
 
 macOS 和 Windows。
