@@ -437,16 +437,19 @@ final class CatPhysics {
         var tilt: CGFloat = 0
     }
     private(set) var mosquito: Mosquito?
-    /// Deep sleep needed before the first visit, then a random wait before the next one (seconds).
-    static let mosquitoFirstDelay: CGFloat = 180
-    static let mosquitoRepeatDelay: ClosedRange<CGFloat> = 300...540
+    /// Like the yarn, it's a chance: each nap (until the cat's own wake-up after 30–40 min) gets one roll, a 10%
+    /// chance of one visit, at a random time 5–40 minutes into the deep sleep. Never a second visit in the same nap;
+    /// a time after the cat has woken up by itself never comes.
+    static let mosquitoChancePerNap = 0.1
+    static let mosquitoVisitAfter: ClosedRange<CGFloat> = 300...2400
     static let mosquitoFlight: CGFloat = 6.6
     /// Mosquito ages at which the cat swats: just before it passes the right, then the left side of
     /// the head (outside the silhouette, so a black paw stays visible).
     static let mosquitoSwatAges: [CGFloat] = [2.88, 3.88]
     static let mosquitoSwatDuration: CGFloat = 0.42
     private var deepSleepTime: CGFloat = 0
-    private var nextMosquitoAfter: CGFloat = CatPhysics.mosquitoFirstDelay
+    private var napRolled = false                   // this nap's roll is done (a new nap rolls again)
+    private var nextMosquitoAfter: CGFloat?        // deep sleep before this nap's visit; nil = no visit this nap
     /// 0 = asleep, 1 = fully bothered (eyes half open, following the mosquito).
     private(set) var mosquitoDisturb: CGFloat = 0
     private var swatStart: CGFloat?
@@ -821,12 +824,17 @@ final class CatPhysics {
         if mosquito == nil {
             if awake || !CatSettings.shared.mosquitoVisits {
                 deepSleepTime = 0
-                if awake { nextMosquitoAfter = CatPhysics.mosquitoFirstDelay }
+                if awake { napRolled = false }   // the next nap rolls again
             } else if sleepiness > 0.8 {
+                if !napRolled {
+                    napRolled = true
+                    nextMosquitoAfter = Double.random(in: 0..<1) < CatPhysics.mosquitoChancePerNap
+                        ? .random(in: CatPhysics.mosquitoVisitAfter) : nil
+                }
                 deepSleepTime += dt
-                if deepSleepTime >= nextMosquitoAfter {
+                if let after = nextMosquitoAfter, deepSleepTime >= after {
                     deepSleepTime = 0
-                    nextMosquitoAfter = .random(in: CatPhysics.mosquitoRepeatDelay)
+                    nextMosquitoAfter = nil   // at most one visit per nap
                     mosquito = Mosquito(position: CGPoint(x: -14, y: headCenter.y - 58), anchor: headCenter)
                 }
             }

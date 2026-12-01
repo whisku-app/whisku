@@ -299,8 +299,11 @@ public:
     /// The paw striking at the mosquito right now, for the renderer (that paw shows its palm): -1 = none,
     /// 0 = right, 1 = left.
     int swattingPaw() const { return swatStart_ >= 0.0f && mosquito.active ? (swatIsLeft_ ? 1 : 0) : -1; }
-    static constexpr float MosquitoFirstDelay = 180.0f;   // seconds of deep sleep before the first visit
-    static constexpr float MosquitoRepeatMin = 300.0f, MosquitoRepeatMax = 540.0f;
+    // Like the yarn, it's a chance: each nap (until the cat's own wake-up after 30–40 min) gets one roll, a 10%
+    // chance of one visit, at a random time 5–40 minutes into the deep sleep. Never a second visit in the same nap;
+    // a time after the cat has woken up by itself never comes.
+    static constexpr float MosquitoChancePerNap = 0.1f;
+    static constexpr float MosquitoVisitAfterMin = 300.0f, MosquitoVisitAfterMax = 2400.0f;
     static constexpr float MosquitoFlight = 6.6f;
     static constexpr float MosquitoSwatAges[2] = { 2.88f, 3.88f };
     static constexpr float MosquitoSwatDuration = 0.42f;
@@ -1196,7 +1199,8 @@ private:
     float attentionClock_ = 0.0f;
 
     float deepSleepTime_ = 0.0f;
-    float nextMosquitoAfter_ = MosquitoFirstDelay;
+    bool napRolled_ = false;               // this nap's roll is done (a new nap rolls again)
+    float nextMosquitoAfter_ = -1.0f;      // deep sleep before this nap's visit; -1 = no visit this nap
     float swatStart_ = -1.0f;              // mosquito age when the current swat started, -1 = none
     bool swatIsLeft_ = false;
     Pt swatTarget_ = { 0.0f, 0.0f };
@@ -1440,12 +1444,17 @@ private:
         if (!mosquito.active) {
             if (awake || !settings.mosquitoVisits) {
                 deepSleepTime_ = 0.0f;
-                if (awake) nextMosquitoAfter_ = MosquitoFirstDelay;
+                if (awake) napRolled_ = false;   // the next nap rolls again
             } else if (sleepiness > 0.8f) {
+                if (!napRolled_) {
+                    napRolled_ = true;
+                    nextMosquitoAfter_ = randRange(0.0f, 1.0f) < MosquitoChancePerNap
+                        ? randRange(MosquitoVisitAfterMin, MosquitoVisitAfterMax) : -1.0f;
+                }
                 deepSleepTime_ += dt;
-                if (deepSleepTime_ >= nextMosquitoAfter_) {
+                if (nextMosquitoAfter_ >= 0.0f && deepSleepTime_ >= nextMosquitoAfter_) {
                     deepSleepTime_ = 0.0f;
-                    nextMosquitoAfter_ = randRange(MosquitoRepeatMin, MosquitoRepeatMax);
+                    nextMosquitoAfter_ = -1.0f;   // at most one visit per nap
                     startMosquito();
                 }
             }
