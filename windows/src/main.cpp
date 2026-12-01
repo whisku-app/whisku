@@ -169,6 +169,7 @@ struct AppState {
     HWND hwnd = nullptr;
     HWND menuOwnerHwnd = nullptr; // Non-NOACTIVATE helper window so TrackPopupMenu from tray NEVER fails!
     HICON trayIcon = nullptr;
+    bool trayIconLight = false;   // drawn for a light taskbar
     NOTIFYICONDATAW nid = {};
 
     CatSettings settings;
@@ -313,7 +314,7 @@ struct AppState {
 
 AppState* g_app = nullptr;
 
-HICON createCatTrayIcon();
+HICON createCatTrayIcon(int size, bool lightTaskbar);
 
 // MARK: - Windows Auto-Start (HKCU\Software\Microsoft\Windows\CurrentVersion\Run)
 
@@ -740,9 +741,40 @@ void startInAppUpdate(AppState& app) {
     }).detach();
 }
 
+/// Whether the taskbar is light (Settings › Personalization › Colors). The value is missing on Windows 10
+/// before 1903, whose taskbar is always dark.
+bool taskbarIsLight() {
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                        L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value != 0;
+}
+
+/// The tray's small icon size (16 px at 100 % scaling, 32 px at 200 %), so the icon is drawn at the size
+/// it is shown at instead of being scaled down.
+int trayIconSize() {
+    int size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
+    return size < 16 ? 16 : size > 64 ? 64 : size;
+}
+
+/// Draws the tray icon (again) if there is none yet or the taskbar switched between light and dark.
+void refreshTrayIcon(AppState& app) {
+    bool light = taskbarIsLight();
+    if (app.trayIcon && light == app.trayIconLight) return;
+    HICON old = app.trayIcon;
+    app.trayIcon = createCatTrayIcon(trayIconSize(), light);
+    app.trayIconLight = light;
+    if (app.nid.cbSize) {   // already in the tray
+        app.nid.hIcon = app.trayIcon;
+        app.nid.uFlags = NIF_ICON;
+        Shell_NotifyIconW(NIM_MODIFY, &app.nid);
+        app.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    }
+    if (old) DestroyIcon(old);
+}
+
 void registerTrayIcon(AppState& app) {
-    if (!app.trayIcon) app.trayIcon = createCatTrayIcon();
     app.nid = {};
+    refreshTrayIcon(app);
     app.nid.cbSize = sizeof(app.nid);
     app.nid.hWnd = app.menuOwnerHwnd ? app.menuOwnerHwnd : app.hwnd;
     app.nid.uID = 1;
@@ -753,26 +785,77 @@ void registerTrayIcon(AppState& app) {
     Shell_NotifyIconW(NIM_ADD, &app.nid);
 }
 
-HICON createCatTrayIcon() {
+/// The tray icon, the same shape as the Mac menu bar icon: Whisku as in the app icon, head and shoulders,
+/// cut off at the bottom, with the eyes cut out and the slit pupils left standing. Drawn in an 18 × 18 box
+/// (y down). One color, like Windows' own tray icons: white on a dark taskbar, near-black on a light one.
+HICON createCatTrayIcon(int size, bool lightTaskbar) {
     using namespace Gdiplus;
-    constexpr int sz = 32;
-    Bitmap bmp(sz, sz, PixelFormat32bppPARGB);
-    Graphics g(&bmp);
-    g.SetSmoothingMode(SmoothingModeAntiAlias);
-    g.Clear(Color(0, 0, 0, 0));
+    // The pupils and the bottom edge sit on whole pixels, so they stay sharp at 16 px; the eyes stay
+    // mirror images of each other.
+    const float s = size / 18.0f;
+    const float pupil = std::max(1.0f, std::round(1.05f * s));                    // in pixels
+    const float leftEye = (std::round(6.3f * s - pupil / 2) + pupil / 2) / s;     // in the 18 box
+    const float eyes[2] = { leftEye, 18.0f - leftEye };
+    const float bottom = std::round(17.6f * s) / s;
 
-    SolidBrush black(Color(255, 22, 22, 26));
-    PointF lEar[3] = { {4, 15}, {6, 3}, {14, 11} };
-    PointF rEar[3] = { {28, 15}, {26, 3}, {18, 11} };
-    g.FillPolygon(&black, lEar, 3);
-    g.FillPolygon(&black, rEar, 3);
-    g.FillEllipse(&black, 4.0f, 8.0f, 24.0f, 21.0f);
+    // Drawn 8× larger without smoothing, then each 8 × 8 block averaged into one pixel. GDI+'s own
+    // smoothing draws shapes this small too thin (the pupils came out grey).
+    const int k = 8, big = size * k;
+    Bitmap hi(big, big, PixelFormat32bppARGB);
+    {
+        Graphics g(&hi);
+        g.SetSmoothingMode(SmoothingModeNone);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.Clear(Color(0, 0, 0, 0));
+        g.ScaleTransform(big / 18.0f, big / 18.0f);
 
-    SolidBrush lime(Color(255, 201, 242, 64));
-    g.FillEllipse(&lime, 8.5f, 14.5f, 6.0f, 5.2f);
-    g.FillEllipse(&lime, 17.5f, 14.5f, 6.0f, 5.2f);
-    g.FillEllipse(&black, 10.7f, 15.2f, 1.8f, 3.8f);
-    g.FillEllipse(&black, 19.7f, 15.2f, 1.8f, 3.8f);
+        GraphicsPath p(FillModeAlternate);
+        PointF at(1.8f, bottom);
+        auto line = [&](PointF to) { p.AddLine(at, to); at = to; };
+        auto cubic = [&](PointF c1, PointF c2, PointF to) { p.AddBezier(at, c1, c2, to); at = to; };
+        auto quad = [&](PointF q, PointF to) {   // GDI+ has no quadratic curve: the same curve as a cubic
+            cubic(PointF(at.X + (q.X - at.X) * 2 / 3, at.Y + (q.Y - at.Y) * 2 / 3),
+                  PointF(to.X + (q.X - to.X) * 2 / 3, to.Y + (q.Y - to.Y) * 2 / 3), to);
+        };
+        cubic(PointF(1.8f, 13.5f), PointF(2.4f, 10.4f), PointF(3.4f, 8.0f));
+        line(PointF(4.4f, 2.0f));
+        quad(PointF(4.9f, 1.1f), PointF(5.4f, 1.8f));
+        line(PointF(7.6f, 5.0f));
+        quad(PointF(9.0f, 4.6f), PointF(10.4f, 5.0f));
+        line(PointF(12.6f, 1.8f));
+        quad(PointF(13.1f, 1.1f), PointF(13.6f, 2.0f));
+        line(PointF(14.6f, 8.0f));
+        cubic(PointF(15.6f, 10.4f), PointF(16.2f, 13.5f), PointF(16.2f, bottom));
+        p.CloseFigure();
+        for (float x : eyes) {
+            p.AddEllipse(x - 1.85f, 10.0f - 1.85f, 3.7f, 3.7f);                  // eye hole
+            p.AddEllipse(x - pupil / s / 2, 10.0f - 1.4f, pupil / s, 2.8f);      // slit pupil
+        }
+        SolidBrush solid(Color(255, 255, 255, 255));
+        g.FillPath(&solid, &p);
+    }
+    Bitmap bmp(size, size, PixelFormat32bppARGB);
+    Rect hiRect(0, 0, big, big), loRect(0, 0, size, size);
+    BitmapData from = {}, to = {};
+    if (hi.LockBits(&hiRect, ImageLockModeRead, PixelFormat32bppARGB, &from) == Ok) {
+        if (bmp.LockBits(&loRect, ImageLockModeWrite, PixelFormat32bppARGB, &to) == Ok) {
+            const UINT ink = lightTaskbar ? 0x1B1B1F : 0xFFFFFF;
+            for (int y = 0; y < size; ++y) {
+                UINT* out = reinterpret_cast<UINT*>(static_cast<BYTE*>(to.Scan0) + y * to.Stride);
+                for (int x = 0; x < size; ++x) {
+                    UINT sum = 0;
+                    for (int sy = 0; sy < k; ++sy) {
+                        const UINT* in = reinterpret_cast<const UINT*>(static_cast<const BYTE*>(from.Scan0)
+                                                                       + (y * k + sy) * from.Stride) + x * k;
+                        for (int sx = 0; sx < k; ++sx) sum += in[sx] >> 24;
+                    }
+                    out[x] = (sum + k * k / 2) / (k * k) << 24 | ink;
+                }
+            }
+            bmp.UnlockBits(&to);
+        }
+        hi.UnlockBits(&from);
+    }
 
     HICON hIcon = nullptr;
     bmp.GetHICON(&hIcon);
@@ -2238,6 +2321,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 PostQuitMessage(0);
             }
             return 0;
+    }
+    // The taskbar switched between light and dark: redraw the tray icon to match.
+    if (msg == WM_SETTINGCHANGE && app && hwnd == app->menuOwnerHwnd && lParam
+        && wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"ImmersiveColorSet") == 0) {
+        refreshTrayIcon(*app);
     }
     if (g_msgTaskbarCreated != 0 && msg == g_msgTaskbarCreated && app && hwnd == app->menuOwnerHwnd) {
         registerTrayIcon(*app);
@@ -4049,6 +4137,86 @@ int runSettingsSelfTest() {
         check(!has(L"click-through") && !has(L"KPM") && !has(L"Pets") && !has(L"Eye color"), "menu: no click-through, KPM, pets or old submenus");
         check(items.size() <= 14, "menu: short (" + std::to_string(items.size()) + " lines)");
     }
+    {   // The tray icon as the taskbar shows it: one color, white on a dark taskbar and near-black on a light
+        // one, drawn at the tray's size. Picture: whisku-settings-tray-icon.png (16, 20, 24 and 32 px, for
+        // 100-200 % scaling, and the 16 px one enlarged so its pixels show).
+        report += "      tray icon: " + std::to_string(trayIconSize()) + " px here, taskbar "
+                  + (taskbarIsLight() ? "light" : "dark") + "\r\n";
+        refreshTrayIcon(app);
+        HICON first = app.trayIcon;
+        refreshTrayIcon(app);
+        bool kept = app.trayIcon == first;
+        app.trayIconLight = !app.trayIconLight;   // as if the taskbar had just switched
+        refreshTrayIcon(app);
+        check(first && kept && app.trayIcon != first && app.trayIconLight == taskbarIsLight(),
+              "tray: the icon is drawn once, and again when the taskbar switches between light and dark");
+
+        const int sizes[] = { 16, 20, 24, 32 }, W = 236, rowH = 80, H = 2 * rowH, firstX = 88;
+        const DWORD bar[2] = { 0x1C1C1C, 0xEEEEEE }, ink[2] = { 0xFFFFFF, 0x1B1B1F };   // 0xRRGGBB, dark / light
+        BITMAPINFO bi = {};
+        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+        bi.bmiHeader.biWidth = W;
+        bi.bmiHeader.biHeight = -H;   // top-down
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr;
+        HDC dc = CreateCompatibleDC(nullptr);
+        HBITMAP sheet = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        HGDIOBJ oldBmp = SelectObject(dc, sheet);
+        for (int light = 0; light < 2; ++light) {
+            int y0 = light * rowH, x = firstX;
+            RECT row = { 0, y0, W, y0 + rowH };
+            DWORD c = bar[light];
+            HBRUSH b = CreateSolidBrush(RGB(c >> 16, (c >> 8) & 0xFF, c & 0xFF));
+            FillRect(dc, &row, b);
+            DeleteObject(b);
+            for (int size : sizes) {
+                HICON icon = createCatTrayIcon(size, light != 0);
+                DrawIconEx(dc, x, y0 + (rowH - size) / 2, icon, size, size, 0, nullptr, DI_NORMAL);
+                DestroyIcon(icon);
+                x += size + 16;
+            }
+        }
+        GdiFlush();
+        // How far a pixel is from the icon's color toward the taskbar's: 0 = icon, 1 = taskbar.
+        auto away = [&](int x, int y, int light) {
+            double p = (((const DWORD*)bits)[y * W + x] >> 8) & 0xFF, i = (ink[light] >> 8) & 0xFF, t = (bar[light] >> 8) & 0xFF;
+            return (p - i) / (t - i);
+        };
+        for (int light = 0; light < 2; ++light) {
+            const char* name = light ? "light" : "dark";
+            int x32 = firstX + 16 + 16 + 20 + 16 + 24 + 16, y32 = light * rowH + 24;   // the 32 px icon
+            auto icon = [&](int x, int y) { return away(x32 + x, y32 + y, light) < 0.1; };
+            auto taskbar = [&](int x, int y) { return away(x32 + x, y32 + y, light) > 0.9; };
+            check(icon(16, 26) && taskbar(0, 0) && taskbar(16, 4),
+                  std::string("tray: the cat on a ") + name + " taskbar is " + (light ? "near-black" : "white") + ", around it the taskbar shows");
+            check(taskbar(9, 17) && taskbar(22, 17) && icon(11, 17) && icon(20, 17),
+                  std::string("tray: see-through eyes with slit pupils (32 px, ") + name + ")");
+            // At 16 px each eye still shows the taskbar, with a pupil in the middle.
+            int x16 = firstX, y16 = light * rowH + 32;
+            bool eyes = true;
+            for (double cx : { 6.3, 11.7 }) {
+                double s = 16 / 18.0, most = 0;
+                for (int y = (int)((10 - 1.85) * s); y <= (int)((10 + 1.85) * s); ++y)
+                    for (int x = (int)((cx - 1.85) * s); x <= (int)((cx + 1.85) * s); ++x)
+                        most = std::max(most, away(x16 + x, y16 + y, light));
+                eyes = eyes && most > 0.6 && away(x16 + (int)(cx * s), y16 + (int)(10 * s), light) < 0.25;
+            }
+            check(eyes, std::string("tray: the eyes and pupils still show at 16 px (") + name + ")");
+            // The 16 px icon, 4x (nearest neighbor), at the left.
+            SetStretchBltMode(dc, COLORONCOLOR);
+            StretchBlt(dc, 8, light * rowH + 8, 64, 64, dc, x16, y16, 16, 16, SRCCOPY);
+        }
+        SelectObject(dc, oldBmp);
+        {
+            Gdiplus::Bitmap image(sheet, nullptr);
+            CLSID png;
+            if (pngEncoder(png)) image.Save(L"whisku-settings-tray-icon.png", &png, nullptr);
+        }
+        DeleteObject(sheet);
+        DeleteDC(dc);
+    }
     {   // Settings › About › Report a bug: GitHub's form, with the version and the system filled in.
         std::string url = catlink::narrow(ui::bugReportUrl());
         report += "      bug report: " + url + "\r\n";
@@ -4823,7 +4991,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         SetPropW(app.menuOwnerHwnd, VERSION_PROP, (HANDLE)(INT_PTR)myVersion);
         // When elevated, UIPI would drop messages from the (non-elevated) taskbar and from a
         // re-launched Whisku. Explicitly allow the few messages we rely on.
-        const UINT allowed[] = { WM_TRAYICON, WM_WAKE_EXISTING, WM_REQUEST_QUIT, WM_COPYDATA };
+        const UINT allowed[] = { WM_TRAYICON, WM_WAKE_EXISTING, WM_REQUEST_QUIT, WM_COPYDATA, WM_SETTINGCHANGE };
         for (UINT m : allowed) ChangeWindowMessageFilterEx(app.menuOwnerHwnd, m, MSGFLT_ALLOW, nullptr);
         if (g_msgTaskbarCreated) ChangeWindowMessageFilterEx(app.menuOwnerHwnd, g_msgTaskbarCreated, MSGFLT_ALLOW, nullptr);
     }

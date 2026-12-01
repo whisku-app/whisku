@@ -984,21 +984,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             ctx.setFillColor(NSColor.black.cgColor)
 
-            // Cute cat head silhouette with ears
+            // On a 1× screen the pupils and the bottom edge sit on whole pixels, so they stay sharp (the
+            // Windows tray icon does the same); Retina screens get the drawing as designed.
+            let oneX = abs(ctx.userSpaceToDeviceSpaceTransform.a) < 1.5
+            let bottom: CGFloat = oneX ? 18 : 17.6
+            let pupil: CGFloat = oneX ? 1 : 1.05
+            let leftEye: CGFloat = oneX ? 6.5 : 6.3
+
+            // Whisku as in the app icon: head and shoulders, cut off at the bottom, tall ears with soft tips.
             let path = CGMutablePath()
-            path.move(to: CGPoint(x: 3.0, y: 8.5))
-            path.addLine(to: CGPoint(x: 3.5, y: 2.5))
-            path.addLine(to: CGPoint(x: 7.2, y: 6.0))
-            path.addQuadCurve(to: CGPoint(x: 10.8, y: 6.0), control: CGPoint(x: 9.0, y: 5.5))
-            path.addLine(to: CGPoint(x: 14.5, y: 2.5))
-            path.addLine(to: CGPoint(x: 15.0, y: 8.5))
-            path.addCurve(to: CGPoint(x: 9.0, y: 15.5), control1: CGPoint(x: 16.0, y: 12.8), control2: CGPoint(x: 13.0, y: 15.5))
-            path.addCurve(to: CGPoint(x: 3.0, y: 8.5), control1: CGPoint(x: 5.0, y: 15.5), control2: CGPoint(x: 2.0, y: 12.8))
+            path.move(to: CGPoint(x: 1.8, y: bottom))
+            path.addCurve(to: CGPoint(x: 3.4, y: 8.0), control1: CGPoint(x: 1.8, y: 13.5), control2: CGPoint(x: 2.4, y: 10.4))
+            path.addLine(to: CGPoint(x: 4.4, y: 2.0))
+            path.addQuadCurve(to: CGPoint(x: 5.4, y: 1.8), control: CGPoint(x: 4.9, y: 1.1))
+            path.addLine(to: CGPoint(x: 7.6, y: 5.0))
+            path.addQuadCurve(to: CGPoint(x: 10.4, y: 5.0), control: CGPoint(x: 9.0, y: 4.6))
+            path.addLine(to: CGPoint(x: 12.6, y: 1.8))
+            path.addQuadCurve(to: CGPoint(x: 13.6, y: 2.0), control: CGPoint(x: 13.1, y: 1.1))
+            path.addLine(to: CGPoint(x: 14.6, y: 8.0))
+            path.addCurve(to: CGPoint(x: 16.2, y: bottom), control1: CGPoint(x: 15.6, y: 10.4), control2: CGPoint(x: 16.2, y: 13.5))
             path.closeSubpath()
 
-            // Punch out cute cat eyes
-            path.addEllipse(in: CGRect(x: 5.4, y: 8.8, width: 2.4, height: 2.2))
-            path.addEllipse(in: CGRect(x: 10.2, y: 8.8, width: 2.4, height: 2.2))
+            // Big round eyes cut out, with the slit pupils left standing (even-odd fill).
+            for x in [leftEye, 18 - leftEye] {
+                path.addEllipse(in: CGRect(x: x - 1.85, y: 10.0 - 1.85, width: 3.7, height: 3.7))
+                path.addEllipse(in: CGRect(x: x - pupil / 2, y: 10.0 - 1.4, width: pupil, height: 2.8))
+            }
 
             ctx.addPath(path)
             ctx.fillPath(using: .evenOdd)
