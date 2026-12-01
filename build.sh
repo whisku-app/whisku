@@ -38,6 +38,9 @@ if [ -n "$DEV_COPY" ]; then
         -c "Add :WhiskuDevSource string $SOURCE" "$PLIST"
 fi
 
+# The license texts, shown in Settings › About › Licenses.
+cp "$ROOT/LICENSE" "$ROOT/LICENSE-MIT" "$RES_DIR/"
+
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 else

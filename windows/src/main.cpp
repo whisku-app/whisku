@@ -4259,6 +4259,44 @@ int runSettingsSelfTest() {
         wchar_t address[64] = {};
         GetWindowTextW(GetDlgItem(w, ui::IdSupportAddress), address, 64);
         check(std::wstring(address).find(ui::SupportAddress) != std::wstring::npos, "about: shows the support address (" + t8 + ")");
+        RECT addressRect = {}, updateRect = {};
+        GetWindowRect(GetDlgItem(w, ui::IdSupportAddress), &addressRect);
+        GetWindowRect(GetDlgItem(w, ui::IdCheckUpdate), &updateRect);
+        check(addressRect.bottom <= updateRect.top, "about: the support address is on the version's line, above Check for updates (" + t8 + ")");
+        wchar_t credit[512] = {};
+        GetWindowTextW(GetDlgItem(w, ui::IdCredit), credit, 512);
+        std::wstring link = std::wstring(L"<a href=\"") + ui::KuroCatUrl + L"\">" + ui::KuroCatName + L"</a>";
+        check(std::wstring(credit).find(link) != std::wstring::npos, "about: the credit links KuroCat v1.3.3 to its release page (" + t8 + ")");
+        RECT creditRect = {}, inside = {};
+        HWND creditLink = GetDlgItem(w, ui::IdCredit);
+        GetWindowRect(creditLink, &creditRect);
+        MapWindowPoints(nullptr, w, reinterpret_cast<POINT*>(&creditRect), 2);
+        GetClientRect(w, &inside);
+        check(creditRect.bottom <= inside.bottom, "about: the credit isn't cut off at the bottom (" + t8 + ")");
+        wchar_t licensesLink[128] = {};
+        GetWindowTextW(GetDlgItem(w, ui::IdLicenses), licensesLink, 128);
+        check(std::wstring(licensesLink).find(Loc::licenses()) != std::wstring::npos, "about: the Licenses link (" + t8 + ")");
+        if (tag == L"en") {   // the Licenses window: both files, whole, with no line wrapped
+            ui::licenses::open(w);
+            pump(300);
+            HWND lw = ui::licenses::window();
+            HWND edit = lw ? GetDlgItem(lw, ui::licenses::IdText) : nullptr;
+            std::wstring all(edit ? GetWindowTextLengthW(edit) + 1 : 1, L'\0');
+            if (edit) all.resize(GetWindowTextW(edit, all.data(), (int)all.size()));
+            report += "      licenses: " + std::to_string(all.size()) + " characters\r\n";
+            check(all.rfind(L"This project started from KuroCat v1.3.3 by chanke17", 0) == 0 && all.find(L"\r\nMIT License\r\n") != std::wstring::npos
+                  && all.find(L"GNU GENERAL PUBLIC LICENSE") != std::wstring::npos && all.find(L"END OF TERMS AND CONDITIONS") != std::wstring::npos,
+                  "licenses: the window shows LICENSE-MIT, then the whole GPL-3.0");
+            size_t lines = 1;
+            for (size_t at = all.find(L"\r\n"); at != std::wstring::npos; at = all.find(L"\r\n", at + 2)) ++lines;
+            LRESULT shown = edit ? SendMessageW(edit, EM_GETLINECOUNT, 0, 0) : 0;
+            check(shown == (LRESULT)lines, "licenses: no line wraps (" + std::to_string(shown) + " lines shown, " + std::to_string(lines) + " in the text)");
+            if (lw) {
+                saveWindowPng(lw, L"whisku-settings-licenses.png");
+                DestroyWindow(lw);
+            }
+            check(!ui::licenses::window(), "licenses: closing the window forgets it, so the link opens a new one");
+        }
         DestroyWindow(w);
         pump(100);
     }

@@ -32,7 +32,7 @@ enum Id : int {
     IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
     IdLinkDemo, IdLinkExplain,
-    IdCheckUpdate, IdLinks, IdReportBug, IdEmailBug, IdSupportAddress, IdDonate,
+    IdCheckUpdate, IdLinks, IdReportBug, IdEmailBug, IdSupportAddress, IdDonate, IdCredit, IdLicenses,
 };
 
 constexpr UINT_PTR RefreshTimer = 1;
@@ -443,6 +443,9 @@ inline std::wstring systemDescription() {
 }
 
 constexpr const wchar_t* SupportAddress = L"support@whisku.app";
+/// The app Whisku started from (credited in Settings › About).
+constexpr const wchar_t* KuroCatName = L"KuroCat v1.3.3";
+constexpr const wchar_t* KuroCatUrl = L"https://github.com/chanke17/KuroCat/releases/tag/v1.3.3";
 
 /// Everything but ASCII letters, digits and -._~ as %XX (UTF-8), the same in a web link and a mail link.
 inline std::wstring urlEncoded(const std::wstring& text) {
@@ -485,8 +488,15 @@ inline void buildAbout(AppState& app, Builder& b) {
     HWND name = b.make(L"STATIC", L"Whisku", SS_LEFT | SS_NOPREFIX, x, top + px(4), px(300), px(30));
     SendMessageW(name, WM_SETFONT, (WPARAM)st.titleFont, FALSE);
     std::wstring version = Loc::version(APP_VERSION);
-    HWND ver = b.make(L"STATIC", version, SS_LEFT | SS_NOPREFIX, x, top + px(34), px(300), px(20));
+    HWND ver = b.make(L"STATIC", version, SS_LEFT | SS_NOPREFIX, x, top + px(34), px(170), px(20));
     st.notes.push_back(ver);
+    // The support address on the version's line, at the right: grey like a note, in a read-only field so it
+    // can be copied (for people without a mail app).
+    int right = b.left() + b.width(), ax = x + px(176);
+    HWND address = b.make(L"EDIT", Loc::emailAddress(SupportAddress), ES_READONLY | ES_RIGHT | ES_AUTOHSCROLL,
+                          ax, top + px(34), right - ax, px(20), IdSupportAddress);
+    SendMessageW(address, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+    st.notes.push_back(address);
     b.setY(top + px(68));
     if (!app.availableUpdateVersion.empty()) {
         std::wstring text = app.isUpdating ? Loc::downloading(app.availableUpdateVersion)
@@ -502,15 +512,18 @@ inline void buildAbout(AppState& app, Builder& b) {
     b.make(WC_LINK, links, WS_TABSTOP, b.left(), b.y(), b.width(), px(22), IdLinks);
     b.space(30);
     b.labelButtons(Loc::foundABug(), { { Loc::reportOnGitHub(), IdReportBug }, { Loc::emailUs(), IdEmailBug } });
-    // The address, grey like a note, in a read-only field so it can be copied (for people without a mail app).
-    HWND address = b.make(L"EDIT", Loc::emailAddress(SupportAddress), ES_READONLY | ES_AUTOHSCROLL, b.left(), b.y(), b.width(), px(20), IdSupportAddress);
-    SendMessageW(address, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
-    st.notes.push_back(address);
-    b.space(28);
+    b.space(12);
     b.labelButton(Loc::buyTheCatA(), Loc::donate(), IdDonate);
     b.note(Loc::whiskuIsFreeIf());
     b.space(14);
-    b.note(Loc::whiskuStartedFromKuroCat());
+    // "Whisku started from KuroCat v1.3.3.", with KuroCat v1.3.3 linking to its release page, and Licenses at the
+    // right.
+    std::wstring credit = Loc::whiskuStartedFrom(std::wstring(L"<a href=\"") + KuroCatUrl + L"\">" + KuroCatName + L"</a>");
+    const int licensesWidth = px(130);
+    st.notes.push_back(b.make(WC_LINK, credit, WS_TABSTOP, b.left(), b.y(), b.width() - licensesWidth - px(8), px(22), IdCredit));
+    b.make(WC_LINK, std::wstring(L"<a>") + Loc::licenses() + L"</a>", WS_TABSTOP | LWS_RIGHT,
+           b.left() + b.width() - licensesWidth, b.y(), licensesWidth, px(22), IdLicenses);
+    b.space(22);
 }
 
 /// Destroys and rebuilds every page (after a language, DPI or layout change), keeping the shown tab.
@@ -809,6 +822,138 @@ inline void onCommand(AppState& app, int id, int notification) {
     refresh(app);
 }
 
+/// Settings › About › Licenses: LICENSE-MIT (where Whisku started, and KuroCat's MIT License) and LICENSE (the
+/// GPL-3.0), built into the exe (app.rc), one after the other in a read-only window.
+namespace licenses {
+constexpr int MitResource = 2, GplResource = 3;   // app.rc
+constexpr int IdText = 1;
+constexpr const wchar_t* Class = L"WhiskuLicensesWindow";
+inline HWND& window() { static HWND w = nullptr; return w; }
+inline HFONT& font() { static HFONT f = nullptr; return f; }
+
+/// Both files in one text, the short one first, with Windows line ends.
+inline std::wstring text() {
+    std::wstring all;
+    for (int id : { MitResource, GplResource }) {
+        HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));   // RT_RCDATA
+        HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
+        const char* bytes = data ? static_cast<const char*>(LockResource(data)) : nullptr;
+        int size = res ? (int)SizeofResource(nullptr, res) : 0;
+        std::wstring part = id == MitResource ? L"https://github.com/whisku-app/whisku/blob/main/LICENSE-MIT"
+                                              : L"https://github.com/whisku-app/whisku/blob/main/LICENSE";
+        if (bytes && size > 0) {
+            part.assign(MultiByteToWideChar(CP_UTF8, 0, bytes, size, nullptr, 0), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, bytes, size, part.data(), (int)part.size());
+        }
+        while (!part.empty() && (part.back() == L'\n' || part.back() == L'\r')) part.pop_back();
+        if (!all.empty()) all += L"\n\n" + std::wstring(77, L'\u2500') + L"\n\n";
+        all += part;
+    }
+    std::wstring out;
+    out.reserve(all.size() + all.size() / 20);
+    for (wchar_t c : all) {
+        if (c == L'\n') out += L"\r\n";
+        else if (c != L'\r') out += c;
+    }
+    return out + L"\r\n";
+}
+
+/// The fixed-width font (the GPL centers its headings with spaces), sized for `dpi`, and the window as wide as
+/// the longest line, so no line wraps.
+inline void fit(HWND w, UINT dpi, bool resize) {
+    HWND edit = GetDlgItem(w, IdText);
+    HFONT old = font();
+    font() = CreateFontW(-MulDiv(10, (int)dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    SendMessageW(edit, WM_SETFONT, (WPARAM)font(), TRUE);
+    if (old) DeleteObject(old);
+    int margin = MulDiv(10, (int)dpi, 96);
+    SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(margin, margin));
+    if (!resize) return;
+    std::wstring all = text();
+    HDC dc = GetDC(edit);
+    HGDIOBJ was = SelectObject(dc, font());
+    int longest = 0;
+    for (size_t start = 0; start < all.size();) {
+        size_t end = all.find(L"\r\n", start);
+        if (end == std::wstring::npos) end = all.size();
+        SIZE sz = {};
+        GetTextExtentPoint32W(dc, all.c_str() + start, (int)(end - start), &sz);
+        longest = std::max(longest, (int)sz.cx);
+        start = end + 2;
+    }
+    SelectObject(dc, was);
+    ReleaseDC(edit, dc);
+    RECT r = { 0, 0, longest + 2 * margin + GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) + MulDiv(8, (int)dpi, 96),
+               MulDiv(560, (int)dpi, 96) };
+    AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
+    int width = std::min((int)(r.right - r.left), (int)(mi.rcWork.right - mi.rcWork.left));
+    int height = std::min((int)(r.bottom - r.top), (int)(mi.rcWork.bottom - mi.rcWork.top));
+    SetWindowPos(w, nullptr, (mi.rcWork.left + mi.rcWork.right - width) / 2, mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - height) / 3,
+                 width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+inline LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_SIZE:
+            MoveWindow(GetDlgItem(hwnd, IdText), 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
+            return 0;
+        case WM_CTLCOLORSTATIC: {   // read-only, but white like a document instead of grey
+            HDC dc = (HDC)wParam;
+            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+        }
+        case WM_DPICHANGED: {
+            fit(hwnd, HIWORD(wParam), false);
+            RECT* r = reinterpret_cast<RECT*>(lParam);
+            SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
+        case WM_DESTROY:
+            window() = nullptr;
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+/// Opens the window (in front of `owner`, the settings window), or brings it forward.
+inline void open(HWND owner) {
+    if (window()) {
+        ShowWindow(window(), SW_SHOWNORMAL);
+        SetForegroundWindow(window());
+        return;
+    }
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!registered) {
+        WNDCLASSEXW wc = { sizeof(wc) };
+        wc.lpfnWndProc = windowProc;
+        wc.hInstance = inst;
+        wc.lpszClassName = Class;
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    RECT o = {};
+    if (owner) GetWindowRect(owner, &o);
+    HWND w = CreateWindowExW(0, Class, Loc::whiskuLicenses(), WS_OVERLAPPEDWINDOW, o.left, o.top, 100, 100,
+                             owner, nullptr, inst, nullptr);
+    if (!w) return;
+    window() = w;
+    HWND edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY,
+                                0, 0, 100, 100, w, (HMENU)(INT_PTR)IdText, inst, nullptr);
+    SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);   // the GPL is longer than an edit field's usual 32K
+    SetWindowTextW(edit, text().c_str());
+    fit(w, GetDpiForWindow(w), true);
+    ShowWindow(w, SW_SHOWNORMAL);
+    SetForegroundWindow(w);
+}
+}  // namespace licenses
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     State& st = state();
     AppState* app = g_app;
@@ -820,9 +965,11 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             auto* hdr = reinterpret_cast<NMHDR*>(lParam);
             if (hdr->idFrom == IdTabs && hdr->code == TCN_SELCHANGE) {
                 showTab((int)SendMessageW(st.tabs, TCM_GETCURSEL, 0, 0));
-            } else if (hdr->idFrom == IdLinks && (hdr->code == NM_CLICK || hdr->code == NM_RETURN)) {
+            } else if ((hdr->idFrom == IdLinks || hdr->idFrom == IdCredit) && (hdr->code == NM_CLICK || hdr->code == NM_RETURN)) {
                 auto* link = reinterpret_cast<NMLINK*>(lParam);
                 ShellExecuteW(hwnd, L"open", link->item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (hdr->idFrom == IdLicenses && (hdr->code == NM_CLICK || hdr->code == NM_RETURN)) {
+                licenses::open(hwnd);
             }
             return 0;
         }

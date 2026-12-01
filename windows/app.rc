@@ -1,2 +1,6 @@
 // The exe's icon (File Explorer, taskbar, shortcuts). Made by scripts/make-icons.sh.
 1 ICON "app.ico"
+
+// The license texts, shown in Settings › About › Licenses (settingsui::licenses).
+2 RCDATA "../LICENSE-MIT"
+3 RCDATA "../LICENSE"

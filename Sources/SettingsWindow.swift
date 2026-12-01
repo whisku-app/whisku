@@ -426,6 +426,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 }
             }
         }
+        // Settings › About › Licenses (English only: the license texts aren't translated).
+        let licenses = LicensesWindow.makeContent()
+        let window = NSWindow(contentRect: licenses.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = licenses
+        licenses.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        if let rep = licenses.bitmapImageRepForCachingDisplay(in: licenses.bounds) {
+            licenses.cacheDisplay(in: licenses.bounds, to: rep)
+            let path = (folder as NSString).appendingPathComponent("licenses.png")
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            print(path)
+        }
     }
 
     private static func render<V: View>(_ view: V, to path: String) {
@@ -808,6 +821,13 @@ private struct CatLinkTab: View {
 private struct AboutTab: View {
     @ObservedObject var model: SettingsModel
 
+    /// "Whisku started from KuroCat v1.3.3.", with KuroCat v1.3.3 linking to its release page.
+    static var credit: AttributedString {
+        var text = AttributedString(Loc.whiskuStartedFrom(KuroCat.name))
+        if let range = text.range(of: KuroCat.name) { text[range].link = KuroCat.url }
+        return text
+    }
+
     var body: some View {
         Form {
             Section {
@@ -815,8 +835,14 @@ private struct AboutTab: View {
                     Image(nsImage: NSApp.applicationIconImage ?? NSImage()).resizable().frame(width: 64, height: 64)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(DevBuild.isDev ? DevBuild.name : "Whisku").font(.title2.bold())
-                        Text(Loc.version(model.version) + (DevBuild.isDev ? Loc.testBuildNoUpdates : ""))
-                            .foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(Loc.version(model.version) + (DevBuild.isDev ? Loc.testBuildNoUpdates : ""))
+                            Spacer(minLength: 12)
+                            // The address to copy, for people without a mail app.
+                            Text(Loc.emailAddress(BugReport.address)).textSelection(.enabled)
+                                .fixedSize().layoutPriority(1)
+                        }
+                        .foregroundStyle(.secondary)
                         if DevBuild.isDev && !DevBuild.source.isEmpty {
                             Text(DevBuild.source).font(.caption.monospaced()).foregroundStyle(.secondary)   // branch + commit
                         }
@@ -843,7 +869,6 @@ private struct AboutTab: View {
                         Button(Loc.emailUs) { NSWorkspace.shared.open(BugReport.mailURL(version: model.version)) }
                     }
                 }
-                Note(Loc.emailAddress(BugReport.address)).textSelection(.enabled)   // for people without a mail app
             }
             Section {
                 LabeledContent(Loc.buyTheCatA) {
@@ -854,10 +879,74 @@ private struct AboutTab: View {
                 Note(Loc.whiskuIsFreeIf)
             }
             Section {
-                Note(Loc.whiskuStartedFromKuroCat)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Self.credit).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 12)
+                    Button(Loc.licenses) { LicensesWindow.shared.show() }.buttonStyle(.link)
+                }
+                .font(.callout)
             }
         }
     }
+}
+
+/// Settings › About › Licenses: LICENSE-MIT (where Whisku started, and KuroCat's MIT License) and LICENSE (the
+/// GPL-3.0), which build.sh puts inside the app, one after the other in a read-only window.
+final class LicensesWindow {
+    static let shared = LicensesWindow()
+    private var window: NSWindow?
+
+    /// Both files in one text, the short one first.
+    static var text: String {
+        ["LICENSE-MIT", "LICENSE"].map { name in
+            guard let url = Bundle.main.url(forResource: name, withExtension: nil),
+                  let text = try? String(contentsOf: url, encoding: .utf8) else {
+                return "https://github.com/whisku-app/whisku/blob/main/\(name)"
+            }
+            return text.trimmingCharacters(in: .newlines)
+        }.joined(separator: "\n\n" + String(repeating: "─", count: 77) + "\n\n") + "\n"
+    }
+
+    /// The scrolling text, as wide as its longest line, so no line wraps (the GPL centers its headings with
+    /// spaces).
+    static func makeContent() -> NSScrollView {
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let text = Self.text
+        let longest = text.components(separatedBy: "\n")
+            .map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 500
+        let scroll = NSTextView.scrollableTextView()
+        let view = scroll.documentView as! NSTextView
+        view.isEditable = false
+        view.isSelectable = true
+        view.font = font
+        view.textContainerInset = NSSize(width: 10, height: 10)
+        view.string = text
+        let width = ceil(longest) + 2 * (10 + view.textContainer!.lineFragmentPadding) + NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) + 2
+        scroll.frame = NSRect(x: 0, y: 0, width: width, height: 560)
+        return scroll
+    }
+
+    func show() {
+        if window == nil {
+            let content = Self.makeContent()
+            let w = NSWindow(contentRect: content.frame,
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.minSize = NSSize(width: 360, height: 240)
+            w.contentView = content
+            w.center()
+            window = w
+        }
+        window?.title = Loc.whiskuLicenses
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// The app Whisku started from (credited in Settings › About).
+enum KuroCat {
+    static let name = "KuroCat v1.3.3"
+    static let url = URL(string: "https://github.com/chanke17/KuroCat/releases/tag/v1.3.3")!
 }
 
 /// Settings › About: a bug report as GitHub's form (.github/ISSUE_TEMPLATE/bug.yml) in the browser, or as an email
