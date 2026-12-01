@@ -3,6 +3,24 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.5.4 — 2026-11-30
+
+macOS 和 Windows。
+
+- 新的菜单栏和托盘图标。
+- 小猫外形调整。
+- 「设置 → 关于」调整。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- New menu bar and tray icon.
+- Small changes to the cat's look.
+- Changes to Settings › About.
+
 ## v1.5.3 — 2026-11-30
 
 macOS 和 Windows。
