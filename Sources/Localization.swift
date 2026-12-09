@@ -47,6 +47,26 @@ enum L10n {
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: key)
             Loc.current = index(for: newValue)
+            applyToSystemText()
+        }
+    }
+
+    /// Set when Whisku has written its own AppleLanguages (below), so "System" knows to ignore it.
+    private static let setsSystemTextKey = "Whisku.SetsAppleLanguages"
+    private static var setsSystemText = false
+
+    /// macOS's own text in Whisku (the OK button of a dialog, a text field's right-click menu) follows Whisku's
+    /// language: Whisku's own AppleLanguages is set to it, and removed again for "System". macOS reads it as an
+    /// app starts, so a change shows after a restart. Runs at launch, before any text is read, and on every change.
+    static func applyToSystemText() {
+        let defaults = UserDefaults.standard
+        if let code = setting.code {
+            defaults.set([code], forKey: "AppleLanguages")
+            defaults.set(true, forKey: setsSystemTextKey)
+            setsSystemText = true
+        } else if defaults.bool(forKey: setsSystemTextKey) {
+            defaults.removeObject(forKey: "AppleLanguages")
+            defaults.removeObject(forKey: setsSystemTextKey)
         }
     }
 
@@ -67,7 +87,11 @@ enum L10n {
     /// Simplified Chinese with the Hong Kong region), or else Traditional for Taiwan, Hong Kong and Macau and
     /// Simplified for the rest; anything else → the base language.
     private static func systemLanguage() -> String {
-        let id = (Locale.preferredLanguages.first ?? "en").lowercased()
+        // Once Whisku has set its own AppleLanguages (applyToSystemText), Locale.preferredLanguages returns it, so
+        // read the Mac's own list instead.
+        let mac = setsSystemText ? CFPreferencesCopyValue("AppleLanguages" as CFString, kCFPreferencesAnyApplication,
+                                                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String] : nil
+        let id = (mac?.first ?? Locale.preferredLanguages.first ?? "en").lowercased()
         if id.hasPrefix("zh") {
             if id.contains("hans") { return "zh-Hans" }
             let traditional = id.contains("hant") || ["-tw", "-hk", "-mo"].contains { id.hasSuffix($0) }

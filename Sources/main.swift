@@ -942,6 +942,9 @@ if DevBuild.isDev {
     KuroCatMigration.removeWhiskerkeySettings()
 }
 
+// macOS's own text (dialog buttons) follows Whisku's language; it must be set before AppKit starts.
+L10n.applyToSystemText()
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
