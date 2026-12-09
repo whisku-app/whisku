@@ -81,8 +81,9 @@ struct HookEvent {
 
 /// Which tool call an event is about: the tool's name and its text inputs, hashed (64-bit FNV-1a).
 /// PermissionRequest and the PostToolUse that follows an approval carry the same input, so their keys
-/// match, while other tools finishing in the meantime don't. "" when there's no tool.
-inline std::wstring toolKey(const catlink::JsonReader::Value& v) {
+/// match, while other tools finishing in the meantime don't. "" when there's no tool. Codex adds the model's
+/// reason for asking ("description") to PermissionRequest only, so it's left out for Codex.
+inline std::wstring toolKey(const catlink::JsonReader::Value& v, Agent agent = Agent::Claude) {
     using V = catlink::JsonReader::Value;
     const V* name = v.get("tool_name");
     if (!name || name->type != V::String || name->str.empty()) return L"";
@@ -93,6 +94,7 @@ inline std::wstring toolKey(const catlink::JsonReader::Value& v) {
         for (size_t i = 0; i < input->keys.size(); ++i) order.push_back(i);
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return input->keys[a] < input->keys[b]; });
         for (size_t i : order) {
+            if (agent == Agent::Codex && input->keys[i] == "description") continue;
             if (input->items[i].type == V::String) text += "\n" + input->keys[i] + "=" + input->items[i].str;
         }
     }
@@ -112,10 +114,11 @@ namespace session {
 
 enum class Search { Found, ReadMore, None };
 
-/// The newest name line in `data` (the end of the file). ReadMore when there's none, or when the newest
-/// one starts before `data` does, so it's cut off.
-inline Search lastName(const std::string& data, bool wholeFile, std::string& name) {
-    static const char* const markers[] = { "\"type\":\"custom-title\"", "\"type\":\"agent-name\"" };
+/// The newest whole line in `data` (the end of the file) that has one of `markers` and from which `value`
+/// takes a value (Found, value in `out`). ReadMore when there's none, or when that line starts before `data`
+/// does, so it's cut off.
+template <class F>
+inline Search newestLine(const std::string& data, bool wholeFile, std::initializer_list<const char*> markers, F value, std::string& out) {
     size_t end = data.size();
     while (end > 0) {
         size_t hit = std::string::npos;
@@ -132,23 +135,32 @@ inline Search lastName(const std::string& data, bool wholeFile, std::string& nam
         size_t lineEnd = data.find('\n', hit);
         if (lineEnd == std::string::npos) lineEnd = data.size();
         auto v = catlink::JsonReader::parse(data.substr(start, lineEnd - start));
-        if (v && v->type == catlink::JsonReader::Value::Object) {
-            const auto* s = v->get("customTitle");
-            if (!s) s = v->get("agentName");
-            if (s && s->type == catlink::JsonReader::Value::String) {
-                std::string n = s->str;
-                const char* space = " \t\r\n";
-                n.erase(0, n.find_first_not_of(space));
-                size_t last = n.find_last_not_of(space);
-                n.erase(last == std::string::npos ? 0 : last + 1);
-                if (n.empty()) return Search::None;   // the name was cleared
-                name = n;
-                return Search::Found;
-            }
-        }
+        if (v && v->type == catlink::JsonReader::Value::Object && value(*v, out)) return Search::Found;
         end = hit;   // not a whole line yet (still being written?): try the one before
     }
     return wholeFile ? Search::None : Search::ReadMore;
+}
+
+/// The newest name line in `data` (the end of the file). ReadMore when there's none, or when the newest
+/// one starts before `data` does, so it's cut off.
+inline Search lastName(const std::string& data, bool wholeFile, std::string& name) {
+    std::string found;
+    Search s = newestLine(data, wholeFile, { "\"type\":\"custom-title\"", "\"type\":\"agent-name\"" },
+        [](const catlink::JsonReader::Value& v, std::string& out) {
+            const auto* s = v.get("customTitle");
+            if (!s) s = v.get("agentName");
+            if (!s || s->type != catlink::JsonReader::Value::String) return false;
+            const char* space = " \t\r\n";
+            out = s->str;
+            out.erase(0, out.find_first_not_of(space));
+            size_t last = out.find_last_not_of(space);
+            out.erase(last == std::string::npos ? 0 : last + 1);
+            return true;
+        }, found);
+    if (s != Search::Found) return s;
+    if (found.empty()) return Search::None;   // the name was cleared
+    name = found;
+    return Search::Found;
 }
 
 /// Reads `count` bytes at `offset` (Claude Code may be writing to the file at the same time).
@@ -167,12 +179,13 @@ inline HANDLE openShared(const std::wstring& path) {
                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 }
 
-/// The name given to the session, from the end of its file, or "". A little is read first, then more:
-/// names are written again every few hundred KB, and 8 MB covers the longest gap seen.
-inline std::wstring name(const std::wstring& transcriptPath) {
-    HANDLE f = openShared(transcriptPath);
-    if (f == INVALID_HANDLE_VALUE) return L"";
-    std::wstring result;
+/// Reads the end of the file, a little first, then more, until `search` finds its line; "" if it doesn't.
+/// Names are written again every few hundred KB, and 8 MB covers the longest gap seen.
+template <class F>
+inline std::string searchEnd(const std::wstring& path, F search) {
+    HANDLE f = openShared(path);
+    if (f == INVALID_HANDLE_VALUE) return "";
+    std::string result;
     LARGE_INTEGER size = {};
     if (GetFileSizeEx(f, &size) && size.QuadPart > 0) {
         unsigned long long total = (unsigned long long)size.QuadPart;
@@ -180,13 +193,33 @@ inline std::wstring name(const std::wstring& transcriptPath) {
             unsigned long long count = std::min(limit, total);
             std::string data, found;
             if (!readAt(f, total - count, (size_t)count, data)) break;
-            Search s = lastName(data, count == total, found);
-            if (s == Search::Found) { result = catlink::widen(found); break; }
+            Search s = search(data, count == total, found);
+            if (s == Search::Found) { result = found; break; }
             if (s == Search::None || count == total) break;
         }
     }
     CloseHandle(f);
     return result;
+}
+
+/// The name given to the session, from the end of its file, or "".
+inline std::wstring name(const std::wstring& transcriptPath) {
+    return catlink::widen(searchEnd(transcriptPath, lastName));
+}
+
+/// Codex: who approves requests in the session's newest turn ("auto_review" for Codex's automatic review,
+/// "user"), from its newest {"type":"turn_context",…,"payload":{…,"approvals_reviewer":"…"}} line, or "".
+/// Codex writes that line as each turn starts, a few hundred KB apart at most. Same as macOS.
+inline std::string codexReviewer(const std::wstring& transcriptPath) {
+    return searchEnd(transcriptPath, [](const std::string& data, bool wholeFile, std::string& out) {
+        return newestLine(data, wholeFile, { "\"type\":\"turn_context\"" },
+            [](const catlink::JsonReader::Value& v, std::string& reviewer) {
+                const auto* p = v.get("payload");
+                const auto* r = p && p->type == catlink::JsonReader::Value::Object ? p->get("approvals_reviewer") : nullptr;
+                reviewer = r && r->type == catlink::JsonReader::Value::String ? r->str : "";
+                return true;
+            }, out);
+    });
 }
 
 /// The last part of a path ("" for a drive root or nothing).
@@ -295,6 +328,10 @@ inline std::optional<HookEvent> parseHook(const std::string& json, Agent agent =
     if (event == "Stop") {
         e.kind = Kind::Done;
     } else if (event == "PermissionRequest") {
+        // Codex sends this before it decides who approves. With its automatic review ("auto review"),
+        // nobody is asked, so there's no bubble.
+        std::string transcript = str("transcript_path");
+        if (agent == Agent::Codex && !transcript.empty() && session::codexReviewer(catlink::widen(transcript)) == "auto_review") return std::nullopt;
         e.kind = Kind::NeedsYou;
     } else if (event == "PreToolUse") {
         // Only Codex's request_permissions (its approval prompt in the ChatGPT app) needs you.
@@ -313,7 +350,7 @@ inline std::optional<HookEvent> parseHook(const std::string& json, Agent agent =
     } else {
         return std::nullopt;
     }
-    e.tool = toolKey(*v);
+    e.tool = toolKey(*v, agent);
     std::wstring folder = session::lastPart(catlink::widen(str("cwd")));
     if (folder.empty()) folder = agentName(agent);
     e.project = folder;
@@ -438,6 +475,10 @@ public:
     /// that runs alongside can't close it before PermissionRequest tells it which call it waits for.
     static constexpr double UnknownToolGrace = 3.0;
 
+    /// Codex also sends PermissionRequest when it then approves by itself (an approval kept for the session),
+    /// so its "needs you" waits this long and is dropped if that tool call runs meanwhile.
+    static constexpr double CodexHold = 1.5;
+
     /// Returns the new alert, or nullptr if none was shown (disabled, a duplicate, or an event that
     /// only closes bubbles).
     const Alert* receive(Kind kind, const std::wstring& project, const std::wstring& session, HWND app, double now,
@@ -450,13 +491,23 @@ public:
                 return a.kind == Kind::NeedsYou && a.session == session
                     && (a.tool.empty() ? now - a.start >= UnknownToolGrace : a.tool == tool);
             });
+            eraseHeld([&](const Held& h) { return h.session == session && !tool.empty() && h.tool == tool; });
             return nullptr;
         }
         if (kind == Kind::Resumed) {
             // You typed a new prompt in that session, or ended it: you've seen its bubbles.
-            if (!session.empty()) eraseIf([&](const Alert& a) { return a.session == session; });
+            if (!session.empty()) {
+                eraseIf([&](const Alert& a) { return a.session == session; });
+                eraseHeld([&](const Held& h) { return h.session == session; });
+            }
             return nullptr;
         }
+        if (kind == Kind::NeedsYou && agent == Agent::Codex && !releasing_) {
+            held_.push_back({ project, session, tool, app, now + CodexHold });   // shown by releaseHeld unless its call runs first
+            return nullptr;
+        }
+        // The session finished: a request still waiting to show is over too.
+        if (kind == Kind::Done && !session.empty()) eraseHeld([&](const Held& h) { return h.session == session; });
         // Notification and PermissionRequest often both fire for one approval; keep the first bubble,
         // and learn its tool call from whichever of them names one.
         if (kind == Kind::NeedsYou) {
@@ -485,6 +536,21 @@ public:
         alerts.push_back(a);
         if (alerts.size() > 3) alerts.erase(alerts.begin(), alerts.end() - 3);
         return &alerts.back();
+    }
+
+    /// Shows the Codex requests whose wait is over (call every frame). Returns the newest bubble if one was
+    /// shown (for its sound), or nullptr.
+    const Alert* releaseHeld(double now) {
+        bool shown = false;
+        for (size_t i = 0; i < held_.size();) {
+            if (now < held_[i].until) { ++i; continue; }
+            Held h = held_[i];
+            held_.erase(held_.begin() + (std::ptrdiff_t)i);
+            releasing_ = true;
+            if (receive(Kind::NeedsYou, h.project, h.session, h.app, now, h.tool, Agent::Codex)) shown = true;
+            releasing_ = false;
+        }
+        return shown && !alerts.empty() ? &alerts.back() : nullptr;
     }
 
     /// The `kind\nproject\nsession\nhwnd\ntool` message from the hook process (kind: done, needs,
@@ -623,8 +689,20 @@ private:
     int nextId_ = 1;
     double lastStep_ = 0.0;
 
+    /// A Codex "needs you" waiting to show (CodexHold).
+    struct Held {
+        std::wstring project, session, tool;
+        HWND app = nullptr;
+        double until = 0;
+    };
+    std::vector<Held> held_;
+    bool releasing_ = false;
+
     template <class Pred> void eraseIf(Pred pred) {
         alerts.erase(std::remove_if(alerts.begin(), alerts.end(), pred), alerts.end());
+    }
+    template <class Pred> void eraseHeld(Pred pred) {
+        held_.erase(std::remove_if(held_.begin(), held_.end(), pred), held_.end());
     }
 
     static float popScale(double age) {

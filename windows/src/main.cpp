@@ -1899,6 +1899,7 @@ FramePace tickAndRender(AppState& app, bool woken = false) {
     int h = std::max(1, (int)(wr.bottom - wr.top));
 
     app.claude.step(now);
+    onClaudeAlert(app, app.claude.releaseHeld(now));   // Codex requests that waited (CodexHold)
     {
         POINT cursor = {};
         GetCursorPos(&cursor);
@@ -3704,6 +3705,25 @@ int runClaudeSelfTest() {
         check(unnamed && unnamed->project == L"x_project", "no name -> the folder the session started in");
         auto codex = claude::parseHook("{\"hook_event_name\":\"Stop\",\"cwd\":\"C:\\\\a\\\\web\",\"session_id\":\"s\",\"transcript_path\":\"" + escaped + "\"}", claude::Agent::Codex);
         check(codex && codex->project == L"web", "Codex keeps the folder");
+        // Codex: who approves its requests, from the newest turn_context line (auto review asks nobody).
+        auto turn = [](const std::string& reviewer) {
+            return "{\"timestamp\":\"t\",\"type\":\"turn_context\",\"payload\":{\"approval_policy\":\"on-request\",\"approvals_reviewer\":\""
+                + reviewer + "\",\"sandbox_policy\":{\"type\":\"workspace-write\",\"network_access\":false},\"disabled_plugin_ids\":[]}}\n";
+        };
+        auto autoFile = write(L"codex-auto", turn("user") + filler(200u << 10) + turn("auto_review") + filler(300u << 10));
+        auto userFile = write(L"codex-user", turn("auto_review") + turn("user") + filler(2u << 20));
+        auto olderFile = write(L"codex-older", "{\"type\":\"turn_context\",\"payload\":{\"approval_policy\":\"on-request\"}}\n");
+        check(claude::session::codexReviewer(autoFile) == "auto_review", "Codex reviewer: the newest turn's (auto review)");
+        check(claude::session::codexReviewer(userFile) == "user", "Codex reviewer: the newest turn's (you), 2 MB back");
+        check(claude::session::codexReviewer(olderFile).empty() && claude::session::codexReviewer(none).empty(), "Codex reviewer: none named");
+        auto codexAsk = [&](const std::wstring& file) {
+            std::string esc;
+            for (char c : catlink::narrow(file)) { if (c == '\\') esc += "\\\\"; else esc += c; }
+            return claude::parseHook("{\"hook_event_name\":\"PermissionRequest\",\"cwd\":\"C:\\\\a\\\\web\",\"session_id\":\"s\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"gh pr view\"},\"transcript_path\":\"" + esc + "\"}", claude::Agent::Codex);
+        };
+        check(!codexAsk(autoFile), "Codex PermissionRequest with auto review -> no bubble");
+        auto userAsk = codexAsk(userFile);
+        check(userAsk && userAsk->kind == Kind::NeedsYou, "Codex PermissionRequest when you approve -> needs you");
         // Bubble length: 28 columns, CJK and emoji count 2, never cut inside a character.
         check(claude::session::shortened(L"Whisku feature agent") == L"Whisku feature agent", "short name unchanged");
         check(claude::session::shortened(L"Whisku review and testing agent") == L"Whisku review and testing a\u2026", "long name cut to 28 columns");
@@ -3792,6 +3812,36 @@ int runClaudeSelfTest() {
         check(c.alerts.empty(), "resumed payload closes the done bubble");
         check(c.receivePayload(L"needs\nWhisku\nold\n0", t + 60) != nullptr, "payload without a tool part (before 1.3.0) still works");
     }
+    {   // Codex: its request names the reason ("description"), the finished call doesn't; and the 1.5 s wait.
+        using claude::Agent;
+        auto perm = claude::parseHook(R"({"hook_event_name":"PermissionRequest","session_id":"cx","tool_name":"Bash","tool_input":{"command":"gh pr view 1","description":"Look at the PR"}})", Agent::Codex);
+        auto post = claude::parseHook(R"({"hook_event_name":"PostToolUse","session_id":"cx","tool_name":"Bash","tool_input":{"command":"gh pr view 1"},"tool_response":"ok"})", Agent::Codex);
+        auto otherPost = claude::parseHook(R"({"hook_event_name":"PostToolUse","session_id":"cx","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":"ok"})", Agent::Codex);
+        auto claudePerm = claude::parseHook(R"({"hook_event_name":"PermissionRequest","session_id":"cx","tool_name":"Bash","tool_input":{"command":"gh pr view 1","description":"Look at the PR"}})");
+        check(perm && post && perm->tool == post->tool, "Codex: the finished call matches its request (description left out)");
+        check(otherPost && otherPost->tool != perm->tool && claudePerm && claudePerm->tool != perm->tool, "Codex: other commands differ; Claude Code keys unchanged");
+
+        claude::Center c;
+        double t = 3000.0;
+        auto feed = [&](const std::optional<claude::HookEvent>& e, double at) { return c.receive(e->kind, e->project, e->session, nullptr, at, e->tool, e->agent); };
+        check(feed(perm, t) == nullptr && c.alerts.empty() && c.releaseHeld(t + 1.0) == nullptr, "Codex request waits 1.5 s");
+        feed(post, t + 1.2);
+        check(c.releaseHeld(t + 2.0) == nullptr && c.alerts.empty(), "approved by itself (the call ran within 1.5 s) -> no bubble");
+        feed(perm, t + 10);
+        feed(otherPost, t + 10.5);
+        const claude::Alert* shown = c.releaseHeld(t + 11.6);
+        check(shown && shown->kind == Kind::NeedsYou && shown->agent == Agent::Codex && c.needsAttention(), "still waiting after 1.5 s -> needs-you bubble");
+        feed(post, t + 20);
+        check(c.alerts.empty(), "closed when its call runs");
+        feed(perm, t + 30);
+        c.receive(Kind::Done, L"web", L"cx", nullptr, t + 30.5, L"", Agent::Codex);
+        c.releaseHeld(t + 32);
+        check(c.alerts.size() == 1 && c.alerts[0].kind == Kind::Done, "the turn finished while waiting -> only the done bubble");
+        feed(perm, t + 40);
+        c.receivePayload(L"resumed\nx\ncx\n0\n", t + 40.5);
+        check(c.releaseHeld(t + 42) == nullptr && c.alerts.empty(), "a new prompt while waiting -> nothing");
+        check(c.receivePayload(L"needs\nweb\ncx\n0\nabc\ncodex", t + 50) == nullptr && c.releaseHeld(t + 51.6) != nullptr, "Codex payload waits too");
+    }
     {   // Adding the hooks to settings.json.
         const std::wstring exe = L"C:\\Users\\a\\Whisku.exe";
         auto fresh = claude::addHooks("", exe);
@@ -3867,9 +3917,10 @@ int runClaudeSelfTest() {
               "Codex: PermissionRequest/PostToolUse map like Claude Code's, keys match");
         check(cint && cint->kind == Kind::Resumed, "Codex: Interrupt (stopped or declined) closes the session's bubbles");
         claude::Center c;
-        auto a = c.receivePayload(L"needs\nweb\nthr_1\n0\n" + cperm->tool + L"\ncodex", 3000.0);
+        c.receivePayload(L"needs\nweb\nthr_1\n0\n" + cperm->tool + L"\ncodex", 3000.0);
+        auto a = c.releaseHeld(3001.6);   // a Codex request shows after its 1.5 s wait
         check(a && a->agent == Agent::Codex && a->text().rfind(L"Codex \u00B7 web", 0) == 0, "Codex: payload -> bubble 'Codex \u00B7 web …'");
-        c.receivePayload(L"resumed\nweb\nthr_1\n0\n\ncodex", 3001.0);
+        c.receivePayload(L"resumed\nweb\nthr_1\n0\n\ncodex", 3002.0);
         check(c.alerts.empty(), "Codex: Interrupt payload closes it");
         check(claude::codexCommand(L"C:\\Tools\\Whisku.exe") == L"C:\\Tools\\Whisku.exe --agent-hook codex", "Codex: command without spaces needs no quotes");
         check(claude::codexCommand(L"C:\\No Such Dir\\Whisku.exe") == L"\"C:\\No Such Dir\\Whisku.exe\" --agent-hook codex", "Codex: a path with spaces (no short name) is quoted");

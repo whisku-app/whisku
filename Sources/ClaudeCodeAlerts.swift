@@ -218,6 +218,10 @@ enum ClaudeHook {
         case "Stop":
             kind = ClaudeAlertKind.done.rawValue
         case "PermissionRequest":
+            // Codex sends this before it decides who approves. With its automatic review ("auto review"),
+            // nobody is asked, so there's no bubble.
+            if agent == .codex, let transcript = obj["transcript_path"] as? String, !transcript.isEmpty,
+               SessionNames.codexReviewer(transcript: transcript) == "auto_review" { return nil }
             kind = ClaudeAlertKind.needsYou.rawValue
         case "PreToolUse":
             // Only Codex's request_permissions (its approval prompt in the ChatGPT app) needs you.
@@ -248,7 +252,7 @@ enum ClaudeHook {
         return ["kind": kind,
                 "project": project,
                 "session": obj["session_id"] as? String ?? "",
-                "tool": toolKey(obj),
+                "tool": toolKey(obj, agent: agent),
                 "agent": agent.rawValue]
     }
 
@@ -270,12 +274,15 @@ enum ClaudeHook {
 
     /// Which tool call an event is about: the tool's name and its text inputs, hashed (64-bit FNV-1a).
     /// PermissionRequest and the PostToolUse that follows an approval carry the same input, so their
-    /// keys match, while other tools finishing in the meantime don't. "" when there's no tool.
-    static func toolKey(_ obj: [String: Any]) -> String {
+    /// keys match, while other tools finishing in the meantime don't. "" when there's no tool. Codex adds the
+    /// model's reason for asking ("description") to PermissionRequest only, so it's left out for Codex.
+    static func toolKey(_ obj: [String: Any], agent: CodingAgent = .claude) -> String {
         guard let name = obj["tool_name"] as? String, !name.isEmpty else { return "" }
         var text = name
         if let input = obj["tool_input"] as? [String: Any] {
-            for key in input.keys.sorted() { if let value = input[key] as? String { text += "\n\(key)=\(value)" } }
+            for key in input.keys.sorted() where !(agent == .codex && key == "description") {
+                if let value = input[key] as? String { text += "\n\(key)=\(value)" }
+            }
         }
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
@@ -352,6 +359,11 @@ final class ClaudeAlertCenter {
     /// that runs alongside can't close it before PermissionRequest tells it which call it waits for.
     static let unknownToolGrace: CFTimeInterval = 3
 
+    /// Codex also sends PermissionRequest when it then approves by itself (an approval kept for the session),
+    /// so its "needs you" waits this long and is dropped if that tool call runs meanwhile.
+    static let codexHold: CFTimeInterval = 1.5
+    private var held: [(info: [String: String], until: CFTimeInterval)] = []
+
     func receive(_ info: [String: String], now: CFTimeInterval = CACurrentMediaTime()) {
         guard enabled else { return }
         let session = info["session"] ?? "", tool = info["tool"] ?? ""
@@ -363,18 +375,28 @@ final class ClaudeAlertCenter {
                 $0.kind == .needsYou && $0.session == session
                     && ($0.tool.isEmpty ? now - $0.start >= Self.unknownToolGrace : $0.tool == tool)
             }
+            held.removeAll { $0.info["session"] == session && !tool.isEmpty && $0.info["tool"] == tool }
             return
         case ClaudeHook.resumedKind?:
             // You typed a new prompt in that session, or ended it: you've seen its bubbles.
-            if !session.isEmpty { alerts.removeAll { $0.session == session } }
+            if !session.isEmpty {
+                alerts.removeAll { $0.session == session }
+                held.removeAll { $0.info["session"] == session }
+            }
             return
         default:
             break
         }
         guard let kind = ClaudeAlertKind(rawValue: info["kind"] ?? "") else { return }
+        let agent = CodingAgent(rawValue: info["agent"] ?? "") ?? .claude
+        if kind == .needsYou && agent == .codex && info["held"] == nil {
+            held.append((info, now + Self.codexHold))   // shown by step(now:) unless its call runs first
+            return
+        }
+        // The session finished: a request still waiting to show is over too.
+        if kind == .done && !session.isEmpty { held.removeAll { $0.info["session"] == session } }
         let alert = ClaudeAlert(kind: kind, project: info["project"] ?? "Claude Code", session: session,
-                                app: info["app"], start: now,
-                                agent: CodingAgent(rawValue: info["agent"] ?? "") ?? .claude, tool: kind == .needsYou ? tool : "")
+                                app: info["app"], start: now, agent: agent, tool: kind == .needsYou ? tool : "")
         // Notification and PermissionRequest often both fire for one approval; keep the first bubble,
         // and learn its tool call from whichever of them names one.
         if kind == .needsYou, let i = alerts.lastIndex(where: { $0.session == session && $0.kind == .needsYou }),
@@ -395,6 +417,11 @@ final class ClaudeAlertCenter {
     private var lastStep: CFTimeInterval = 0
 
     func step(now: CFTimeInterval) {
+        while let i = held.firstIndex(where: { now >= $0.until }) {
+            var info = held.remove(at: i).info
+            info["held"] = "1"
+            receive(info, now: now)
+        }
         alerts.removeAll { now - $0.start > $0.lifetime }
         let dt = CGFloat(min(0.1, max(0, now - lastStep)))
         lastStep = now

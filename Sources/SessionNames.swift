@@ -5,7 +5,8 @@ import Foundation
 // but every hook gets the path of the session's file (transcript_path), and Claude Code writes the name
 // into that file now and then as a line like {"type":"custom-title","customTitle":"…"}. Only the end of the
 // file is read (it can be hundreds of MB), and only the name is kept. If the file changes format, nothing
-// is found and the bubble shows the folder. The Windows version (windows/src/ClaudeAlerts.hpp) matches.
+// is found and the bubble shows the folder. Codex's session files are read the same way for who approves its
+// requests (codexReviewer). The Windows version (windows/src/ClaudeAlerts.hpp) matches.
 
 enum SessionNames {
     /// How far back from the end of the file to look: a little first, then more. Names are written again
@@ -15,6 +16,24 @@ enum SessionNames {
 
     /// The name given to the session, from the end of its file, or nil.
     static func name(transcript path: String) -> String? {
+        searchEnd(of: path) { lastName(in: $0, isWholeFile: $1) }
+    }
+
+    /// Codex: who approves requests in the session's newest turn ("auto_review" for Codex's automatic review,
+    /// "user"), from its newest {"type":"turn_context",…,"payload":{…,"approvals_reviewer":"…"}} line, or nil.
+    /// Codex writes that line as each turn starts, a few hundred KB apart at most.
+    static func codexReviewer(transcript path: String) -> String? {
+        let reviewer = searchEnd(of: path) { data, isWholeFile in
+            newest(in: data, markers: [turnContextMarker], isWholeFile: isWholeFile) { line in
+                ((line["payload"] as? [String: Any])?["approvals_reviewer"] as? String) ?? ""
+            }
+        }
+        return reviewer?.isEmpty == false ? reviewer : nil
+    }
+    private static let turnContextMarker = Data(#""type":"turn_context""#.utf8)
+
+    /// Reads the end of the file, a little first, then more (`readSizes`), until `search` finds its line.
+    private static func searchEnd(of path: String, _ search: (Data, Bool) -> Search) -> String? {
         guard let file = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? file.close() }
         guard let size = try? file.seekToEnd(), size > 0 else { return nil }
@@ -22,8 +41,8 @@ enum SessionNames {
             let count = min(UInt64(limit), size)
             guard (try? file.seek(toOffset: size - count)) != nil,
                   let data = try? file.read(upToCount: Int(count)) else { return nil }
-            switch lastName(in: data, isWholeFile: count == size) {
-            case .found(let name): return name
+            switch search(data, count == size) {
+            case .found(let value): return value
             case .none: return nil
             case .readMore: if count == size { return nil }
             }
@@ -36,9 +55,18 @@ enum SessionNames {
     /// The newest name line in `data` (the end of the file). `.readMore` when there's none, or when the
     /// newest one starts before `data` does, so it's cut off.
     static func lastName(in data: Data, isWholeFile: Bool) -> Search {
+        let found = newest(in: data, markers: markers, isWholeFile: isWholeFile) { line in
+            ((line["customTitle"] ?? line["agentName"]) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return found == .found("") ? .none : found   // an empty name means the name was cleared
+    }
+
+    /// The value `value` takes from the newest whole line in `data` that has one of `markers`. `.readMore` when
+    /// there's none, or when that line starts before `data` does, so it's cut off.
+    static func newest(in data: Data, markers: [Data], isWholeFile: Bool, value: ([String: Any]) -> String?) -> Search {
         var end = data.endIndex
         while end > data.startIndex {
-            // The marker nearest the end, of either kind.
+            // The marker nearest the end, of any kind.
             let hits = markers.compactMap { data.range(of: $0, options: .backwards, in: data.startIndex..<end) }
             guard let hit = hits.max(by: { $0.lowerBound < $1.lowerBound }) else { return isWholeFile ? .none : .readMore }
             let lineStart = data[data.startIndex..<hit.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 }
@@ -46,9 +74,8 @@ enum SessionNames {
             let start = lineStart ?? data.startIndex
             let lineEnd = data[hit.upperBound...].firstIndex(of: 0x0A) ?? data.endIndex
             if let line = (try? JSONSerialization.jsonObject(with: data[start..<lineEnd])) as? [String: Any],
-               let value = (line["customTitle"] ?? line["agentName"]) as? String {
-                let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                return name.isEmpty ? .none : .found(name)   // an empty name means the name was cleared
+               let found = value(line) {
+                return .found(found)
             }
             end = hit.lowerBound   // not a whole line yet (still being written?): try the one before
         }
