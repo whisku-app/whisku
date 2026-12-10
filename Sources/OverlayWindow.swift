@@ -245,8 +245,9 @@ final class OverlayWindow: NSPanel {
             width: CatPhysics.canvasSize.width * scale,
             height: CatPhysics.canvasSize.height * scale
         )
-        let origin = OverlayWindow.initialOrigin(for: size, key: positionKey,
-                                                 fallback: defaultPlacement?(size) ?? OverlayWindow.defaultOrigin(for: size, shiftX: defaultShiftX))
+        let origin = ScreenPlacement.origin(candidates: [OverlayWindow.savedOrigin(key: positionKey)], size: size,
+                                            screens: NSScreen.screens.map(\.frame),
+                                            fallback: defaultPlacement?(size) ?? OverlayWindow.defaultOrigin(for: size, shiftX: defaultShiftX))
 
         super.init(
             contentRect: CGRect(origin: origin, size: size),
@@ -270,6 +271,32 @@ final class OverlayWindow: NSPanel {
         catView.autoresizingMask = [.width, .height]
         catView.positionKey = positionKey
         contentView = catView
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.placeOnScreens()
+            // The list of screens can settle a moment later (a screen waking up, mirroring): check once more.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.placeOnScreens() }
+        }
+    }
+
+    private var screenObserver: NSObjectProtocol?
+
+    deinit {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+    }
+
+    /// Screens changed (one unplugged or plugged back in, a new resolution or arrangement). macOS doesn't move
+    /// the cat's window, so it could stay on a screen that's gone. Put the cat at its saved spot if that's on a
+    /// screen, else where it is now, else at its default spot. Nothing is saved, so the cat goes back to its
+    /// spot when that screen comes back (as on Windows).
+    func placeOnScreens() {
+        guard !catView.isDragging else { return }
+        let origin = ScreenPlacement.origin(candidates: [Self.savedOrigin(key: positionKey), frame.origin], size: frame.size,
+                                            screens: NSScreen.screens.map(\.frame),
+                                            fallback: defaultPlacement?(frame.size) ?? Self.defaultOrigin(for: frame.size, shiftX: defaultShiftX))
+        if origin != frame.origin { setFrameOrigin(origin) }
     }
 
     /// Canvas points above the cat's ears: empty room for bubbles (alerts, key bubbles, the break reminder).
@@ -310,8 +337,9 @@ final class OverlayWindow: NSPanel {
             y: oldFrame.minY
         )
         setFrame(CGRect(origin: newOrigin, size: newSize), display: true)
-        UserDefaults.standard.set(Double(newOrigin.x), forKey: positionKey + "X")
-        UserDefaults.standard.set(Double(newOrigin.y), forKey: positionKey + "Y")
+        // Where it really is (macOS may have kept it below the menu bar), so a screen change puts it back here.
+        UserDefaults.standard.set(Double(frame.origin.x), forKey: positionKey + "X")
+        UserDefaults.standard.set(Double(frame.origin.y), forKey: positionKey + "Y")
     }
 
     func resetPosition() {
@@ -321,19 +349,11 @@ final class OverlayWindow: NSPanel {
         UserDefaults.standard.set(Double(origin.y), forKey: positionKey + "Y")
     }
 
-    private static func initialOrigin(for size: CGSize, key: String, fallback: CGPoint) -> CGPoint {
+    /// Where the user last put this cat (a drag, a size change or "Move to corner"), if anywhere.
+    private static func savedOrigin(key: String) -> CGPoint? {
         let d = UserDefaults.standard
-        if d.object(forKey: key + "X") != nil && d.object(forKey: key + "Y") != nil {
-            let x = CGFloat(d.double(forKey: key + "X"))
-            let y = CGFloat(d.double(forKey: key + "Y"))
-            let saved = CGPoint(x: x, y: y)
-            // Ensure saved origin is still on a connected display
-            let rect = CGRect(origin: saved, size: size)
-            if NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) {
-                return saved
-            }
-        }
-        return fallback
+        guard d.object(forKey: key + "X") != nil, d.object(forKey: key + "Y") != nil else { return nil }
+        return CGPoint(x: d.double(forKey: key + "X"), y: d.double(forKey: key + "Y"))
     }
 
     private static func defaultOrigin(for size: CGSize, shiftX: CGFloat = 0) -> CGPoint {
@@ -342,5 +362,86 @@ final class OverlayWindow: NSPanel {
             x: screen.maxX - size.width - 28 + shiftX,
             y: screen.minY + 18
         )
+    }
+}
+
+/// Where a cat's window goes, from plain rectangles (so it can be tested without real screens).
+/// The same rule is in windows/src/ScreenPlacement.hpp.
+enum ScreenPlacement {
+    /// How much of the cat, across and up, must be on one screen for the cat to count as on it.
+    static let minVisible: CGFloat = 40
+
+    /// Where on the 360 × 320 canvas the cat, its keyboard and its mouse are drawn (x 71–288, y 74–300 from the
+    /// top), a few points bigger. The rest of the window is empty (room for bubbles at the top, margins), so it
+    /// doesn't count as the cat being seen.
+    static let catBox = CGRect(x: 64, y: OverlayWindow.headroom, width: 232, height: 240)
+
+    /// `catBox` in screen points, for a window at `origin` (bottom left) of `size`.
+    static func body(origin: CGPoint, size: CGSize) -> CGRect {
+        let sx = size.width / CatPhysics.canvasSize.width, sy = size.height / CatPhysics.canvasSize.height
+        return CGRect(x: origin.x + catBox.minX * sx, y: origin.y + (CatPhysics.canvasSize.height - catBox.maxY) * sy,
+                      width: catBox.width * sx, height: catBox.height * sy)
+    }
+
+    static func isOnScreen(origin: CGPoint, size: CGSize, screens: [CGRect]) -> Bool {
+        let cat = body(origin: origin, size: size)
+        return screens.contains { screen in
+            let part = screen.intersection(cat)
+            return !part.isNull && part.width >= min(minVisible, cat.width) && part.height >= min(minVisible, cat.height)
+        }
+    }
+
+    /// The first candidate the cat would be seen at, else `fallback`. With no screens at all (for a moment,
+    /// while they change), the cat stays at the first candidate.
+    static func origin(candidates: [CGPoint?], size: CGSize, screens: [CGRect], fallback: CGPoint) -> CGPoint {
+        let spots = candidates.compactMap { $0 }
+        if screens.isEmpty { return spots.first ?? fallback }
+        return spots.first { isOnScreen(origin: $0, size: size, screens: screens) } ?? fallback
+    }
+
+    /// `Whisku --placement-selftest`: fake screens, unplugged and plugged back in.
+    static func runSelfTest() -> Never {
+        var failures = 0
+        func check(_ ok: Bool, _ what: String) {
+            print(ok ? "PASS  \(what)" : "FAIL  \(what)")
+            if !ok { failures += 1 }
+        }
+        let builtIn = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let external = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
+        let size = CatPhysics.canvasSize                      // 360 × 320 at size 100%
+        let corner = CGPoint(x: 1052, y: 18)                   // the default spot on the built-in screen
+        let onExternal = CGPoint(x: 2400, y: 300)
+        let onBuiltIn = CGPoint(x: 200, y: 200)
+        func place(_ candidates: [CGPoint?], _ screens: [CGRect], size: CGSize = size) -> CGPoint {
+            origin(candidates: candidates, size: size, screens: screens, fallback: corner)
+        }
+
+        check(place([onExternal, onExternal], [builtIn, external]) == onExternal, "saved spot on the external screen: the cat stays there")
+        check(place([onExternal, onExternal], [builtIn]) == corner, "external screen unplugged: the cat moves to the default spot")
+        check(place([onExternal, corner], [builtIn, external]) == onExternal, "plugged back in: the cat goes back to its saved spot")
+        check(place([onBuiltIn, onBuiltIn], [builtIn]) == onBuiltIn, "saved spot on the built-in screen: the cat stays there")
+        check(place([nil, onBuiltIn], [builtIn]) == onBuiltIn, "never moved: the cat stays where it is")
+        check(place([onExternal, onBuiltIn], [builtIn]) == onBuiltIn, "saved spot gone, the cat still on a screen: it stays where it is")
+        check(place([nil, onExternal], [builtIn]) == corner, "never moved, its screen gone: the default spot")
+        check(place([onExternal, onExternal], []) == onExternal, "no screens for a moment: the cat isn't moved")
+
+        // Only the empty room for bubbles (the top 66 of 320) on a screen: the cat itself can't be seen.
+        let below = CGPoint(x: 200, y: -(size.height - 66))
+        check(place([below, below], [builtIn]) == corner, "only the empty room above the cat on a screen: the default spot")
+        check(place([CGPoint(x: 200, y: -(size.height - 66) + 40), nil], [builtIn]) != corner, "40 points of the cat on a screen: it stays")
+        check(place([CGPoint(x: 200, y: -(size.height - 66) + 39), nil], [builtIn]) == corner, "39 points of the cat on a screen: the default spot")
+        // The window's sides and bottom are empty too (the cat is drawn from x 64 to 296 and down to 306 of 320).
+        check(place([CGPoint(x: 1440 - 64, y: 200), nil], [builtIn]) == corner, "only the empty side of the window on a screen: the default spot")
+        check(place([CGPoint(x: 1440 - 64 - 40, y: 200), nil], [builtIn]) != corner, "40 points of the cat across on a screen's edge: it stays")
+        check(place([CGPoint(x: 1440 - 64 - 39, y: 200), nil], [builtIn]) == corner, "39 points of the cat across on a screen's edge: the default spot")
+        check(place([CGPoint(x: -(360 - 64) + 40, y: 200), nil], [builtIn]) != corner, "40 points of the cat on the left edge: it stays")
+        check(place([CGPoint(x: -(360 - 64) + 39, y: 200), nil], [builtIn]) == corner, "39 points of the cat on the left edge: the default spot")
+        check(place([CGPoint(x: 200, y: 900 - 14), nil], [builtIn]) == corner, "only the empty strip under the cat on a screen: the default spot")
+        let small = CGSize(width: size.width / 2, height: size.height / 2)   // size 50%: 33 points of room at the top
+        check(place([CGPoint(x: 200, y: -(small.height - 33) + 40), nil], [builtIn], size: small) != corner, "size 50%: 40 points of the cat on a screen: it stays")
+        check(place([CGPoint(x: 200, y: -(small.height - 33) + 39), nil], [builtIn], size: small) == corner, "size 50%: the room above the cat isn't counted")
+
+        print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
+        exit(failures == 0 ? 0 : 1)
     }
 }

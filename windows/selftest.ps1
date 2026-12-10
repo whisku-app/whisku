@@ -45,6 +45,7 @@ $tests = [ordered]@{
     "--keyboard-selftest" = "whisku-keyboard-selftest.txt"
     "--text-selftest"     = "whisku-text-selftest.txt"
     "--frame-pace-selftest" = "whisku-frame-pace-selftest.txt"
+    "--placement-selftest" = "whisku-placement-selftest.txt"
 }
 foreach ($option in $tests.Keys) {
     if (-not (Invoke-SelfTest @($option) $tests[$option])) { $failed += $option }

@@ -33,6 +33,8 @@
 #include "CatLink.hpp"
 #include "ClaudeAlerts.hpp"
 #include "BreakReminder.hpp"
+#include "ScreenPlacement.hpp"
+static_assert(placement::CanvasWidth == CatPhysics::CanvasWidth && placement::CanvasHeight == CatPhysics::CanvasHeight);
 #include <UIAutomation.h>
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
@@ -869,6 +871,12 @@ void computeDefaultOrigin(int w, int h, int& outX, int& outY) {
     outY = work.bottom - h - 12;
 }
 
+POINT defaultSpot(int w, int h) {
+    int x = 0, y = 0;
+    computeDefaultOrigin(w, h, x, y);
+    return POINT{ x, y };
+}
+
 void regWrite(const wchar_t* name, const std::wstring* str, DWORD dword);
 
 /// The friend's cat is always the same size as ours (as on the Mac): after a size change, its window is resized
@@ -907,23 +915,56 @@ void applyWindowScaleAndPosition(AppState& app, bool anchorBottomCenter, bool pe
         computeDefaultOrigin(newW, newH, x, y);
     }
 
-    // Clamp onto virtual desktop so saved off-monitor coords never get lost
-    int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-    int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-    int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    if (x + newW < vx + 40 || x > vx + vw - 40 || y + newH < vy + 40 || y > vy + vh - 40) {
-        computeDefaultOrigin(newW, newH, x, y);
-    }
+    // A spot on no monitor (its monitor unplugged) gets the default corner, which isn't saved, so the cat
+    // goes back to its spot when that monitor comes back.
+    bool offScreen = false;
+    POINT p = placement::choose({ POINT{ x, y } }, newW, newH, placement::monitors(),
+                                defaultSpot(newW, newH), &offScreen);
+    x = p.x;
+    y = p.y;
 
     HWND insertAfter = app.settings.alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST;
     SetWindowPos(app.hwnd, insertAfter, x, y, newW, newH, SWP_NOACTIVATE);
-    if (persist) {
+    if (persist && !offScreen) {
         app.settings.posX = x;
         app.settings.posY = y;
         app.settings.saveToRegistry();
     }
     fitFriendCatToScale(app, persist);
+}
+
+DWORD regReadDword(const wchar_t* name, DWORD def);
+
+/// Where the user last put the friend's cat, if anywhere.
+std::optional<POINT> friendSavedSpot() {
+    if (!regReadDword(L"FriendHasPos", 0)) return std::nullopt;
+    return POINT{ (LONG)(int)regReadDword(L"FriendPosX", 0), (LONG)(int)regReadDword(L"FriendPosY", 0) };
+}
+
+/// After monitors change (one unplugged or plugged back in, a new resolution or arrangement), and after sleep,
+/// unlock or a stall: puts each cat at its saved spot if that's on a monitor, else where it is now, else at its
+/// default spot. Nothing is saved, so a cat goes back to its spot when that monitor comes back (as on the Mac).
+void placeCatsOnScreens(AppState& app) {
+    if (!app.hwnd) return;
+    int w = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
+    int h = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
+    auto screens = placement::monitors();
+    auto now = [](HWND hwnd) -> std::optional<POINT> {
+        RECT r = {};
+        if (!hwnd || !GetWindowRect(hwnd, &r)) return std::nullopt;
+        return POINT{ r.left, r.top };
+    };
+    std::optional<POINT> saved;
+    if (app.settings.posX != -99999 && app.settings.posY != -99999) saved = POINT{ app.settings.posX, app.settings.posY };
+    POINT p = placement::choose({ saved, now(app.hwnd) }, w, h, screens, defaultSpot(w, h));
+    SetWindowPos(app.hwnd, app.settings.alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, p.x, p.y, w, h, SWP_NOACTIVATE);
+
+    HWND fw = app.friendCat.hwnd;
+    if (!fw || app.friendCat.dragging) return;
+    // The friend's cat sits to the left of ours, or to the right when there's no room on the left.
+    POINT left = { p.x - w - 12, p.y }, right = { p.x + w + 12, p.y };
+    POINT f = placement::choose({ friendSavedSpot(), now(fw), left }, w, h, screens, right);
+    SetWindowPos(fw, nullptr, f.x, f.y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 /// Puts the cat back on top of other topmost windows (borderless/fullscreen games that make
@@ -955,7 +996,7 @@ void recoverAfterSystemEvent(AppState& app) {
     app.renderTimerMs = 16;
     SetTimer(app.hwnd, TIMER_RENDER, app.renderTimerMs, nullptr);
     if (app.isVisible && !app.hiddenForFullScreen) ShowWindow(app.hwnd, SW_SHOWNOACTIVATE);
-    applyWindowScaleAndPosition(app, false, false);
+    placeCatsOnScreens(app);
     app.pendingTopmostTime = now + 1.5; // some games re-assert topmost shortly after a mode switch
 }
 
@@ -1334,11 +1375,9 @@ void ensureFriendCat(AppState& app) {
         RECT mr = {};
         GetWindowRect(app.hwnd, &mr);
         int w = mr.right - mr.left, h = mr.bottom - mr.top;
-        int x = mr.left - w - 12, y = mr.top;
-        if (regReadDword(L"FriendHasPos", 0)) { x = (int)regReadDword(L"FriendPosX", x); y = (int)regReadDword(L"FriendPosY", y); }
-        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        if (x + w < vx + 40 || x > vx + vw - 40 || y + h < vy + 40 || y > vy + vh - 40) { x = mr.left - w - 12; y = mr.top; }
+        POINT left = { mr.left - w - 12, mr.top }, right = { mr.right + 12, mr.top };
+        POINT p = placement::choose({ friendSavedSpot(), left }, w, h, placement::monitors(), right);
+        int x = p.x, y = p.y;
         DWORD exStyle = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT
                       | (app.settings.alwaysOnTop ? WS_EX_TOPMOST : 0);
         f.hwnd = CreateWindowExW(exStyle, FRIEND_CLASS, L"Whisku Friend", WS_POPUP, x, y, w, h,
@@ -3365,6 +3404,90 @@ int runFramePaceSelfTest() {
     return failures == 0 ? 0 : 1;
 }
 
+/// `Whisku.exe --placement-selftest`: where the cats go when a monitor is unplugged and plugged back in.
+/// Fake monitors first, then real windows on this PC's monitors. Writes whisku-placement-selftest.txt.
+int runPlacementSelfTest() {
+    std::string log;
+    int failures = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        log += (ok ? "PASS  " : "FAIL  ") + what + "\n";
+        if (!ok) ++failures;
+    };
+    auto same = [](POINT a, POINT b) { return a.x == b.x && a.y == b.y; };
+
+    // 1. The rule, with fake monitors (y grows downward; the empty room for bubbles is at the top).
+    const RECT builtIn = { 0, 0, 1440, 900 }, external = { 1440, 0, 3360, 1080 };
+    constexpr int w = 360, h = 320;                // size 100%
+    const POINT corner = { 1052, 562 }, onExternal = { 2400, 300 }, onBuiltIn = { 200, 200 };
+    using Spots = std::vector<std::optional<POINT>>;
+    auto place = [&](Spots c, std::vector<RECT> screens, int cw = 360, int ch = 320) {
+        return placement::choose(c, cw, ch, screens, corner);
+    };
+    check(same(place({ onExternal, onExternal }, { builtIn, external }), onExternal), "saved spot on the external monitor: the cat stays there");
+    check(same(place({ onExternal, onExternal }, { builtIn }), corner), "external monitor unplugged: the cat moves to the default spot");
+    check(same(place({ onExternal, corner }, { builtIn, external }), onExternal), "plugged back in: the cat goes back to its saved spot");
+    check(same(place({ onBuiltIn, onBuiltIn }, { builtIn }), onBuiltIn), "saved spot on the built-in monitor: the cat stays there");
+    check(same(place({ std::nullopt, onBuiltIn }, { builtIn }), onBuiltIn), "never moved: the cat stays where it is");
+    check(same(place({ onExternal, onBuiltIn }, { builtIn }), onBuiltIn), "saved spot gone, the cat still on a monitor: it stays where it is");
+    check(same(place({ std::nullopt, onExternal }, { builtIn }), corner), "never moved, its monitor gone: the default spot");
+    check(same(place({ onExternal, onExternal }, {}), onExternal), "no monitors for a moment: the cat isn't moved");
+    // Inside the box around both monitors, but on neither (a wide monitor next to a shorter one).
+    check(same(place({ POINT{ 600, 950 }, std::nullopt }, { builtIn, external }), corner), "below the shorter monitor, on no monitor: the default spot");
+    // Only the empty room for bubbles (the top 66 of 320) on a monitor: the cat itself can't be seen.
+    check(same(place({ POINT{ 200, 900 - 66 }, std::nullopt }, { builtIn }), corner), "only the empty room above the cat on a monitor: the default spot");
+    check(!same(place({ POINT{ 200, 900 - 66 - 40 }, std::nullopt }, { builtIn }), corner), "40 pixels of the cat on a monitor: it stays");
+    check(same(place({ POINT{ 200, 900 - 66 - 39 }, std::nullopt }, { builtIn }), corner), "39 pixels of the cat on a monitor: the default spot");
+    // The window's sides and bottom are empty too (the cat is drawn from x 64 to 296 and down to 306 of 320).
+    check(same(place({ POINT{ 1440 - 64, 200 }, std::nullopt }, { builtIn }), corner), "only the empty side of the window on a monitor: the default spot");
+    check(!same(place({ POINT{ 1440 - 64 - 40, 200 }, std::nullopt }, { builtIn }), corner), "40 pixels of the cat across on a monitor's edge: it stays");
+    check(same(place({ POINT{ 1440 - 64 - 39, 200 }, std::nullopt }, { builtIn }), corner), "39 pixels of the cat across on a monitor's edge: the default spot");
+    check(!same(place({ POINT{ -(360 - 64) + 40, 200 }, std::nullopt }, { builtIn }), corner), "40 pixels of the cat on the left edge: it stays");
+    check(same(place({ POINT{ -(360 - 64) + 39, 200 }, std::nullopt }, { builtIn }), corner), "39 pixels of the cat on the left edge: the default spot");
+    check(same(place({ POINT{ 200, -306 }, std::nullopt }, { builtIn }), corner), "only the empty strip under the cat on a monitor: the default spot");
+    check(!same(place({ POINT{ 200, 900 - 33 - 40 }, std::nullopt }, { builtIn }, w / 2, h / 2), corner), "size 50%: 40 pixels of the cat on a monitor: it stays");
+    check(same(place({ POINT{ 200, 900 - 33 - 39 }, std::nullopt }, { builtIn }, w / 2, h / 2), corner), "size 50%: the room above the cat isn't counted");
+
+    // 2. Real windows on this PC's monitors, through the code that runs after a monitor change.
+    AppState& app = *new AppState();   // never freed: the test process just exits
+    app.settings.scale = 1.0f;
+    auto window = [&](int x, int y) {
+        return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, x, y, w, h,
+                               nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    };
+    auto at = [](HWND hwnd) { RECT r = {}; GetWindowRect(hwnd, &r); return POINT{ r.left, r.top }; };
+    const int away = 50000;                         // on no monitor, like a spot on an unplugged one
+    app.hwnd = window(away, away);
+    app.settings.posX = away;
+    app.settings.posY = away;
+    POINT def = defaultSpot(w, h);
+    placeCatsOnScreens(app);
+    check(same(at(app.hwnd), def), "real window: saved spot on no monitor -> the default spot");
+    check(app.settings.posX == away && app.settings.posY == away, "real window: the saved spot is kept");
+    RECT primary = placement::monitors().empty() ? RECT{ 0, 0, 1024, 768 } : placement::monitors()[0];
+    POINT back = { primary.left + 100, primary.top + 100 };
+    app.settings.posX = back.x;                    // as if its monitor came back
+    app.settings.posY = back.y;
+    placeCatsOnScreens(app);
+    check(same(at(app.hwnd), back), "real window: saved spot on a monitor again -> the cat goes back there");
+    if (!regReadDword(L"FriendHasPos", 0)) {      // a clean PC (as on GitHub Actions): no saved spot for a friend's cat
+        app.friendCat.hwnd = window(away, away);
+        placeCatsOnScreens(app);
+        POINT f = at(app.friendCat.hwnd);
+        bool beside = same(f, POINT{ back.x - w - 12, back.y }) || same(f, POINT{ back.x + w + 12, back.y });
+        check(beside && placement::isOnScreen(f, w, h, placement::monitors()), "real window: a friend's cat on no monitor -> next to ours");
+        DestroyWindow(app.friendCat.hwnd);
+        app.friendCat.hwnd = nullptr;
+    } else {
+        log += "SKIP  a friend's cat (this PC has a saved spot for it)\n";
+    }
+    DestroyWindow(app.hwnd);
+    app.hwnd = nullptr;
+
+    log += failures == 0 ? "ALL PASS\n" : std::to_string(failures) + " FAILED\n";
+    bench::writeLog(L"whisku-placement-selftest.txt", log);
+    return failures == 0 ? 0 : 1;
+}
+
 // MARK: - Cat Link self-test (run on GitHub Actions by windows/selftest.ps1)
 
 catlink::Event testHello(const char* name, const char* coat) {
@@ -5019,6 +5142,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (commandLineHasFlag(L"--keyboard-selftest")) return runKeyboardSelfTest();
     if (commandLineHasFlag(L"--text-selftest")) return runTextSelfTest();
     if (commandLineHasFlag(L"--frame-pace-selftest")) return runFramePaceSelfTest();
+    if (commandLineHasFlag(L"--placement-selftest")) return runPlacementSelfTest();
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();
