@@ -3,6 +3,24 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.5.6 — 2026-12-17
+
+macOS 和 Windows。
+
+- AI 助手提醒优化。
+- 拔掉外接显示器后，小猫不会再消失。
+- 一些小修复。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- Improved AI agent alerts.
+- The cat no longer disappears when you unplug a screen.
+- Small fixes.
+
 ## v1.5.5 — 2026-11-30
 
 macOS 和 Windows。
