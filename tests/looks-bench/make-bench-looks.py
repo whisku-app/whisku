@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Writes the worst-case looks the speed benchmark wears (bench.yml: `Whisku.exe --bench-render --look <file>`):
+every visible part at its limits, after the architecture agent's make-worst-looks.py. Run it after changing a limit:
+    python3 tests/looks-bench/make-bench-looks.py
+- max-fill-black:  every part's shapes, points and area, all inside the grid (legs and tail need no clip)
+- max-clip-black:  the same, reaching past the grid, so legs and tail are clipped
+- max-stroke-black: every part's points spent on width-12 strokes (strokes count in 3-unit pieces, 6 times)
+- tabby-bar: an empty look on the Shorthair, so "now - before" is what the silver tabby itself costs
+"""
+import json
+import math
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # Sources/LookFile.swift LookPart.maxShapes
+POINTS = {"surface": 300, "ear": 40, "bending": 100}   # LookPart.maxDrawnPoints
+SIZE = {"head": (104, 86), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
+        "tail": (70, 11)}
+LEGS = ["leftArmFront", "leftArmBack", "rightArmFront", "rightArmBack", "leftHindFront", "leftHindBack",
+        "rightHindFront", "rightHindBack"]
+ALL = ["head", "leftEar", "rightEar", "belly", "back"] + LEGS + ["tail"]
+COLORS = ["#F4F1EA", "#D98C4A", "#6B4A3A", "#E8C9A0", "#B0B0B0", "#FFFFFF"]
+
+
+def kind(part):
+    return "surface" if part in ("head", "belly", "back") else "ear" if part.endswith("Ear") else "bending"
+
+
+def size(part):
+    return SIZE.get(part, (60, 16))
+
+
+def centi(x):
+    y = abs(x * 100)
+    r = math.floor(y)
+    if y - r >= 0.5:
+        r += 1
+    return int(r) * (1 if x >= 0 else -1)
+
+
+def pieces(du, dv, s):
+    k = 1
+    while (30000 * k) ** 2 < (du * s[0]) ** 2 + (dv * s[1]) ** 2:
+        k += 1
+    return k
+
+
+def drawn(points, closed, split, part):
+    n = len(points)
+    if not split:
+        return n
+    total = sum(pieces(centi(points[(i + 1) % n][0]) - centi(points[i][0]),
+                       centi(points[(i + 1) % n][1]) - centi(points[i][1]), size(part))
+                for i in range(n if closed else n - 1))
+    return total + (0 if closed else 1)
+
+
+def ngon(cx, cy, rx, ry, n):
+    return [[round(cx + rx * math.cos(2 * math.pi * i / n), 2), round(cy + ry * math.sin(2 * math.pi * i / n), 2)]
+            for i in range(n)]
+
+
+def fit(part, cx, cy, rx, ry, budget):
+    """The polygon with the most points whose drawn count stays within budget."""
+    best = None
+    for n in range(3, budget + 1):
+        ring = ngon(cx, cy, rx, ry, n)
+        if drawn(ring, True, kind(part) == "bending", part) <= budget:
+            best = ring
+    return best
+
+
+def fills(part, past_grid):
+    k = kind(part)
+    count, budget = SHAPES[k], POINTS[k]
+    if k == "surface":
+        r = math.sqrt(14900 / count / math.pi)                    # about 14,900 painted of 15,000
+        centers = [(25, 25), (50, 25), (75, 25), (25, 75), (50, 75), (75, 75)][:count]
+        rx = ry = r
+    elif k == "ear":
+        centers = [(35, 40), (65, 40), (50, 70)][:count]
+        rx = ry = 32
+    else:
+        umax = 90 if part == "tail" else 70
+        if past_grid:
+            centers = [(15, 50), (50, 50), (88, 50)][:count]
+            rx, ry = 26, 40
+        else:
+            centers = [(umax * (i + 0.5) / count, 50) for i in range(count)]
+            rx, ry = umax / count / 2 - 0.5, 49
+    out, left = [], budget
+    for i, (cx, cy) in enumerate(centers):
+        ring = fit(part, cx, cy, rx, ry, left // (count - i))
+        left -= drawn(ring, True, k == "bending", part)
+        out.append({"fill": COLORS[i], "smooth": False, "points": ring})
+    return out
+
+
+def strokes(part):
+    """Width-12 straight strokes spending the part's points (each drawn point counts 6 times)."""
+    k = kind(part)
+    count, budget = SHAPES[k], POINTS[k] // 6
+    out, left = [], budget
+    for i in range(count):
+        want = left // (count - i)
+        best = None
+        for c in range(1, 20001):
+            pts = [[5.0, 10 + i * 25 % 90], [round(5 + c / 100, 2), 10 + i * 25 % 90]]
+            if drawn(pts, False, True, part) <= want:
+                best = pts
+            else:
+                break
+        if best is None:
+            break
+        left -= drawn(best, False, True, part)
+        out.append({"stroke": COLORS[i], "width": 12, "smooth": False, "points": best})
+    return out
+
+
+def write(name, look):
+    with open(os.path.join(HERE, name), "w") as fh:
+        json.dump(look, fh, separators=(",", ":"))
+        fh.write("\n")
+
+
+def make(name, parts):
+    return {"whiskuLook": 1, "name": name, "base": "black", "colors": {"nose": "#E8A0A8", "mouth": "#3A2F2A"}, "parts": parts}
+
+
+write("max-fill-black.whiskulook", make("Max fills", {p: fills(p, False) for p in ALL}))
+write("max-clip-black.whiskulook", make("Max fills past the grid", {p: fills(p, True) for p in ALL}))
+write("max-stroke-black.whiskulook", make("Max strokes", {p: strokes(p) for p in ALL}))
+write("tabby-bar.whiskulook", {"whiskuLook": 1, "name": "Tabby bar", "base": "shorthair",
+                               "_note": "An empty look on the Shorthair: its now minus before (before = the black cat) "
+                                        "is what the silver tabby itself costs, the bar every look must stay near."})
+print("bench looks written")

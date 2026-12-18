@@ -73,6 +73,11 @@ public:
         bool stroke = false;
         float width = 0;                                    // strokes: cat units
         Gdiplus::Color color;
+        // Made on first use (GDI+ is running by then) and kept: the head's, belly's and ears' whole path, and every
+        // piece's brush or pen. Freed with the Paint, which the app drops before GDI+ shuts down.
+        mutable std::unique_ptr<Gdiplus::GraphicsPath> path;
+        mutable std::unique_ptr<Gdiplus::SolidBrush> brush;
+        mutable std::unique_ptr<Gdiplus::Pen> pen;
     };
 
     explicit Paint(const Look& look) : look_(look) {
@@ -172,7 +177,10 @@ public:
         if (it == pieces_.end()) return;
         Gdiplus::GraphicsState st = g.Save();
         g.MultiplyTransform(&m, Gdiplus::MatrixOrderPrepend);
-        for (const auto& piece : it->second) draw(g, piece, piece.rings);
+        for (const auto& piece : it->second) {
+            if (!piece.path) piece.path = makePath(piece, piece.rings);
+            paint(g, piece, *piece.path);
+        }
         g.Restore(st);
     }
 
@@ -188,7 +196,7 @@ public:
                 for (const auto& p : ring) pts.push_back(grid.map(p.X, p.Y));
                 rings.push_back(std::move(pts));
             }
-            draw(g, piece, rings);
+            paint(g, piece, *makePath(piece, rings));
         }
     }
 
@@ -198,23 +206,29 @@ private:
     std::map<Part, bool> needsClip_;
     std::map<ColorKey, Gdiplus::Color> colors_;
 
-    static void draw(Gdiplus::Graphics& g, const Piece& piece, const std::vector<std::vector<Gdiplus::PointF>>& rings) {
-        Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);   // even-odd: holes and islands
+    static std::unique_ptr<Gdiplus::GraphicsPath> makePath(const Piece& piece, const std::vector<std::vector<Gdiplus::PointF>>& rings) {
+        auto path = std::make_unique<Gdiplus::GraphicsPath>(Gdiplus::FillModeAlternate);   // even-odd: holes and islands
         for (const auto& ring : rings) {
             if (ring.size() < 2) continue;
-            if (piece.stroke) path.AddLines(ring.data(), (INT)ring.size());
-            else path.AddPolygon(ring.data(), (INT)ring.size());
-            path.StartFigure();
+            if (piece.stroke) path->AddLines(ring.data(), (INT)ring.size());
+            else path->AddPolygon(ring.data(), (INT)ring.size());
+            path->StartFigure();
         }
+        return path;
+    }
+
+    static void paint(Gdiplus::Graphics& g, const Piece& piece, Gdiplus::GraphicsPath& path) {
         if (piece.stroke) {
-            Gdiplus::Pen pen(piece.color, piece.width);
-            pen.SetStartCap(Gdiplus::LineCapRound);
-            pen.SetEndCap(Gdiplus::LineCapRound);
-            pen.SetLineJoin(Gdiplus::LineJoinRound);
-            g.DrawPath(&pen, &path);
+            if (!piece.pen) {
+                piece.pen = std::make_unique<Gdiplus::Pen>(piece.color, piece.width);
+                piece.pen->SetStartCap(Gdiplus::LineCapRound);
+                piece.pen->SetEndCap(Gdiplus::LineCapRound);
+                piece.pen->SetLineJoin(Gdiplus::LineJoinRound);
+            }
+            g.DrawPath(piece.pen.get(), &path);
         } else {
-            Gdiplus::SolidBrush brush(piece.color);
-            g.FillPath(&brush, &path);
+            if (!piece.brush) piece.brush = std::make_unique<Gdiplus::SolidBrush>(piece.color);
+            g.FillPath(piece.brush.get(), &path);
         }
     }
 

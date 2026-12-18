@@ -49,8 +49,9 @@ inline Kind kind(Part p) {
     return Kind::Bending;
 }
 
-/// Limits from the speed check on the M1 (a full look costs about as much as the silver tabby's marks).
-inline size_t maxShapes(Part p) { return kind(p) == Kind::Surface ? 8 : kind(p) == Kind::Ear ? 2 : 4; }
+/// Limits from the speed checks (M1 and Windows CI: a look never costs much more than the silver tabby). Windows
+/// pays per filled shape, so shapes are few; one shape may hold many spots of its color.
+inline size_t maxShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
 inline size_t maxDrawnPoints(Part p) { return kind(p) == Kind::Surface ? 300 : kind(p) == Kind::Ear ? 40 : 100; }
 
 /// The part's size at rest in cat units, for the whole 0-100 grid (u, v). Used to count drawn points, so it
@@ -111,7 +112,7 @@ struct Result {
     std::vector<Problem> problems;
 };
 
-constexpr size_t MaxFileBytes = 64 * 1024;
+constexpr size_t MaxFileBytes = 128 * 1024;   // room for every limit even pretty-printed (a number per line)
 constexpr size_t MaxNameLength = 40;
 constexpr int64_t MaxAreaPerPart = 15000;           // grid units², 1.5 times the part's 100 x 100 grid
 constexpr size_t StrokeWeight = 6;                  // a stroke's drawn points count 6 times (strokes draw slowly)

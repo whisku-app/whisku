@@ -198,7 +198,7 @@ def bending_fills(part, target):
             r = rect(-50, -50 + c / 100, v, v + 20)
             if cost(r, part) == need:
                 out = shapes + [r] + extra
-                assert len(out) <= 4, (part, target)
+                assert len(out) <= 3, (part, target)
                 return out
     raise ValueError((part, target))
 
@@ -227,9 +227,9 @@ AREA2_LIMIT = 15000 * 2 * 10000
 
 
 def at_limits():
-    head = [rect(0, 100, 0, 100)] + [poly(42, r=5) for _ in range(6)] + [poly(44, r=5)]               # 8 shapes, 300
+    head = [rect(0, 100, 0, 100)] + [poly(59, r=5) for _ in range(4)] + [poly(60, r=5)]               # 6 shapes, 300
     check_part("head", head, 300)
-    ear = [poly(20, r=8), poly(20, r=5)]                                                              # 2 shapes, 40
+    ear = [poly(13, r=8), poly(13, r=5), poly(14, r=3)]                                               # 3 shapes, 40
     check_part("leftEar", ear, 40)
     tail = bending_fills("tail", 100)
     check_part("tail", tail, 100)
@@ -337,14 +337,14 @@ add("bad-several.whiskulook", "bad", "color,number,width,name", js({
                        {"stroke": "#000000", "width": 20, "points": [[1, 1], [500, 1]]}]}}))
 
 
-add("bad-limit-shapes-head.whiskulook", "bad", "limit-shapes", js(head(*[FILL] * 9)))
-add("bad-limit-shapes-ear.whiskulook", "bad", "limit-shapes", js(look(parts={"rightEar": [FILL] * 3})))
-add("bad-limit-shapes-leg.whiskulook", "bad", "limit-shapes", js(look(parts={"leftHindBack": [FILL] * 5})))
+add("bad-limit-shapes-head.whiskulook", "bad", "limit-shapes", js(head(*[FILL] * 7)))
+add("bad-limit-shapes-ear.whiskulook", "bad", "limit-shapes", js(look(parts={"rightEar": [FILL] * 4})))
+add("bad-limit-shapes-leg.whiskulook", "bad", "limit-shapes", js(look(parts={"leftHindBack": [FILL] * 4})))
 
-h300 = [poly(42, r=5) for _ in range(6)] + [poly(48, r=5)]
+h300 = [poly(50, r=5) for _ in range(6)]
 check_part("head", h300, 300)
 add("ok-points-head-300.whiskulook", "ok", "-", js(look(parts={"head": h300})))
-h301 = [poly(42, r=5) for _ in range(6)] + [poly(49, r=5)]
+h301 = [poly(50, r=5) for _ in range(5)] + [poly(51, r=5)]
 check_part("head", h301, 301)
 add("bad-limit-points-head.whiskulook", "bad", "limit-points", js(look(parts={"head": h301})))
 add("ok-points-belly-smooth-300.whiskulook", "ok", "-", js(look(parts={"belly": smooth_shapes("belly", 300)})))

@@ -2978,7 +2978,8 @@ int runLookPreview() {
         return code;
     }
     writeToCaller(look::problemLines(r.problems));
-    const look::Paint paint(*r.look);
+    auto paintHolder = std::make_unique<look::Paint>(*r.look);   // freed before GDI+ shuts down (its cached objects)
+    const look::Paint& paint = *paintHolder;
 
     Gdiplus::GdiplusStartupInput in;
     ULONG_PTR token = 0;
@@ -3029,6 +3030,8 @@ int runLookPreview() {
     // 4 across, 2 down, at twice the cat's size (the canvas's top 20 is empty room for bubbles).
     const float scale = 2.0f, cellW = 360, cellH = 300, labelH = 24, top = 40;
     const int cols = 4, rows = ((int)poses.size() + cols - 1) / cols;
+    bool ok = false;
+    {   // the sheet and everything drawn on it are gone before GDI+ shuts down
     Gdiplus::Bitmap sheet((INT)(cellW * cols * scale), (INT)((top + (cellH + labelH) * rows) * scale), PixelFormat32bppARGB);
     {
         Gdiplus::Graphics g(&sheet);
@@ -3054,7 +3057,9 @@ int runLookPreview() {
         }
     }
     CLSID png;
-    const bool ok = pngEncoder(png) && sheet.Save(out.c_str(), &png, nullptr) == Gdiplus::Ok;
+    ok = pngEncoder(png) && sheet.Save(out.c_str(), &png, nullptr) == Gdiplus::Ok;
+    }
+    paintHolder.reset();
     textcache::shutdownGdiplus(token);
     if (!ok) { writeToCaller("error [file] can't write the picture\n"); return 2; }
     int n = WideCharToMultiByte(CP_UTF8, 0, out.c_str(), (int)out.size(), nullptr, 0, nullptr, nullptr);
@@ -3299,6 +3304,8 @@ int runRender() {
     log += "Sending frames to the screen is extra: see --bench-present.\n";
     writeLog(L"whisku-bench-render.txt", log);
     l10n::useForTest(nullptr);
+    benchLook = nullptr;
+    lookPaint.reset();   // its GDI+ objects can't outlive GDI+
     textcache::shutdownGdiplus(token);
     return 0;
 }
@@ -5827,6 +5834,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     );
     if (!app.hwnd) {
         if (app.menuOwnerHwnd) DestroyWindow(app.menuOwnerHwnd);
+        app.lookPaint.reset();   // its GDI+ objects can't outlive GDI+
         textcache::shutdownGdiplus(gdipToken);
         if (hMutex) CloseHandle(hMutex);
         return 1;
@@ -5898,6 +5906,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     g_app = nullptr;
+    app.lookPaint.reset();   // its GDI+ objects can't outlive GDI+
     textcache::shutdownGdiplus(gdipToken);
     if (hMutex) CloseHandle(hMutex);
     return exitCode;

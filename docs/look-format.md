@@ -6,7 +6,7 @@ Whisku 1.6.0; the limits may still change).
 
 ## The file
 
-- One JSON object, UTF-8 (a BOM is allowed), at most 64 KB.
+- One JSON object, UTF-8 (a BOM is allowed), at most 128 KB.
 - Strict JSON: no comments, no trailing commas, no NaN or Infinity, no duplicate keys, nesting at most 16 deep.
 - Keys starting with `_` are comments and are ignored. Other unknown keys are ignored too, so newer files still load
   in older versions of Whisku; `--look-check` warns about each one.
@@ -84,9 +84,9 @@ Each part may have only so much paint, so a look costs about as much to draw as 
 
 | Part | Shapes | Drawn points |
 |---|---|---|
-| `head`, `belly`, `back` | 8 | 300 |
-| `leftEar`, `rightEar` | 2 | 40 |
-| legs and `tail` | 4 | 100 |
+| `head`, `belly`, `back` | 6 | 300 |
+| `leftEar`, `rightEar` | 3 | 40 |
+| legs and `tail` | 3 | 100 |
 
 - **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
   holes included, added up.

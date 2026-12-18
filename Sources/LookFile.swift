@@ -52,8 +52,9 @@ enum LookPart: String, CaseIterable {
         }
     }
 
-    /// Limits from the speed check on the M1 (a full look costs about as much as the silver tabby's marks).
-    var maxShapes: Int { kind == .surface ? 8 : kind == .ear ? 2 : 4 }
+    /// Limits from the speed checks (M1 and Windows CI: a look never costs much more than the silver tabby). Windows
+    /// pays per filled shape, so shapes are few; one shape may hold many spots of its color.
+    var maxShapes: Int { kind == .surface ? 6 : 3 }
     var maxDrawnPoints: Int { kind == .surface ? 300 : kind == .ear ? 40 : 100 }
 
     /// The part's size at rest in cat units, for the whole 0–100 grid (u, v). Used to count drawn points, so it
@@ -360,7 +361,7 @@ enum LookJSON {
 // MARK: - Checks
 
 enum LookCheck {
-    static let maxFileBytes = 64 * 1024
+    static let maxFileBytes = 128 * 1024   // room for every limit even pretty-printed (a number per line)
     static let maxNameLength = 40
     static let maxAreaPerPart: Int64 = 15000          // grid units², 1.5 times the part's 100 × 100 grid
     static let strokeWeight = 6                       // a stroke's drawn points count 6 times (strokes draw slowly)
