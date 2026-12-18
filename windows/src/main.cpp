@@ -4862,7 +4862,7 @@ int runSettingsSelfTest() {
         check(has(L"Keys today"), "menu: keys today");
         check(has(L"Working for") && has(L"Next break at"), "menu: the break timer (working time and next break)");
         check(has(L"Show my cat") && !has(L"Cats to show") && !has(L"Pause sharing"), "menu: Cat Link off -> 'Show my cat', no 'Cats to show' or pause");
-        check(has(L"Cat coat") && has(L"Move to corner") && has(L"Settings (Cat Link and more)") && has(L"Quit Whisku"), "menu: cat coat, corner, settings, quit");
+        check(has(L"Cat look") && has(L"Move to corner") && has(L"Settings (Cat Link and more)") && has(L"Quit Whisku"), "menu: cat look, corner, settings, quit");
         check(has(L"About Whisku"), "menu: About Whisku");
         check(!has(L"click-through") && !has(L"KPM") && !has(L"Pets") && !has(L"Eye color"), "menu: no click-through, KPM, pets or old submenus");
         check(items.size() <= 14, "menu: short (" + std::to_string(items.size()) + " lines)");
