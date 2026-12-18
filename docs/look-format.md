@@ -30,11 +30,17 @@ Whisku 1.6.0; the limits may still change).
 | `whiskuLook` | Required: `1`. A higher number means the look needs a newer Whisku. |
 | `name` | Required: 1–40 characters after control and bidi-override characters are removed and the ends trimmed. |
 | `base` | Required: `black`, `siamese`, `shorthair` or `orangeWhite`. Anything the look doesn't paint stays as on this cat. |
-| `colors` | Optional: `fur`, `nose`, `mouth`, `whiskers`, `outline`, `pads`, `eyes`. |
+| `colors` | Optional: `fur`, `nose`, `mouth`, `whiskers`, `outline`, `pads`, `eyes` (see below). |
 | `parts` | Optional: part name → list of shapes. |
 | `shape` | Reserved for later (body shape); ignored. |
 
-Colors are `"#RRGGBB"` or `"#RRGGBBAA"`.
+Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
+
+- `fur`: the cat's main color (the body; on the black and Shorthair cats also the legs, ears and tail). The Siamese
+  keeps its dark points and the orange-and-white cat its orange patches.
+- `nose`, `mouth`: the cats have neither by default; setting a color adds a small nose, or an "ω" mouth under it.
+- `whiskers`, `pads` (the pad on the back of a paw), `eyes` (the iris).
+- `outline`: the lines on the legs and paws (and the Siamese's body outline).
 
 ## Parts
 
@@ -45,6 +51,23 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"`.
 - Each part has its own grid, 0–100 on both axes, that moves with it. The grids of the legs and the tail bend with
   them. Ears and legs are mirrored left and right, so the same numbers paint a matching pair.
 - No pose shows `back`, `leftHindBack` or `rightHindBack` yet; paint on them is kept for later poses.
+
+### Where each grid sits
+
+| Part | u (0 → 100) | v (0 → 100) |
+|---|---|---|
+| `head` | across the face, left to right (as you look) | from above the top of the head to just below the chin |
+| `belly` | across the body, left to right | from the chest to the bottom |
+| `leftEar`, `rightEar` | from the inner edge of the ear's base to its outer edge | from the base up past the tip |
+| arms and hind legs | along the leg, from the shoulder or hip to the tip of the paw | across, from the inner edge (toward the cat's middle) to the outer edge |
+| `tail` | along the tail, from its base to the very tip | across, from its upper edge to its lower edge (as it rests) |
+
+- The head paint lies on the face and turns with it; it's drawn over the belly paint where they meet under the chin.
+- The ear grid is a slanted square that moves with the ear (base along the bottom, the tip at the top middle); paint
+  outside the ear is cut off.
+- Leg and tail grids bend with them, measured by length along the middle, so a white sock from `u` 74 to 100 covers
+  the paw at any pose. Paint past either end goes on straight and is cut off at the outline.
+- The tucked hind paws (while sitting) take the color painted at `[97, 50]` on that hind leg's fur side.
 
 ## Shapes
 
@@ -94,6 +117,11 @@ Every checker counts the same way, with whole numbers:
 
 ## Checking a file
 
-- `Whisku --look-check <file>` prints `OK` or one line per problem, then exits with 0 (the look loads), 1 (refused)
-  or 2 (the file can't be read). On Windows: `Whisku.exe --look-check <file>`.
+- `Whisku --look-check <file>` prints `OK` (with each painted part's numbers) or one line per problem, then exits
+  with 0 (the look loads), 1 (refused) or 2 (the file can't be read).
+- `Whisku --look-preview <file> <out.png>` also draws the look in eight poses (sitting, typing, the mouse, waving,
+  covering its eyes, grumpy, the hind foot, asleep).
+- On a Mac the program is `/Applications/Whisku.app/Contents/MacOS/Whisku`. On Windows it's `Whisku.exe`; it's a
+  windowed program, so a shell only waits for it and shows its output when the output is piped, for example
+  `.\Whisku.exe --look-check mochi.whiskulook | Out-String` in PowerShell.
 - `tests/looks/` holds the test files both apps must agree on (`--look-selftest tests/looks`, run in CI).

@@ -26,8 +26,11 @@ def rest(part):
 
 
 def centi(x):
-    y = x * 100
-    return int(math.floor(abs(y) + 0.5)) * (1 if y >= 0 else -1)   # half away from zero
+    y = abs(x * 100)
+    r = math.floor(y)
+    if y - r >= 0.5:   # half away from zero (floor(y + 0.5) would round 0.49999999999999994 up)
+        r += 1
+    return int(r) * (1 if x >= 0 else -1)
 
 
 def pieces(du, dv, size):
@@ -133,6 +136,9 @@ add("ok-name-cleaned.whiskulook", "ok", "-", js(look(name="  ‮Mochi\u0007　 "
 add("ok-name-40.whiskulook", "ok", "-", js(look(name="猫" * 39 + "\U0001F431")))
 add("ok-escapes.whiskulook", "ok", "-",
     '{"whiskuLook":1,"name":"\\u732b \\ud83d\\udc31 \\"Q\\" \\\\ \\/","base":"shorthair","parts":{}}')
+add("ok-comment-combining-mark.whiskulook", "ok", "-",
+    js(look(colors={"_\u0301x": 1}, parts={"_\u200dy": 2, "head": [{"fill": "#000000", "points": TRI, "_\ufe0f": 3}]},
+            **{"_\u0301z": 4})))   # "_" plus a combining mark, a joiner or a variation selector: still comments
 add("ok-numbers.whiskulook", "ok", "-",
     '{"whiskuLook":1.0e0,"name":"N","base":"black","parts":{"head":[{"fill":"#000000",'
     '"points":[[-50,150],[-0.0,1E2],[0.5e-3,-5E+1]]}]}}')

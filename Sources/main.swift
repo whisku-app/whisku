@@ -16,6 +16,8 @@ if CommandLine.arguments.contains("--placement-selftest") { ScreenPlacement.runS
 // `Whisku --look-selftest <folder>`: the shared look test files (tests/looks), also run by the Windows app.
 if CommandLine.arguments.contains("--look-check") { LookCheck.runCheck(arguments: CommandLine.arguments) }
 if CommandLine.arguments.contains("--look-selftest") { LookCheck.runSelfTest(arguments: CommandLine.arguments) }
+// `Whisku --look-preview <file> <out.png>`: a picture of the look in eight poses.
+if CommandLine.arguments.contains("--look-preview") { LookPreview.run(arguments: CommandLine.arguments) }
 
 // `Whisku --verify-update <Whisku.app>`: exit 0 if that app is signed like this one, so the
 // in-app updater would install it (used by scripts/release.sh before publishing).

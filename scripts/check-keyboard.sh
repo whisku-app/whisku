@@ -45,7 +45,7 @@ for name, source in [('ReferenceRenderer', old), ('CurrentRenderer', (root/'Sour
 PY
 swiftc -O -module-cache-path "$CHECK_DIR/cache" \
     "$ROOT/Sources/Localization.swift" "$ROOT/Sources/Strings.swift" "$ROOT/Sources/KeyMap.swift" "$ROOT/Sources/InputEngine.swift" \
-    "$ROOT/Sources/CoatPatterns.swift" "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/ReferenceRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
+    "$ROOT/Sources/CoatPatterns.swift" "$ROOT/Sources/LookFile.swift" "$ROOT/Sources/LookPaint.swift" "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/ReferenceRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
     "$ROOT/tests/keyboard/main.swift" -o "$CHECK_DIR/check" \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework ApplicationServices
 # Failing frames go to the given folder, or to a new temporary one that is kept only if the check fails.

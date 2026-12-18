@@ -144,6 +144,13 @@ enum RenderBenchmark {
         let graphics = NSGraphicsContext(cgContext: ctx, flipped: true)
         let winFrame = CGRect(origin: .zero, size: CatPhysics.canvasSize)
 
+        // `--look <file>`: the cat wears this look (for measuring what a look costs).
+        if let i = CommandLine.arguments.firstIndex(of: "--look"), i + 1 < CommandLine.arguments.count {
+            let (look, problems) = LookCheck.read(path: CommandLine.arguments[i + 1])
+            guard let look else { LookCheck.printProblems(problems); exit(1) }
+            CatRenderer.activeLook = LookPaint(look)
+            print("Wearing the look \"\(look.name)\" (base \(look.base.rawValue))")
+        }
         print("Whisku render benchmark: macOS, \(w)x\(h) px (\(Int(pixelScale))x), \(frames) frames per scene, "
               + (paced ? "paced at 60 fps" : "back to back"))
         print(pad("scene", 16) + pad("draw ms median", 16) + pad("p95", 8) + pad("mean", 8) + pad("step ms", 9) + "CPU at 60 fps")

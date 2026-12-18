@@ -1834,3 +1834,19 @@ final class CatPhysics {
         }
     }
 }
+
+// MARK: - Still pictures (`--look-preview`)
+
+extension CatPhysics {
+    /// Sets states the live cat only reaches over time (napping, grumpy, covering its eyes...) for one still picture.
+    func setPictureState(sleepiness: CGFloat = 0, anger: CGFloat = 0, tailTuck: CGFloat = 0, cover: CGFloat = 0,
+                         leftTyping: Bool = false, rightTyping: Bool = false, leftOnMouse: Bool = false) {
+        self.sleepiness = sleepiness
+        angerLevel = anger
+        self.tailTuck = tailTuck
+        coverLevel = cover
+        leftPawTyping = leftTyping
+        rightPawTyping = rightTyping
+        leftPawOnMouse = leftOnMouse
+    }
+}

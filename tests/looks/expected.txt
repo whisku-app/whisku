@@ -6,6 +6,7 @@ ok-bom.whiskulook ok -
 ok-name-cleaned.whiskulook ok -
 ok-name-40.whiskulook ok -
 ok-escapes.whiskulook ok -
+ok-comment-combining-mark.whiskulook ok -
 ok-numbers.whiskulook ok -
 ok-at-limits.whiskulook ok -
 bad-json-trailing-comma.whiskulook bad json

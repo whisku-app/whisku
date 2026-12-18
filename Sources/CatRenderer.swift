@@ -17,33 +17,43 @@ enum CatRenderer {
         NSColor(calibratedRed: CGFloat((hex >> 16) & 255)/255,
                 green: CGFloat((hex >> 8) & 255)/255, blue: CGFloat(hex & 255)/255, alpha: alpha)
     }
+    /// A look's color for this part of the cat, if it sets one (only while drawing the user's own cat).
+    private static func lookColor(_ key: LookColorKey) -> NSColor? { drawingLook?.colors[key] }
     private static func bodyColor(_ coat: CatCoatTheme) -> NSColor {
-        coat == .shorthair ? rgb(0xC2C5C1) : (coat == .orangeWhite ? rgb(0xF2EEE4) : catBlack)
+        lookColor(.fur) ?? (coat == .shorthair ? rgb(0xC2C5C1) : (coat == .orangeWhite ? rgb(0xF2EEE4) : catBlack))
+    }
+    /// The Siamese body's cream (a look's fur color replaces it).
+    private static func siameseBody() -> NSColor { lookColor(.fur) ?? siameseCream }
+    /// The Siamese outline at the given opacity (a look's outline color replaces it, keeping the same fade).
+    private static func siameseLine(_ alpha: CGFloat = 0.88) -> NSColor {
+        if let c = lookColor(.outline) { return c.withAlphaComponent(c.alphaComponent * alpha / 0.88) }
+        return siameseOutline.withAlphaComponent(alpha)
     }
     private static func limbColor(_ coat: CatCoatTheme) -> NSColor {
         coat == .orangeWhite ? rgb(0xD8AA73) : bodyColor(coat)
     }
     private static func pawColor(_ coat: CatCoatTheme) -> NSColor {
-        patterned(coat) ? rgb(0xF2EEE4) : (coat == .siamese ? siamesePoint : catBlack)
+        patterned(coat) ? rgb(0xF2EEE4) : (coat == .siamese ? siamesePoint : bodyColor(coat))
     }
     private static func earTailColor(_ coat: CatCoatTheme) -> NSColor {
         coat == .siamese ? siamesePoint : limbColor(coat)
     }
     private static func creaseColor(_ coat: CatCoatTheme) -> NSColor {
-        patterned(coat) ? rgb(0x8B8171, 0.60) : contourMint
+        lookColor(.outline) ?? (patterned(coat) ? rgb(0x8B8171, 0.60) : contourMint)
     }
     /// Whether the cat may be waving now (the break reminder, or an AI agent waiting). The paw's height says how far.
     private static func mayWave(_ physics: CatPhysics) -> Bool { physics.wantsAttention }
     /// The outline and toe lines on the front of a paw, as on the sitting paw.
     private static func pawLineColor(_ coat: CatCoatTheme) -> NSColor {
-        coat == .siamese ? siameseOutline.withAlphaComponent(0.62) : creaseColor(coat)
+        coat == .siamese ? siameseLine(0.62) : creaseColor(coat)
     }
     /// The pad on the back of a paw: brown on the dark paws (black, Siamese), pink on the white ones.
     private static func padColor(_ coat: CatCoatTheme) -> NSColor {
-        patterned(coat) ? rgb(0xF5A3B5) : rgb(0x8F6352)
+        lookColor(.pads) ?? (patterned(coat) ? rgb(0xF5A3B5) : rgb(0x8F6352))
     }
     private static func padEdgeColor(_ coat: CatCoatTheme) -> NSColor {
-        patterned(coat) ? rgb(0xC9788A, 0.6) : rgb(0x5E3E33, 0.6)
+        if let pads = lookColor(.pads) { return blendColor(pads, .black, t: 0.3).withAlphaComponent(0.6) }
+        return patterned(coat) ? rgb(0xC9788A, 0.6) : rgb(0x5E3E33, 0.6)
     }
 
     static let catBlack = NSColor(calibratedRed: 0.085, green: 0.085, blue: 0.095, alpha: 1.0)
@@ -59,6 +69,13 @@ enum CatRenderer {
     static let siameseWhisker = NSColor(calibratedRed: 0.36,  green: 0.27,  blue: 0.22,  alpha: 0.68)
 
     static let permissionPillRect = CGRect(x: 92, y: 294, width: 176, height: 22)
+
+    /// The look the user's own cat wears (a friend's cat over Cat Link never wears it).
+    static var activeLook: LookPaint?
+    /// The look being drawn right now (set for the length of one `draw` call).
+    private static var drawingLook: LookPaint?
+    /// Pictures made from the command line (`--look-preview`) use these instead of this Mac's settings.
+    static var pictureThemes: (keyboard: KeyboardTheme, eye: EyeColorTheme)?
 
     /// Hit test in 360x320 logical canvas coordinates for smart click-through & petting.
     static func hitTest(point p: CGPoint, physics: CatPhysics, showPermissionPill: Bool) -> CatHitZone {
@@ -110,9 +127,12 @@ enum CatRenderer {
         ctx.setShouldAntialias(true)
 
         let settings = CatSettings.shared
-        let coat = physics.appearance?.coat ?? settings.coatTheme
-        let keyboardTheme = physics.appearance?.keyboard ?? settings.keyboardTheme
-        let eyeTheme = physics.appearance?.eye ?? settings.eyeTheme
+        let look = physics.appearance == nil ? activeLook : nil
+        drawingLook = look
+        defer { drawingLook = nil }
+        let coat = look?.coat ?? physics.appearance?.coat ?? settings.coatTheme
+        let keyboardTheme = physics.appearance?.keyboard ?? pictureThemes?.keyboard ?? settings.keyboardTheme
+        let eyeTheme = physics.appearance?.eye ?? pictureThemes?.eye ?? settings.eyeTheme
         let breath = sin(physics.time * 2.1) * 1.6
         let seatX = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
         let seatY = CatPhysics.seatAnchor.y
@@ -810,7 +830,30 @@ enum CatRenderer {
             }
             ctx.restoreGState()
         }
+        // A look's tail paint sits on the whole tail, so it slides out of sight as the tail tucks away.
+        if let look = drawingLook, look.has(.tail), let line = tailLine {
+            ctx.saveGState()
+            if look.needsClip[.tail] == true || shown < 1 {
+                ctx.addPath(line.copy(strokingWithWidth: 11, lineCap: .round, lineJoin: .round, miterLimit: 10))
+                ctx.clip()
+            }
+            var upper: [CGPoint] = [], lower: [CGPoint] = []
+            for i in 0...16 {
+                let t = CGFloat(i) / 16, p = bezierPoint(full, t: t), d = bezierTangent(full, t: t)
+                let len = max(0.001, hypot(d.x, d.y)), nx = -d.y / len * 5.5, ny = d.x / len * 5.5
+                upper.append(CGPoint(x: p.x - nx, y: p.y - ny))
+                lower.append(CGPoint(x: p.x + nx, y: p.y + ny))
+            }
+            look.drawBending(.tail, in: ctx, grid: LimbGrid(inner: upper, outer: lower, tipLength: 5.5))
+            ctx.restoreGState()
+        }
         ctx.restoreGState()
+    }
+
+    static func bezierTangent(_ c: Curve, t: CGFloat) -> CGPoint {
+        let u = 1 - t
+        return CGPoint(x: 3*u*u*(c.c1.x-c.root.x) + 6*u*t*(c.c2.x-c.c1.x) + 3*t*t*(c.tip.x-c.c2.x),
+                       y: 3*u*u*(c.c1.y-c.root.y) + 6*u*t*(c.c2.y-c.c1.y) + 3*t*t*(c.tip.y-c.c2.y))
     }
 
     // MARK: - Unified C1-Continuous Cat Silhouette (Crown -> Cheeks -> Plush Neck -> Pear Hips)
@@ -874,14 +917,19 @@ enum CatRenderer {
         path.addCurve(to: crown,  control1: H(leftCheekX - 1.5, -14), control2: H(-26 + cheekShift * 0.3, -30 + crownDrop))
         path.closeSubpath()
 
+        // A look's head and belly paint goes inside the same clip as the coat's own marks.
+        let bodyLook = drawingLook.flatMap { $0.has(.head) || $0.has(.belly) ? $0 : nil }
         ctx.saveGState()
         if coat != .siamese {
             ctx.setFillColor(bodyColor(coat).cgColor)
             ctx.addPath(path)
             ctx.fillPath()
-            if patterned(coat) {
+            if patterned(coat) || bodyLook != nil {
                 ctx.saveGState(); ctx.addPath(path); ctx.clip()
-                drawCoatMarks(in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics, coat: coat)
+                if patterned(coat) {
+                    drawCoatMarks(in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics, coat: coat)
+                }
+                if let bodyLook { drawLookBody(bodyLook, in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics) }
                 ctx.restoreGState()
             }
         } else {
@@ -890,7 +938,8 @@ enum CatRenderer {
             ctx.clip()
 
             let cs = CGColorSpaceCreateDeviceRGB()
-            let bodyColors = [siameseCream.cgColor, siameseLatte.cgColor] as CFArray
+            let latte = lookColor(.fur).map { blendColor($0, siameseMocha, t: 0.2) } ?? siameseLatte
+            let bodyColors = [siameseBody().cgColor, latte.cgColor] as CFArray
             if let grad = CGGradient(colorsSpace: cs, colors: bodyColors, locations: [0.15, 1.0]) {
                 ctx.drawLinearGradient(
                     grad,
@@ -930,13 +979,14 @@ enum CatRenderer {
             }
             ctx.restoreGState()
             ctx.restoreGState()
+            if let bodyLook { drawLookBody(bodyLook, in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics) }
         }
         ctx.restoreGState()
 
         // Crisp subtle warm-cocoa outline around Siamese cream body so it pops on light & dark wallpapers!
         if coat == .siamese {
             ctx.saveGState()
-            ctx.setStrokeColor(siameseOutline.cgColor)
+            ctx.setStrokeColor(siameseLine().cgColor)
             ctx.setLineWidth(1.5)
             ctx.addPath(path)
             ctx.strokePath()
@@ -948,15 +998,16 @@ enum CatRenderer {
         ctx.translateBy(x: seatX, y: seatY)
         ctx.rotate(by: bTilt)
         ctx.scaleBy(x: sx, y: sy)
-        ctx.setFillColor(pawColor(coat).cgColor)
-
+        // A look's hind-leg paint at the paw tip colors these toes (left and right as you look).
+        ctx.setFillColor(drawingLook?.hindPawColor.left ?? pawColor(coat).cgColor)
         ctx.fillEllipse(in: CGRect(x: -35, y: 3, width: 17, height: 11))
         if physics.hindFootActive.value < 0.35 {
+            ctx.setFillColor(drawingLook?.hindPawColor.right ?? pawColor(coat).cgColor)
             ctx.fillEllipse(in: CGRect(x: 18, y: 3, width: 17, height: 11))
         }
 
         // Subtle bottom rim highlights on tucked haunches
-        let rimColor = (coat == .siamese) ? siameseCream.withAlphaComponent(0.55) : creaseColor(coat).withAlphaComponent(0.58)
+        let rimColor = (coat == .siamese) ? siameseBody().withAlphaComponent(0.55) : creaseColor(coat).withAlphaComponent(0.58)
         ctx.setStrokeColor(rimColor.cgColor)
         ctx.setLineWidth(1.3)
         ctx.setLineCap(.round)
@@ -986,6 +1037,60 @@ enum CatRenderer {
         return CGPoint(x: seatX + p.x*sx*c - p.y*sy*s,
                        y: seatY + p.x*sx*s + p.y*sy*c)
     }
+    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, the
+    /// head paint lies on a plane in front of the face that turns and tilts with the head: both are affine.
+    private static func drawLookBody(_ look: LookPaint, in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
+                                     head: CGPoint, physics: CatPhysics) {
+        if look.has(.belly) {
+            let sy = physics.bodySquash.value, sx = 1 + (1 - sy) * 0.55
+            let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
+            look.drawRigid(.belly, in: ctx, transform: CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c,
+                                                                         tx: seatX, ty: seatY))
+        }
+        if look.has(.head) {
+            let yaw = physics.headYaw.value * 0.50, pitch = physics.headPitch.value * 0.36
+            let c = cos(physics.headTilt.value), s = sin(physics.headTilt.value)
+            func onHead(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                let p = projectHead3D(x: x, y: y, z: 27.5, yawRad: yaw, pitchRad: pitch).pt
+                return CGPoint(x: head.x + p.x * c - p.y * s, y: head.y + p.x * s + p.y * c)
+            }
+            look.drawRigid(.head, in: ctx, transform: LookPaint.transform(
+                from: (.zero, CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1)), to: (onHead(0, 0), onHead(1, 0), onHead(0, 1))))
+        }
+    }
+
+    /// A clip for paint on a leg: the leg and its paw together. The paw ellipse is added turning the same way as the
+    /// leg's outline, so the two add up instead of cancelling where they overlap.
+    private static func clipToLimb(_ ctx: CGContext, outline: CGPath, paw: CGRect) {
+        var area: CGFloat = 0, first: CGPoint?, last: CGPoint?
+        outline.applyWithBlock { element in
+            let e = element.pointee
+            let n: Int
+            switch e.type {
+            case .moveToPoint, .addLineToPoint: n = 1
+            case .addQuadCurveToPoint: n = 2
+            case .addCurveToPoint: n = 3
+            default: n = 0
+            }
+            guard n > 0 else { return }
+            let p = e.points[n - 1]
+            if e.type == .moveToPoint { first = p } else if let l = last { area += l.x * p.y - p.x * l.y }
+            last = p
+        }
+        if let f = first, let l = last { area += l.x * f.y - f.x * l.y }
+        let clip = CGMutablePath()
+        clip.addPath(outline)
+        let rx = paw.width / 2, ry = paw.height / 2
+        for i in 0..<32 {
+            let a = CGFloat(i) / 32 * 2 * .pi * (area >= 0 ? 1 : -1)
+            let p = CGPoint(x: paw.midX + cos(a) * rx, y: paw.midY + sin(a) * ry)
+            if i == 0 { clip.move(to: p) } else { clip.addLine(to: p) }
+        }
+        clip.closeSubpath()
+        ctx.addPath(clip)
+        ctx.clip()
+    }
+
     private static func drawCoatMarks(in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
                                       head: CGPoint, physics: CatPhysics, coat: CatCoatTheme) {
         let marks = CoatPatterns.marks(for: coat)
@@ -1031,7 +1136,8 @@ enum CatRenderer {
             endWidth: 12.0,
             outlineOnLeftSide: true,
             outlineAlpha: 0.85 * physics.hindFootActive.value,
-            coat: coat
+            coat: coat,
+            look: (front: .rightHindFront, back: .rightHindBack, innerIsLeftEdge: true)
         )
     }
 
@@ -1109,9 +1215,43 @@ enum CatRenderer {
             drawYawnMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, open: physics.yawnLevel)
         }
 
+        // 1c. A look's nose and mouth (drawn only when the look gives them a color)
+        if lookColor(.nose) != nil || lookColor(.mouth) != nil {
+            drawLookNoseAndMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, yawning: physics.yawnLevel > 0.15)
+        }
+
         // 2. 3D-Projected Whiskers (outer-side whiskers poke out past silhouette when turning!)
         drawWhiskers3D(in: ctx, yawRad: yawRad, pitchRad: pitchRad, physics: physics, coat: coat)
 
+        ctx.restoreGState()
+    }
+
+    /// A small nose on the face below the eyes, and an "ω" mouth under it (hidden while yawning). Head-local.
+    private static func drawLookNoseAndMouth(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat, yawning: Bool) {
+        func at(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> CGPoint { projectHead3D(x: x, y: y, z: z, yawRad: yawRad, pitchRad: pitchRad).pt }
+        ctx.saveGState()
+        if let nose = lookColor(.nose) {
+            let n = at(0, 8.2, 29)
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: n.x - 2.6, y: n.y - 1.2))
+            path.addQuadCurve(to: CGPoint(x: n.x + 2.6, y: n.y - 1.2), control: CGPoint(x: n.x, y: n.y - 1.8))
+            path.addQuadCurve(to: CGPoint(x: n.x, y: n.y + 1.7), control: CGPoint(x: n.x + 2.0, y: n.y + 0.7))
+            path.addQuadCurve(to: CGPoint(x: n.x - 2.6, y: n.y - 1.2), control: CGPoint(x: n.x - 2.0, y: n.y + 0.7))
+            path.closeSubpath()
+            ctx.setFillColor(nose.cgColor)
+            ctx.addPath(path)
+            ctx.fillPath()
+        }
+        if let mouth = lookColor(.mouth), !yawning {
+            let l = at(-4.4, 12.4, 28.4), m = at(0, 11.2, 28.8), r = at(4.4, 12.4, 28.4)
+            ctx.setStrokeColor(mouth.cgColor)
+            ctx.setLineWidth(1.1)
+            ctx.setLineCap(.round)
+            ctx.move(to: l)
+            ctx.addQuadCurve(to: m, control: CGPoint(x: (l.x + m.x) * 0.5, y: l.y + 1.7))
+            ctx.addQuadCurve(to: r, control: CGPoint(x: (m.x + r.x) * 0.5, y: r.y + 1.7))
+            ctx.strokePath()
+        }
         ctx.restoreGState()
     }
 
@@ -1170,6 +1310,13 @@ enum CatRenderer {
         ctx.setFillColor(earTailColor(coat).cgColor)
         ctx.addPath(ear)
         ctx.fillPath()
+        let part: LookPart = isLeft ? .leftEar : .rightEar
+        if let look = drawingLook, look.has(part) {
+            ctx.addPath(ear)
+            ctx.clip()
+            look.drawRigid(part, in: ctx, transform: LookPaint.transform(from: LookPaint.restEar(isLeft: isLeft),
+                                                                         to: (innerBase3D, outerBase3D, tip3D)))
+        }
         ctx.restoreGState()
     }
 
@@ -1183,7 +1330,7 @@ enum CatRenderer {
         coat: CatCoatTheme
     ) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
-        let eyeColor = eyeTheme.primaryColor
+        let eyeColor = lookColor(.eyes) ?? eyeTheme.primaryColor
 
         // Eye sits on the front surface of the 3D head sphere at (±17.5, -2.0, +28.0)
         let proj = projectHead3D(x: sign * 17.2, y: -2.0, z: 27.5, yawRad: yawRad, pitchRad: pitchRad)
@@ -1315,7 +1462,7 @@ enum CatRenderer {
         let pupilRect = CGRect(x: px - pupilW * 0.5, y: py - pupilH * 0.5, width: pupilW, height: pupilH)
         // Photo-sampled hazel: #DAB257 outside, a narrow #8D9180 ring by the pupil.
         // Paint inside the existing lid clip and follow the animated pupil position/size.
-        if eyeTheme == .referenceHazel {
+        if eyeTheme == .referenceHazel && lookColor(.eyes) == nil {
             for i in 0...24 {
                 let t = CGFloat(i) / 24
                 let mix = t * t * (3 - 2 * t)
@@ -1354,7 +1501,8 @@ enum CatRenderer {
     ) {
         let wiggle = sin(physics.time * 4.5) * (max(physics.petHeadIntensity, physics.petBodyIntensity) * 1.2)
         ctx.saveGState()
-        let wColor = (coat == .siamese) ? siameseWhisker : (patterned(coat) ? rgb(0x8D8170) : whiskerColor).withAlphaComponent(0.68)
+        let wColor = lookColor(.whiskers)
+            ?? ((coat == .siamese) ? siameseWhisker : (patterned(coat) ? rgb(0x8D8170) : whiskerColor).withAlphaComponent(0.68))
         ctx.setStrokeColor(wColor.cgColor)
         ctx.setLineWidth(1.0)
         ctx.setLineCap(.round)
@@ -1446,7 +1594,8 @@ enum CatRenderer {
                 outlineAlpha: 0.78,
                 coat: coat,
                 coverOutline: cover,
-                palm: physics.swattingLeftPaw == true ? CatPhysics.smoothstep(8, 30, lDist) : 0
+                palm: physics.swattingLeftPaw == true ? CatPhysics.smoothstep(8, 30, lDist) : 0,
+                look: (front: .leftArmFront, back: .leftArmBack, innerIsLeftEdge: false)
             )
         }
 
@@ -1477,7 +1626,8 @@ enum CatRenderer {
                 coat: coat,
                 coverOutline: cover,
                 palm: max(CatPhysics.smoothstep(0.35, 0.85, raised),
-                          physics.swattingLeftPaw == false ? CatPhysics.smoothstep(8, 30, rDist) : 0)
+                          physics.swattingLeftPaw == false ? CatPhysics.smoothstep(8, 30, rDist) : 0),
+                look: (front: .rightArmFront, back: .rightArmBack, innerIsLeftEdge: true)
             )
         }
     }
@@ -1535,7 +1685,21 @@ enum CatRenderer {
         ctx.setFillColor(pawFill.cgColor)
         ctx.fillEllipse(in: pawRect)
 
-        let lineColor = (coat == .siamese) ? siameseOutline.withAlphaComponent(0.62) : creaseColor(coat)
+        // A look's paint on the sitting leg (its fur side): the grid runs from the top of the leg to the bottom of
+        // the paw, across from the inner edge (toward the cat's middle) to the outer edge.
+        let part: LookPart = isLeft ? .leftArmFront : .rightArmFront
+        if let look = drawingLook, look.has(part) {
+            let legRect = CGRect(x: bottom.x - 7.5, y: top.y, width: 15.0, height: bottom.y - top.y + 1.0)
+            let innerX = isLeft ? legRect.maxX : legRect.minX, outerX = isLeft ? legRect.minX : legRect.maxX
+            let grid = LimbGrid(inner: [CGPoint(x: innerX, y: top.y), CGPoint(x: innerX, y: pawRect.maxY)],
+                                outer: [CGPoint(x: outerX, y: top.y), CGPoint(x: outerX, y: pawRect.maxY)], tipLength: 0)
+            ctx.saveGState()
+            clipToLimb(ctx, outline: CGPath(roundedRect: legRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil), paw: pawRect)
+            look.drawBending(part, in: ctx, grid: grid)
+            ctx.restoreGState()
+        }
+
+        let lineColor = (coat == .siamese) ? siameseLine(0.62) : creaseColor(coat)
         ctx.setStrokeColor(lineColor.cgColor)
         ctx.setLineWidth(1.45)
         ctx.setLineCap(.round)
@@ -1581,7 +1745,8 @@ enum CatRenderer {
         outlineAlpha: CGFloat,
         coat: CatCoatTheme,
         coverOutline: CGFloat = 0,
-        palm: CGFloat = 0
+        palm: CGFloat = 0,
+        look lookParts: (front: LookPart, back: LookPart, innerIsLeftEdge: Bool)? = nil
     ) {
         let steps = 14
         var leftEdge: [CGPoint] = []
@@ -1613,6 +1778,19 @@ enum CatRenderer {
         let pawR = endWidth * 0.58
         let pawRect = CGRect(x: end.x - pawR, y: end.y - pawR * 0.85, width: pawR * 2, height: pawR * 1.7)
 
+        // A look's paint on this leg: the fur side, or the pad side while it waves or swats.
+        func paintLook() {
+            guard let parts = lookParts, let look = drawingLook else { return }
+            let part = palm > 0.5 ? parts.back : parts.front
+            guard look.has(part) else { return }
+            let grid = LimbGrid(inner: parts.innerIsLeftEdge ? leftEdge : rightEdge,
+                                outer: parts.innerIsLeftEdge ? rightEdge : leftEdge, tipLength: pawR)
+            ctx.saveGState()
+            if look.needsClip[part] == true { clipToLimb(ctx, outline: limbPath, paw: pawRect) }
+            look.drawBending(part, in: ctx, grid: grid)
+            ctx.restoreGState()
+        }
+
         ctx.saveGState()
         if coat != .siamese {
             ctx.setFillColor(limbColor(coat).cgColor)
@@ -1639,6 +1817,7 @@ enum CatRenderer {
                 ctx.setFillColor(pawColor(coat).cgColor); ctx.addPath(cuff); ctx.fillPath()
                 ctx.fillEllipse(in: pawRect)
             }
+            paintLook()
         } else {
             // Siamese chocolate-dipped socks gradient along the limb!
             // Starts transparent at shoulder (0.0) so it melts 100% seamlessly into the creamy chest!
@@ -1647,8 +1826,8 @@ enum CatRenderer {
             ctx.clip()
             let cs = CGColorSpaceCreateDeviceRGB()
             let colors = [
-                siameseCream.withAlphaComponent(0.0).cgColor,
-                siameseCream.cgColor,
+                siameseBody().withAlphaComponent(0.0).cgColor,
+                siameseBody().cgColor,
                 siameseMocha.cgColor,
                 siamesePoint.cgColor
             ] as CFArray
@@ -1660,9 +1839,10 @@ enum CatRenderer {
             // Solid rich espresso-chocolate rounded paw tip (no winding-rule overlap artifacts!)
             ctx.setFillColor(siamesePoint.cgColor)
             ctx.fillEllipse(in: pawRect)
+            paintLook()
 
             // Clean outer edge outline on Siamese arm (fading in below shoulder) so it reads crisply over light backgrounds
-            ctx.setStrokeColor(siameseOutline.withAlphaComponent(0.72).cgColor)
+            ctx.setStrokeColor(siameseLine(0.72).cgColor)
             ctx.setLineWidth(1.25)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -1738,7 +1918,7 @@ enum CatRenderer {
         let highlightEdge = outlineOnLeftSide ? leftEdge : rightEdge
         if highlightEdge.count > 6 {
             let strokeColor = (coat == .siamese)
-                ? siameseOutline.withAlphaComponent(outlineAlpha * 0.78)
+                ? siameseLine(outlineAlpha * 0.78)
                 : creaseColor(coat).withAlphaComponent(outlineAlpha * 0.9)
             ctx.setStrokeColor(strokeColor.cgColor)
             ctx.setLineWidth(1.35)
@@ -1756,7 +1936,7 @@ enum CatRenderer {
         // Covering its eyes: the raised forearm and paw are in front of the face, so outline them (in the
         // coat's leg-line color) and add two toe lines, or a black paw would vanish against a black face.
         if coverOutline > 0.01 {
-            let line = (coat == .siamese ? siameseOutline : creaseColor(coat))
+            let line = (coat == .siamese ? siameseLine() : creaseColor(coat))
             ctx.setStrokeColor(line.withAlphaComponent(line.alphaComponent * min(1, coverOutline * 1.4)).cgColor)
             ctx.setLineWidth(1.4)
             ctx.setLineCap(.round)

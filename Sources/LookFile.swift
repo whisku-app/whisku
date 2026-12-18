@@ -402,6 +402,10 @@ enum LookCheck {
 
     static func number(_ x: Double) -> String { String(format: "%g", x) }
 
+    /// Keys starting with "_" are comments. Checked on the first byte: Swift's hasPrefix compares whole characters,
+    /// so "_" followed by a combining mark wouldn't count (it does on Windows).
+    static func isComment(_ key: String) -> Bool { key.utf8.first == UInt8(ascii: "_") }
+
     // MARK: Drawn points and area (exact integers, so every checker counts the same)
 
     /// A coordinate in hundredths of a grid unit, rounded half away from zero.
@@ -468,21 +472,27 @@ enum LookCheck {
 
     // MARK: Reading
 
-    /// Reads and checks a file. The size is checked before reading, so a huge file is never loaded.
+    /// Reads and checks a file. The size of the opened file (a link's target) is checked before reading, so a huge
+    /// file is never loaded; only regular files are read (not folders or pipes).
     static func read(path: String) -> (look: Look?, problems: [LookProblem]) {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue,
-              let attributes = try? FileManager.default.attributesOfItem(atPath: path),
-              let size = (attributes[.size] as? NSNumber)?.intValue else {
-            return (nil, [LookProblem(level: .error, code: "file", path: "", detail: "can't read the file")])
+        let cantRead = (nil as Look?, [LookProblem(level: .error, code: "file", path: "", detail: "can't read the file")])
+        let fd = open(path, O_RDONLY | O_NONBLOCK)
+        guard fd >= 0 else { return cantRead }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return cantRead }
+        let size = Int(info.st_size)
+        if size > maxFileBytes { return (nil, [tooBig(size)]) }
+        var bytes = [UInt8](repeating: 0, count: maxFileBytes + 1)   // one more, in case it grew since fstat
+        var count = 0
+        while count < bytes.count {
+            let n = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress! + count, $0.count - count) }
+            if n < 0 { return cantRead }
+            if n == 0 { break }
+            count += n
         }
-        if size > maxFileBytes {
-            return (nil, [tooBig(size)])
-        }
-        guard let data = FileManager.default.contents(atPath: path) else {
-            return (nil, [LookProblem(level: .error, code: "file", path: "", detail: "can't read the file")])
-        }
-        return check([UInt8](data))
+        if count > maxFileBytes { return (nil, [tooBig(max(size, count))]) }   // it grew while being read
+        return check(Array(bytes[0..<count]))
     }
 
     static func tooBig(_ size: Int) -> LookProblem {
@@ -576,7 +586,7 @@ enum LookCheck {
             var colors: [LookColorKey: LookColor] = [:]
             if let v = member(root, "colors") {
                 if case .object(let items) = v {
-                    for (key, value) in items where !key.hasPrefix("_") {
+                    for (key, value) in items where !isComment(key) {
                         let path = "colors." + shown(key)
                         guard let k = LookColorKey(rawValue: key) else {
                             warning("unknown-key", path, "not a color, ignored (colors are fur, nose, mouth, whiskers, outline, pads, eyes)")
@@ -593,7 +603,7 @@ enum LookCheck {
             var parts: [LookPart: [LookShape]] = [:]
             if let v = member(root, "parts") {
                 if case .object(let items) = v {
-                    for (key, value) in items where !key.hasPrefix("_") {
+                    for (key, value) in items where !isComment(key) {
                         let path = "parts." + shown(key)
                         guard let part = LookPart(rawValue: key) else {
                             warning("unknown-part", path, "not a part, ignored (parts are \(partList))")
@@ -634,7 +644,7 @@ enum LookCheck {
 
             // anything else
             let known: Set<String> = ["whiskuLook", "name", "base", "colors", "parts", "shape"]
-            for (key, _) in root where !key.hasPrefix("_") && !known.contains(key) {
+            for (key, _) in root where !isComment(key) && !known.contains(key) {
                 warning("unknown-key", shown(key), "not a look key, ignored (keys are whiskuLook, name, base, colors, parts)")
             }
 
@@ -773,7 +783,7 @@ enum LookCheck {
             }
 
             let shapeKeys: Set<String> = ["fill", "stroke", "width", "points", "holes", "smooth"]
-            for (key, _) in members where !key.hasPrefix("_") && !shapeKeys.contains(key) {
+            for (key, _) in members where !isComment(key) && !shapeKeys.contains(key) {
                 warning("unknown-key", path + "." + shown(key),
                         "not a shape key, ignored (shape keys are fill, stroke, width, points, holes, smooth)")
             }
@@ -786,7 +796,7 @@ enum LookCheck {
 
     // MARK: - Command line
 
-    private static func printProblems(_ problems: [LookProblem]) {
+    static func printProblems(_ problems: [LookProblem]) {
         let ordered = problems.filter { $0.level == .error } + problems.filter { $0.level == .warning }
             + problems.filter { $0.level == .note }
         for p in ordered.prefix(100) { print(p.line) }
@@ -851,6 +861,15 @@ enum LookCheck {
             let errors = Set(problems.filter { $0.level == .error }.map(\.code))
             let warnings = Set(problems.filter { $0.level == .warning }.map(\.code))
             let got = "errors [\(errors.sorted().joined(separator: ","))] warnings [\(warnings.sorted().joined(separator: ","))]"
+            // The drawing code cuts shapes into exactly as many points as the limits count.
+            if let look {
+                let paint = LookPaint(look)
+                for (part, shapes) in look.parts {
+                    let counted = shapes.reduce(0) { $0 + drawnPoints($1, in: part) }
+                    let cut = paint.pieces[part]?.reduce(0) { $0 + $1.rings.reduce(0) { $0 + $1.count } } ?? 0
+                    if cut != counted { expect(false, "\(file): \(part.rawValue) is drawn with \(cut) points, the check counts \(counted)") }
+                }
+            }
             switch kind {
             case "ok": expect(look != nil && errors.isEmpty && warnings.isEmpty, "\(file): loads cleanly (\(got))")
             case "bad": expect(look == nil && errors == expected, "\(file): refused with \(fields[2]) (\(got))")

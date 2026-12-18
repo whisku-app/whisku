@@ -127,3 +127,19 @@ for pose in 1...8 {
  for channel in 0..<4 {precondition(abs(Int(buffer[offset+channel])-Int(ginger[channel])) <= 2,"Orange-white rear head exposed in pose \(pose)")}
 }
 print("PASS: orange-white rear head remains orange through left/right, pitch and roll poses")
+// A look that paints nothing (or only repeats the base cat) draws exactly the base cat, in every action.
+var lookFrames = 0
+for (base, coat, eye) in [(LookBase.black, CatCoatTheme.classicBlack, EyeColorTheme.neonChartreuse), (.siamese, .siamese, .siameseBlue),
+                          (.shorthair, .shorthair, .referenceHazel), (.orangeWhite, .orangeWhite, .warmAmber)] {
+ let empty = Look(name: "Empty", base: base, colors: [:], parts: [:])
+ for state in [0, 1, 3, 4, 8] {
+  CurrentRenderer.activeLook = nil
+  let plain = pixels(frame(coat, eye, state))
+  CurrentRenderer.activeLook = LookPaint(empty)
+  let worn = pixels(frame(.classicBlack, eye, state))   // the look's base wins over the coat setting
+  CurrentRenderer.activeLook = nil
+  precondition(plain == worn, "An empty look changed the cat: \(base), action \(state)")
+  lookFrames += 1
+ }
+}
+print("PASS: an empty look draws exactly its base cat (\(lookFrames) frames, four bases)")
