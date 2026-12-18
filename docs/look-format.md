@@ -50,8 +50,8 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 - Left and right are as you look at the cat. Front is the fur side, Back the pad side.
 - Each part has its own grid, 0–100 on both axes, that moves with it. The grids of the legs and the tail bend with
   them. Ears and legs are mirrored left and right, so the same numbers paint a matching pair.
-- No pose shows `back`, `leftHindBack` or `rightHindBack` yet; paint on them is kept for later poses. Of
-  `leftHindFront`, only the tucked left hind paw shows for now (its color: see below).
+- No pose shows `back`, `leftHindFront`, `leftHindBack` or `rightHindBack` yet; paint on them is kept for later poses.
+  `rightHindFront` shows when the cat presses a key with its hind foot.
 
 ### Where each grid sits
 
@@ -63,12 +63,14 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 | arms and hind legs | along the leg, from the shoulder or hip to the tip of the paw | across, from the inner edge (toward the cat's middle) to the outer edge |
 | `tail` | along the tail, from its base to the very tip | across, from its upper edge to its lower edge (as it rests) |
 
-- The head paint lies on the face and turns with it; it's drawn over the belly paint where they meet under the chin.
+- The head paint lies on the head's rounded front: it reaches the edge of the face however the head turns, and paint
+  near the eyes moves with them. It's drawn over the belly paint where they meet under the chin.
 - The ear grid is a slanted square that moves with the ear (base along the bottom, the tip at the top middle); paint
   outside the ear is cut off.
 - Leg and tail grids bend with them, measured by length along the middle, so a white sock from `u` 74 to 100 covers
   the paw at any pose. Paint past either end goes on straight and is cut off at the outline.
-- The tucked hind paws (while sitting) take the color painted at `[97, 50]` on that hind leg's fur side.
+- The tucked hind paws (while sitting) belong to the belly: its paint shows on them, at about `u` 16–33 (left) and
+  67–84 (right), `v` 86–100.
 
 ## Shapes
 
@@ -91,9 +93,9 @@ Each part may have only so much paint, so a look costs about as much to draw as 
 
 - **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
   holes included, added up.
-- **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on a leg or the
-  tail are cut into pieces of at most 3 cat units, so a long edge counts as several points. Straight edges of filled
-  shapes on the head, belly, back and ears count once.
+- **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on the head, a
+  leg or the tail are cut into pieces of at most 3 cat units (those bend or wrap around the head), so a long edge
+  counts as several points. Straight edges of filled shapes on the belly, back and ears count once.
 - **Strokes count 6 times:** lines are much slower to draw than filled shapes, so each drawn point of a stroke counts
   as 6. For stripes, a thin filled shape is cheaper than a stroke.
 - A file over a limit is refused, with every problem listed. `--look-check` prints each part's numbers.
@@ -111,7 +113,7 @@ Every checker counts the same way, with whole numbers:
    pieces: the smallest `k ≥ 1` with `(30000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.
 4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
    first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges of fills, `"smooth":
-   false`, on the head, belly, back and ears), a ring counts its own points. A shape's drawn points are those of all its rings; a stroke's
+   false`, on the belly, back and ears), a ring counts its own points. A shape's drawn points are those of all its rings; a stroke's
    count 6 times toward the part's limit.
 5. The area of a ring is half of `|Σ (c(pᵢ.u) × c(pᵢ₊₁.v) − c(pᵢ₊₁.u) × c(pᵢ.v))|`, in 1/10,000 grid units²; strokes
    have no area.

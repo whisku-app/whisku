@@ -4,9 +4,10 @@ import CoreGraphics
 // MARK: - A look, ready to draw
 //
 // Every shape is cut into points once, when the look is loaded, exactly as `LookCheck.drawnPoints` counts them
-// (pieces of at most 3 cat units for smooth curves, and for every edge on legs and the tail). Drawing then only
-// moves points: the head, belly and ears with one affine transform each, legs and the tail point by point along
-// their bent shape. No pictures are cached (the architecture agent measured vectors as cheaper on the Mac).
+// (pieces of at most 3 cat units for smooth curves, and for every edge on the head, legs and the tail). Drawing then
+// only moves points: the belly and ears with one affine transform each, the head point by point around its rounded
+// front, legs and the tail point by point along their bent shape. No pictures are cached (the architecture agent
+// measured vectors as cheaper on the Mac).
 // windows/src/LookPaint.hpp does the same for the Windows app; docs/look-format.md has the rules.
 
 final class LookPaint {
@@ -15,17 +16,17 @@ final class LookPaint {
         var isStroke: Bool
         var width: CGFloat         // strokes: cat units
         var color: CGColor
-        var path: CGPath?          // head, belly, back and ears: the whole piece, in the part's rest cat units
+        var path: CGPath?          // belly, back and ears: the whole piece, in the part's rest cat units
     }
 
     let look: Look
     let coat: CatCoatTheme
-    /// Head, belly, back, ears: points in the part's rest cat units (see `restPoint`). Legs and tail: grid units.
+    /// Belly, back, ears: points in the part's rest cat units (see `restPoint`). Head, legs and tail: grid units.
     private(set) var pieces: [LookPart: [Piece]] = [:]
     /// Legs and tail: true when some paint could fall outside the drawn part, so it has to be clipped.
     private(set) var needsClip: [LookPart: Bool] = [:]
-    /// The tucked hind paws (sitting): the color painted at the tip of each hind leg's fur side, if any.
-    private(set) var hindPawColor: (left: CGColor?, right: CGColor?) = (nil, nil)
+    /// The belly pieces that reach the tucked hind paws (sitting), which show the belly's paint.
+    private(set) var pawPieces: [Piece] = []
     /// The look's colors (fur, nose, mouth, whiskers, outline, pads, eyes).
     let colors: [LookColorKey: NSColor]
 
@@ -45,7 +46,7 @@ final class LookPaint {
             var clip = false
             for shape in shapes {
                 let isFill = shape.paint == .fill
-                let split = shape.smooth || part.kind == .bending || !isFill   // as LookCheck.drawnPoints counts
+                let split = shape.smooth || part.cutsEveryEdge || !isFill   // as LookCheck.drawnPoints counts
                 var rings = [LookPaint.flatten(shape.points, closed: isFill, smooth: shape.smooth, split: split, size: part.restSize)]
                 for hole in shape.holes {
                     rings.append(LookPaint.flatten(hole, closed: true, smooth: shape.smooth, split: split, size: part.restSize))
@@ -59,7 +60,7 @@ final class LookPaint {
                     // round paw begins), so it needs no clip.
                     let uMax: CGFloat = part == .tail ? 90 : 70   // the tail's round tip begins past about 90
                     if piece.rings.joined().contains(where: { $0.x < 0 || $0.x > uMax || $0.y < 0 || $0.y > 100 }) { clip = true }
-                } else {
+                } else if part != .head {   // the head's points move one by one (drawMapped)
                     piece.rings = piece.rings.map { $0.map { LookPaint.restPoint(part, $0) } }
                     let path = CGMutablePath()
                     for ring in piece.rings {
@@ -73,31 +74,30 @@ final class LookPaint {
             pieces[part] = list
             needsClip[part] = clip
         }
-        hindPawColor = (paintColor(at: CGPoint(x: 97, y: 50), in: .leftHindFront),
-                        paintColor(at: CGPoint(x: 97, y: 50), in: .rightHindFront))
+        let paws = [LookPaint.tuckedPaws.left, LookPaint.tuckedPaws.right]
+        pawPieces = (pieces[.belly] ?? []).filter { piece in
+            guard let box = piece.path?.boundingBoxOfPath.insetBy(dx: -piece.width / 2, dy: -piece.width / 2) else { return false }
+            return paws.contains { $0.intersects(box) }
+        }
+    }
+
+    /// The tucked hind paws, body-local (CatRenderer draws them here). Part of the look format: they show the belly's
+    /// paint.
+    static let tuckedPaws = (left: CGRect(x: -35, y: 3, width: 17, height: 11), right: CGRect(x: 18, y: 3, width: 17, height: 11))
+
+    /// How much a head-local point of the head paint turns with the head: 1 in the middle of the face (it moves
+    /// exactly like the eyes), easing to 0 at the edge, where the face's outline hardly moves as the head turns. So
+    /// paint reaches the outline at every turn and follows the eyes, and nothing folds over itself (checked for every
+    /// turn the cat makes).
+    static func headTurn(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+        let t = min(1, max(0, (1 - sqrt(pow(x / 46, 2) + pow(y / 40, 2))) / 0.45))
+        return t * t * (3 - 2 * t)
     }
 
     func has(_ part: LookPart) -> Bool { pieces[part] != nil }
 
     static func cgColor(_ c: LookColor) -> CGColor {
         CGColor(srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: CGFloat(c.a) / 255)
-    }
-
-    /// The color of the topmost fill covering a point of a leg's grid (even-odd, holes included).
-    private func paintColor(at p: CGPoint, in part: LookPart) -> CGColor? {
-        for piece in (pieces[part] ?? []).reversed() where !piece.isStroke {
-            var inside = false
-            for ring in piece.rings where ring.count > 2 {
-                var j = ring.count - 1
-                for i in 0..<ring.count {
-                    let a = ring[i], b = ring[j]
-                    if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { inside.toggle() }
-                    j = i
-                }
-            }
-            if inside { return piece.color }
-        }
-        return nil
     }
 
     // MARK: Cutting shapes into points
@@ -167,48 +167,49 @@ final class LookPaint {
 
     // MARK: Drawing
 
-    /// Head, belly, back or an ear: the prepared paths under one transform (rest cat units → canvas).
+    /// Belly, back or an ear: the prepared paths under one transform (rest cat units → canvas).
     func drawRigid(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform) {
         guard let list = pieces[part] else { return }
         ctx.saveGState()
         ctx.concatenate(transform)
-        for piece in list {
-            guard let path = piece.path else { continue }
-            ctx.addPath(path)
-            if piece.isStroke {
-                ctx.setStrokeColor(piece.color)
-                ctx.setLineWidth(piece.width)
-                ctx.setLineCap(.round)
-                ctx.setLineJoin(.round)
-                ctx.strokePath()
-            } else {
-                ctx.setFillColor(piece.color)
-                ctx.fillPath(using: .evenOdd)
-            }
-        }
+        for piece in list { if let path = piece.path { paint(piece, path: path, in: ctx) } }
         ctx.restoreGState()
+    }
+
+    private func paint(_ piece: Piece, path: CGPath, in ctx: CGContext) {
+        ctx.addPath(path)
+        if piece.isStroke {
+            ctx.setStrokeColor(piece.color)
+            ctx.setLineWidth(piece.width)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        } else {
+            ctx.setFillColor(piece.color)
+            ctx.fillPath(using: .evenOdd)
+        }
     }
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.
     func drawBending(_ part: LookPart, in ctx: CGContext, grid: LimbGrid) {
+        drawMapped(part, in: ctx) { grid.map($0) }
+    }
+
+    /// The belly's paint on the tucked hind paws (the caller has moved to body-local space and clipped to the paws).
+    func drawPawPaint(in ctx: CGContext) {
+        for piece in pawPieces { if let path = piece.path { paint(piece, path: path, in: ctx) } }
+    }
+
+    /// The head, a leg or the tail: every grid point moved by `map` (canvas points), this frame.
+    func drawMapped(_ part: LookPart, in ctx: CGContext, map: (CGPoint) -> CGPoint) {
         guard let list = pieces[part] else { return }
         for piece in list {
             let path = CGMutablePath()
             for ring in piece.rings {
-                path.addLines(between: ring.map { grid.map($0) })
+                path.addLines(between: ring.map(map))
                 if !piece.isStroke { path.closeSubpath() }
             }
-            ctx.addPath(path)
-            if piece.isStroke {
-                ctx.setStrokeColor(piece.color)
-                ctx.setLineWidth(piece.width)
-                ctx.setLineCap(.round)
-                ctx.setLineJoin(.round)
-                ctx.strokePath()
-            } else {
-                ctx.setFillColor(piece.color)
-                ctx.fillPath(using: .evenOdd)
-            }
+            paint(piece, path: path, in: ctx)
         }
     }
 }

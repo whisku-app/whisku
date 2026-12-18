@@ -39,8 +39,8 @@ enum LookPart: String, CaseIterable {
     case leftHindFront, leftHindBack, rightHindFront, rightHindBack
     case tail
 
-    /// No pose shows these yet; files may paint them for later poses.
-    var shownToday: Bool { self != .back && self != .leftHindBack && self != .rightHindBack }
+    /// No pose shows these yet; files may paint them for later poses. (The tucked hind paws show the belly's paint.)
+    var shownToday: Bool { self != .back && self != .leftHindFront && self != .leftHindBack && self != .rightHindBack }
 
     /// Surfaces (head, belly, back) and ears move as a whole; legs and the tail bend.
     enum Kind { case surface, ear, bending }
@@ -55,6 +55,8 @@ enum LookPart: String, CaseIterable {
     /// Limits from the speed checks (M1 and Windows CI: a look never costs much more than the silver tabby). Windows
     /// pays per filled shape, so shapes are few; one shape may hold many spots of its color.
     var maxShapes: Int { kind == .surface ? 6 : 3 }
+    /// Legs and the tail bend, and head paint wraps around the head: every edge is drawn in short pieces.
+    var cutsEveryEdge: Bool { kind == .bending || self == .head }
     var maxDrawnPoints: Int { kind == .surface ? 300 : kind == .ear ? 40 : 100 }
 
     /// The part's size at rest in cat units, for the whole 0–100 grid (u, v). Used to count drawn points, so it
@@ -423,8 +425,8 @@ enum LookCheck {
         return k
     }
 
-    /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on legs and the tail are
-    /// split into pieces of at most 3 cat units; straight edges of fills on the head, belly, back and ears stay one
+    /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the head, legs and the tail
+    /// are split into pieces of at most 3 cat units; straight edges of fills on the belly, back and ears stay one
     /// piece (a stroke costs by its length, a fill doesn't).
     static func drawnPoints(_ ring: [LookPoint], closed: Bool, split: Bool, size: (u: Int64, v: Int64)) -> Int {
         let n = ring.count
@@ -439,7 +441,7 @@ enum LookCheck {
 
     static func drawnPoints(_ shape: LookShape, in part: LookPart) -> Int {
         let isFill = shape.paint == .fill
-        let split = shape.smooth || part.kind == .bending || !isFill
+        let split = shape.smooth || part.cutsEveryEdge || !isFill
         return drawnPoints(shape.points, closed: isFill, split: split, size: part.restSize)
             + shape.holes.reduce(0) { $0 + drawnPoints($1, closed: true, split: split, size: part.restSize) }
     }

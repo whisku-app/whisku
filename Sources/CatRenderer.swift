@@ -998,12 +998,18 @@ enum CatRenderer {
         ctx.translateBy(x: seatX, y: seatY)
         ctx.rotate(by: bTilt)
         ctx.scaleBy(x: sx, y: sy)
-        // A look's hind-leg paint at the paw tip colors these toes (left and right as you look).
-        ctx.setFillColor(drawingLook?.hindPawColor.left ?? pawColor(coat).cgColor)
-        ctx.fillEllipse(in: CGRect(x: -35, y: 3, width: 17, height: 11))
-        if physics.hindFootActive.value < 0.35 {
-            ctx.setFillColor(drawingLook?.hindPawColor.right ?? pawColor(coat).cgColor)
-            ctx.fillEllipse(in: CGRect(x: 18, y: 3, width: 17, height: 11))
+        let paws = LookPaint.tuckedPaws, rightPawTucked = physics.hindFootActive.value < 0.35
+        ctx.setFillColor(pawColor(coat).cgColor)
+        ctx.fillEllipse(in: paws.left)
+        if rightPawTucked { ctx.fillEllipse(in: paws.right) }
+        // A look's belly paint goes on over the toes too (this space is the belly's own).
+        if let look = drawingLook, !look.pawPieces.isEmpty {
+            ctx.saveGState()
+            ctx.addEllipse(in: paws.left)
+            if rightPawTucked { ctx.addEllipse(in: paws.right) }
+            ctx.clip()
+            look.drawPawPaint(in: ctx)
+            ctx.restoreGState()
         }
 
         // Subtle bottom rim highlights on tucked haunches
@@ -1037,8 +1043,9 @@ enum CatRenderer {
         return CGPoint(x: seatX + p.x*sx*c - p.y*sy*s,
                        y: seatY + p.x*sx*s + p.y*sy*c)
     }
-    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, the
-    /// head paint lies on a plane in front of the face that turns and tilts with the head: both are affine.
+    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body (affine);
+    /// the head paint turns with the head like the eyes in the middle of the face and stays with the outline at its
+    /// edge (LookPaint.headTurn), and tilts with it.
     private static func drawLookBody(_ look: LookPaint, in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
                                      head: CGPoint, physics: CatPhysics) {
         if look.has(.belly) {
@@ -1050,12 +1057,12 @@ enum CatRenderer {
         if look.has(.head) {
             let yaw = physics.headYaw.value * 0.50, pitch = physics.headPitch.value * 0.36
             let c = cos(physics.headTilt.value), s = sin(physics.headTilt.value)
-            func onHead(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                let p = projectHead3D(x: x, y: y, z: 27.5, yawRad: yaw, pitchRad: pitch).pt
+            look.drawMapped(.head, in: ctx) { g in
+                let x = -52 + g.x * 1.04, y = -46 + g.y * 0.86
+                let q = projectHead3D(x: x, y: y, z: 27.5, yawRad: yaw, pitchRad: pitch).pt, w = LookPaint.headTurn(x, y)
+                let p = CGPoint(x: x + (q.x - x) * w, y: y + (q.y - y) * w)
                 return CGPoint(x: head.x + p.x * c - p.y * s, y: head.y + p.x * s + p.y * c)
             }
-            look.drawRigid(.head, in: ctx, transform: LookPaint.transform(
-                from: (.zero, CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1)), to: (onHead(0, 0), onHead(1, 0), onHead(0, 1))))
         }
     }
 

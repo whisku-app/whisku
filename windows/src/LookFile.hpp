@@ -39,7 +39,9 @@ inline const char* partName(Part p) {
 }
 
 /// No pose shows these yet; files may paint them for later poses.
-inline bool shownToday(Part p) { return p != Part::Back && p != Part::LeftHindBack && p != Part::RightHindBack; }
+inline bool shownToday(Part p) {   // the tucked hind paws show the belly's paint
+    return p != Part::Back && p != Part::LeftHindFront && p != Part::LeftHindBack && p != Part::RightHindBack;
+}
 
 /// Surfaces (head, belly, back) and ears move as a whole; legs and the tail bend.
 enum class Kind { Surface, Ear, Bending };
@@ -162,8 +164,11 @@ inline int64_t pieces(int64_t du, int64_t dv, RestSize size) {
     return k;
 }
 
-/// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on legs and the tail are split
-/// into pieces of at most 3 cat units; straight edges of fills on the head, belly, back and ears stay one piece (a
+/// Legs and the tail bend, and head paint wraps around the head: every edge is drawn in short pieces.
+inline bool cutsEveryEdge(Part p) { return kind(p) == Kind::Bending || p == Part::Head; }
+
+/// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the head, legs and the tail are
+/// split into pieces of at most 3 cat units; straight edges of fills on the belly, back and ears stay one piece (a
 /// stroke costs by its length, a fill doesn't).
 inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size) {
     const size_t n = ring.size();
@@ -178,7 +183,7 @@ inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool spli
 }
 
 inline size_t drawnPoints(const Shape& shape, Part part) {
-    const bool split = shape.smooth || kind(part) == Kind::Bending || shape.stroke;
+    const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
     size_t n = drawnPoints(shape.points, !shape.stroke, split, restSize(part));
     for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part));
     return n;
@@ -216,7 +221,7 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
 
 /// A shape's rings (a fill's outline and holes, or a stroke's line) cut into the points they're drawn with.
 inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part) {
-    const bool split = shape.smooth || kind(part) == Kind::Bending || shape.stroke;
+    const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
     std::vector<std::vector<Point>> rings;
     rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part)));
     for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part)));

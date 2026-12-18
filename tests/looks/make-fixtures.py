@@ -52,7 +52,8 @@ def ring_points(ring, closed, split, size):
 
 
 def drawn(shape, part):
-    split = shape.get("smooth", True) or (part not in SURFACE and part not in EAR) or "stroke" in shape
+    # Head paint wraps around the head, so its edges are cut like a leg's; belly, back and ears keep straight edges whole.
+    split = shape.get("smooth", True) or part == "head" or (part not in SURFACE and part not in EAR) or "stroke" in shape
     fill = "fill" in shape
     return (ring_points(shape["points"], fill, split, rest(part))
             + sum(ring_points(h, True, split, rest(part)) for h in shape.get("holes", [])))
@@ -183,8 +184,8 @@ TINY_QUAD = rect(1, 2, 1, 2)                                                    
 TINY_PENTA = {"fill": "#000000", "smooth": False, "points": [[1, 1], [2, 1], [2.5, 1.5], [2, 2], [1, 2]]}  # 5
 
 
-def bending_fills(part, target):
-    """Straight fills drawn with exactly `target` points on a leg or the tail (at most 4 shapes)."""
+def bending_fills(part, target, max_shapes=3):
+    """Straight fills drawn with exactly `target` points where every edge is cut (legs, the tail, the head)."""
     shapes, left, v = [], target, -40
     while left > cost(rect(-50, 150, v, v + 20), part):
         shapes.append(rect(-50, 150, v, v + 20))
@@ -198,7 +199,7 @@ def bending_fills(part, target):
             r = rect(-50, -50 + c / 100, v, v + 20)
             if cost(r, part) == need:
                 out = shapes + [r] + extra
-                assert len(out) <= 3, (part, target)
+                assert len(out) <= max_shapes, (part, target)
                 return out
     raise ValueError((part, target))
 
@@ -227,7 +228,7 @@ AREA2_LIMIT = 15000 * 2 * 10000
 
 
 def at_limits():
-    head = [rect(0, 100, 0, 100)] + [poly(59, r=5) for _ in range(4)] + [poly(60, r=5)]               # 6 shapes, 300
+    head = bending_fills("head", 300, 6)
     check_part("head", head, 300)
     ear = [poly(13, r=8), poly(13, r=5), poly(14, r=3)]                                               # 3 shapes, 40
     check_part("leftEar", ear, 40)
@@ -341,12 +342,17 @@ add("bad-limit-shapes-head.whiskulook", "bad", "limit-shapes", js(head(*[FILL] *
 add("bad-limit-shapes-ear.whiskulook", "bad", "limit-shapes", js(look(parts={"rightEar": [FILL] * 4})))
 add("bad-limit-shapes-leg.whiskulook", "bad", "limit-shapes", js(look(parts={"leftHindBack": [FILL] * 4})))
 
-h300 = [poly(50, r=5) for _ in range(6)]
-check_part("head", h300, 300)
-add("ok-points-head-300.whiskulook", "ok", "-", js(look(parts={"head": h300})))
-h301 = [poly(50, r=5) for _ in range(5)] + [poly(51, r=5)]
-check_part("head", h301, 301)
-add("bad-limit-points-head.whiskulook", "bad", "limit-points", js(look(parts={"head": h301})))
+b300 = [poly(50, r=5) for _ in range(6)]   # straight edges are not cut on the belly: 6 × 50
+check_part("belly", b300, 300)
+add("ok-points-belly-300.whiskulook", "ok", "-", js(look(parts={"belly": b300})))
+b301 = [poly(50, r=5) for _ in range(5)] + [poly(51, r=5)]
+check_part("belly", b301, 301)
+add("bad-limit-points-belly.whiskulook", "bad", "limit-points", js(look(parts={"belly": b301})))
+add("ok-points-head-300.whiskulook", "ok", "-", js(look(parts={"head": bending_fills("head", 300, 6)})))
+add("bad-limit-points-head.whiskulook", "bad", "limit-points", js(look(parts={"head": bending_fills("head", 301, 6)})))
+head_poly = poly(40, r=40, smooth=False)   # straight edges are cut on the head too
+assert cost(head_poly, "head") > 40, cost(head_poly, "head")
+add("ok-points-head-straight-split.whiskulook", "ok", "-", js(look(parts={"head": [head_poly]})))
 add("ok-points-belly-smooth-300.whiskulook", "ok", "-", js(look(parts={"belly": smooth_shapes("belly", 300)})))
 add("bad-limit-points-belly-smooth.whiskulook", "bad", "limit-points", js(look(parts={"belly": smooth_shapes("belly", 301)})))
 add("ok-points-ear-40.whiskulook", "ok", "-", js(look(parts={"rightEar": [poly(40)]})))
@@ -363,12 +369,12 @@ add("ok-points-leg-100.whiskulook", "ok", "-", js(look(parts={"rightArmBack": be
 add("bad-limit-points-leg.whiskulook", "bad", "limit-points", js(look(parts={"rightArmBack": bending_fills("rightArmBack", 101)})))
 
 # strokes count 6 times
-sh = [stroke_drawn("head", 49), poly(6)]      # 294 + 6
-check_part("head", sh, 300)
-add("ok-stroke-weight-head-300.whiskulook", "ok", "-", js(look(parts={"head": sh})))
-sh = [stroke_drawn("head", 49), poly(7)]      # 294 + 7
-check_part("head", sh, 301)
-add("bad-limit-points-stroke-head.whiskulook", "bad", "limit-points", js(look(parts={"head": sh})))
+sh = [stroke_drawn("belly", 49), poly(6)]      # 294 + 6
+check_part("belly", sh, 300)
+add("ok-stroke-weight-belly-300.whiskulook", "ok", "-", js(look(parts={"belly": sh})))
+sh = [stroke_drawn("belly", 49), poly(7)]      # 294 + 7
+check_part("belly", sh, 301)
+add("bad-limit-points-stroke-belly.whiskulook", "bad", "limit-points", js(look(parts={"belly": sh})))
 sh = [stroke_drawn("leftHindFront", 16), TINY_QUAD]     # 96 + 4
 check_part("leftHindFront", sh, 100)
 add("ok-stroke-weight-leg-100.whiskulook", "ok", "-", js(look(parts={"leftHindFront": sh})))

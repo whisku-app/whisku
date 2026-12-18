@@ -88,8 +88,11 @@ bad-several.whiskulook bad color,number,width,name
 bad-limit-shapes-head.whiskulook bad limit-shapes
 bad-limit-shapes-ear.whiskulook bad limit-shapes
 bad-limit-shapes-leg.whiskulook bad limit-shapes
+ok-points-belly-300.whiskulook ok -
+bad-limit-points-belly.whiskulook bad limit-points
 ok-points-head-300.whiskulook ok -
 bad-limit-points-head.whiskulook bad limit-points
+ok-points-head-straight-split.whiskulook ok -
 ok-points-belly-smooth-300.whiskulook ok -
 bad-limit-points-belly-smooth.whiskulook bad limit-points
 ok-points-ear-40.whiskulook ok -
@@ -101,8 +104,8 @@ bad-limit-points-tail.whiskulook bad limit-points
 ok-points-leg-straight-split.whiskulook ok -
 ok-points-leg-100.whiskulook ok -
 bad-limit-points-leg.whiskulook bad limit-points
-ok-stroke-weight-head-300.whiskulook ok -
-bad-limit-points-stroke-head.whiskulook bad limit-points
+ok-stroke-weight-belly-300.whiskulook ok -
+bad-limit-points-stroke-belly.whiskulook bad limit-points
 ok-stroke-weight-leg-100.whiskulook ok -
 bad-limit-points-stroke-leg.whiskulook bad limit-points
 ok-stroke-weight-ear-40.whiskulook ok -

@@ -1058,12 +1058,20 @@ private:
         g.RotateTransform(bTilt * RadToDeg);
         g.ScaleTransform(sx, sy);
 
-        // A look's hind-leg paint at the paw tip colors these toes (left and right as you look).
-        SolidBrush pawBrush(drawingLook && drawingLook->hindPawLeft ? *drawingLook->hindPawLeft : pawColor(coat));
-        g.FillEllipse(&pawBrush, -35.0f, 3.0f, 17.0f, 11.0f);
-        if (physics.hindFootActive.value < 0.35f) {
-            SolidBrush rightPaw(drawingLook && drawingLook->hindPawRight ? *drawingLook->hindPawRight : pawColor(coat));
-            g.FillEllipse(&rightPaw, 18.0f, 3.0f, 17.0f, 11.0f);
+        const RectF pawL = look::Paint::tuckedPawLeft(), pawR = look::Paint::tuckedPawRight();
+        const bool rightPawTucked = physics.hindFootActive.value < 0.35f;
+        SolidBrush pawBrush(pawColor(coat));
+        g.FillEllipse(&pawBrush, pawL);
+        if (rightPawTucked) g.FillEllipse(&pawBrush, pawR);
+        // A look's belly paint goes on over the toes too (this space is the belly's own).
+        if (drawingLook && drawingLook->hasPawPaint()) {
+            GraphicsPath toes;
+            toes.AddEllipse(pawL);
+            if (rightPawTucked) toes.AddEllipse(pawR);
+            GraphicsState ts = g.Save();
+            g.SetClip(&toes, CombineModeIntersect);
+            drawingLook->drawPawPaint(g);
+            g.Restore(ts);
         }
 
         Pen rimPen(coat == CatCoatTheme::Siamese ? siameseCream(140) : creaseColor(coat,148), 1.3f);
@@ -1075,8 +1083,9 @@ private:
         g.Restore(ps);
     }
 
-    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, the
-    /// head paint lies on a plane in front of the face that turns and tilts with the head: both are affine.
+    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body (affine);
+    /// the head paint turns like the eyes in the middle of the face and stays with the outline at its edge
+    /// (look::Paint::headTurn), and tilts with the head.
     static void drawLookBody(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics) {
         using namespace Gdiplus;
         if (drawingLook->has(look::Part::Belly)) {
@@ -1088,14 +1097,12 @@ private:
         if (drawingLook->has(look::Part::Head)) {
             float yaw = physics.headYaw.value * 0.50f, pitch = physics.headPitch.value * 0.36f;
             float c = std::cos(physics.headTilt.value), s = std::sin(physics.headTilt.value);
-            auto onHead = [&](float x, float y) {
-                Pt p = projectHead3D(x, y, 27.5f, yaw, pitch);
-                return PointF(head.x + p.x * c - p.y * s, head.y + p.x * s + p.y * c);
-            };
-            PointF from[3] = { PointF(0, 0), PointF(1, 0), PointF(0, 1) }, to[3] = { onHead(0, 0), onHead(1, 0), onHead(0, 1) };
-            Matrix m;
-            look::Paint::transform(from, to, m);
-            drawingLook->drawRigid(g, look::Part::Head, m);
+            drawingLook->drawMapped(g, look::Part::Head, [&](float gu, float gv) {
+                const float x = -52 + gu * 1.04f, y = -46 + gv * 0.86f;
+                const Pt q = projectHead3D(x, y, 27.5f, yaw, pitch);
+                const float w = look::Paint::headTurn(x, y), px = x + (q.x - x) * w, py = y + (q.y - y) * w;
+                return PointF(head.x + px * c - py * s, head.y + px * s + py * c);
+            });
         }
     }
 

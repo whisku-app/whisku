@@ -26,6 +26,11 @@ def kind(part):
     return "surface" if part in ("head", "belly", "back") else "ear" if part.endswith("Ear") else "bending"
 
 
+def cuts(part):
+    """Every edge is drawn in short pieces: legs and the tail bend, head paint wraps around the head."""
+    return kind(part) == "bending" or part == "head"
+
+
 def size(part):
     return SIZE.get(part, (60, 16))
 
@@ -65,7 +70,7 @@ def fit(part, cx, cy, rx, ry, budget):
     best = None
     for n in range(3, budget + 1):
         ring = ngon(cx, cy, rx, ry, n)
-        if drawn(ring, True, kind(part) == "bending", part) <= budget:
+        if drawn(ring, True, cuts(part), part) <= budget:
             best = ring
     return best
 
@@ -91,7 +96,7 @@ def fills(part, past_grid):
     out, left = [], budget
     for i, (cx, cy) in enumerate(centers):
         ring = fit(part, cx, cy, rx, ry, left // (count - i))
-        left -= drawn(ring, True, k == "bending", part)
+        left -= drawn(ring, True, cuts(part), part)
         out.append({"fill": COLORS[i], "smooth": False, "points": ring})
     return out
 

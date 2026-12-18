@@ -1,6 +1,6 @@
 // A look, ready to draw (Windows). Every shape is cut into points once (look::flattenShape, exactly as the limits
-// count them); drawing then only moves points: the head, belly and ears under one transform each, legs and the
-// tail point by point along their bent shape. Sources/LookPaint.swift does the same on the Mac; the rules are in
+// count them); drawing then only moves points: the belly and ears under one transform each, the head point by point
+// around its rounded front, legs and the tail point by point along their bent shape. Sources/LookPaint.swift does the same on the Mac; the rules are in
 // docs/look-format.md.
 #pragma once
 
@@ -69,11 +69,11 @@ private:
 class Paint {
 public:
     struct Piece {
-        std::vector<std::vector<Gdiplus::PointF>> rings;   // head, belly, back, ears: rest cat units; legs, tail: grid units
+        std::vector<std::vector<Gdiplus::PointF>> rings;   // belly, back, ears: rest cat units; head, legs, tail: grid units
         bool stroke = false;
         float width = 0;                                    // strokes: cat units
         Gdiplus::Color color;
-        // Made on first use (GDI+ is running by then) and kept: the head's, belly's and ears' whole path, and every
+        // Made on first use (GDI+ is running by then) and kept: the belly's and ears' whole path, and every
         // piece's brush or pen. Freed with the Paint, which the app drops before GDI+ shuts down.
         mutable std::unique_ptr<Gdiplus::GraphicsPath> path;
         mutable std::unique_ptr<Gdiplus::SolidBrush> brush;
@@ -106,6 +106,8 @@ public:
                         if (kind(part) == Kind::Bending) {
                             if (p.u < 0 || p.u > uMax || p.v < 0 || p.v > 100) clip = true;
                             pts.emplace_back((float)p.u, (float)p.v);
+                        } else if (part == Part::Head) {   // moved one by one each frame (drawMapped)
+                            pts.emplace_back((float)p.u, (float)p.v);
                         } else {
                             pts.push_back(restPoint(part, p.u, p.v));
                         }
@@ -117,13 +119,39 @@ public:
             pieces_[part] = std::move(list);
             needsClip_[part] = clip;
         }
-        hindPawLeft = paintColorAt(97, 50, Part::LeftHindFront);
-        hindPawRight = paintColorAt(97, 50, Part::RightHindFront);
+        // The belly pieces that reach the tucked hind paws, which show the belly's paint.
+        auto belly = pieces_.find(Part::Belly);
+        if (belly != pieces_.end()) {
+            for (size_t i = 0; i < belly->second.size(); ++i) {
+                const Piece& piece = belly->second[i];
+                float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+                for (const auto& ring : piece.rings) for (const auto& p : ring) {
+                    x0 = std::min(x0, p.X); y0 = std::min(y0, p.Y); x1 = std::max(x1, p.X); y1 = std::max(y1, p.Y);
+                }
+                const float h = piece.width / 2;
+                for (const Gdiplus::RectF& paw : { tuckedPawLeft(), tuckedPawRight() }) {
+                    if (x1 + h >= paw.X && x0 - h <= paw.X + paw.Width && y1 + h >= paw.Y && y0 - h <= paw.Y + paw.Height) {
+                        pawPieces_.push_back(i);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     CatCoatTheme coat = CatCoatTheme::ClassicBlack;
-    /// The tucked hind paws (sitting): the color painted at the tip of each hind leg's fur side, if any.
-    std::optional<Gdiplus::Color> hindPawLeft, hindPawRight;
+
+    /// The tucked hind paws, body-local (the renderer draws them here). Part of the look format: they show the belly's
+    /// paint.
+    static Gdiplus::RectF tuckedPawLeft() { return Gdiplus::RectF(-35.0f, 3.0f, 17.0f, 11.0f); }
+    static Gdiplus::RectF tuckedPawRight() { return Gdiplus::RectF(18.0f, 3.0f, 17.0f, 11.0f); }
+    bool hasPawPaint() const { return !pawPieces_.empty(); }
+
+    /// How much a head-local point of the head paint turns with the head (see Sources/LookPaint.swift headTurn).
+    static float headTurn(float x, float y) {
+        const float t = std::min(1.0f, std::max(0.0f, (1 - std::sqrt((x / 46) * (x / 46) + (y / 40) * (y / 40))) / 0.45f));
+        return t * t * (3 - 2 * t);
+    }
 
     const Look& look() const { return look_; }
     bool has(Part p) const { return pieces_.count(p) > 0; }
@@ -134,7 +162,7 @@ public:
         return it->second;
     }
 
-    /// Head, belly, back and ears: a grid point in the part's rest cat units (see Sources/LookPaint.swift).
+    /// Belly, back and ears (and the head's grid): a grid point in the part's rest cat units (see Sources/LookPaint.swift).
     static Gdiplus::PointF restPoint(Part part, double gu, double gv) {
         switch (part) {
             case Part::Head: return Gdiplus::PointF((float)(-52 + gu * 1.04), (float)(-46 + gv * 0.86));
@@ -171,7 +199,7 @@ public:
         out.SetElements(m[0], m[1], m[2], m[3], m[4], m[5]);
     }
 
-    /// Head, belly, back or an ear: the pieces under one transform (rest cat units → canvas).
+    /// Belly, back or an ear: the pieces under one transform (rest cat units → canvas).
     void drawRigid(Gdiplus::Graphics& g, Part part, const Gdiplus::Matrix& m) const {
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
@@ -186,6 +214,12 @@ public:
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.
     void drawBending(Gdiplus::Graphics& g, Part part, const LimbGrid& grid) const {
+        drawMapped(g, part, [&](float u, float v) { return grid.map(u, v); });
+    }
+
+    /// The head, a leg or the tail: every grid point moved by `map` (canvas points), this frame.
+    template <class Map>
+    void drawMapped(Gdiplus::Graphics& g, Part part, Map map) const {
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
         for (const auto& piece : it->second) {
@@ -193,10 +227,21 @@ public:
             for (const auto& ring : piece.rings) {
                 std::vector<Gdiplus::PointF> pts;
                 pts.reserve(ring.size());
-                for (const auto& p : ring) pts.push_back(grid.map(p.X, p.Y));
+                for (const auto& p : ring) pts.push_back(map(p.X, p.Y));
                 rings.push_back(std::move(pts));
             }
             paint(g, piece, *makePath(piece, rings));
+        }
+    }
+
+    /// The belly's paint on the tucked hind paws (the caller has moved to body-local space and clipped to the paws).
+    void drawPawPaint(Gdiplus::Graphics& g) const {
+        auto it = pieces_.find(Part::Belly);
+        if (it == pieces_.end()) return;
+        for (size_t i : pawPieces_) {
+            const Piece& piece = it->second[i];
+            if (!piece.path) piece.path = makePath(piece, piece.rings);
+            paint(g, piece, *piece.path);
         }
     }
 
@@ -205,6 +250,7 @@ private:
     std::map<Part, std::vector<Piece>> pieces_;
     std::map<Part, bool> needsClip_;
     std::map<ColorKey, Gdiplus::Color> colors_;
+    std::vector<size_t> pawPieces_;   // belly pieces that reach the tucked hind paws
 
     static std::unique_ptr<Gdiplus::GraphicsPath> makePath(const Piece& piece, const std::vector<std::vector<Gdiplus::PointF>>& rings) {
         auto path = std::make_unique<Gdiplus::GraphicsPath>(Gdiplus::FillModeAlternate);   // even-odd: holes and islands
@@ -230,25 +276,6 @@ private:
             if (!piece.brush) piece.brush = std::make_unique<Gdiplus::SolidBrush>(piece.color);
             g.FillPath(piece.brush.get(), &path);
         }
-    }
-
-    /// The color of the topmost fill covering a point of a leg's grid (even-odd, holes included).
-    std::optional<Gdiplus::Color> paintColorAt(float x, float y, Part part) const {
-        auto it = pieces_.find(part);
-        if (it == pieces_.end()) return std::nullopt;
-        for (auto p = it->second.rbegin(); p != it->second.rend(); ++p) {
-            if (p->stroke) continue;
-            bool inside = false;
-            for (const auto& ring : p->rings) {
-                if (ring.size() < 3) continue;
-                for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
-                    const auto &a = ring[i], &b = ring[j];
-                    if ((a.Y > y) != (b.Y > y) && x < (b.X - a.X) * (y - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
-                }
-            }
-            if (inside) return p->color;
-        }
-        return std::nullopt;
     }
 };
 
