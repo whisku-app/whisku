@@ -114,6 +114,7 @@ struct Result {
 constexpr size_t MaxFileBytes = 64 * 1024;
 constexpr size_t MaxNameLength = 40;
 constexpr int64_t MaxAreaPerPart = 15000;           // grid units², 1.5 times the part's 100 x 100 grid
+constexpr size_t StrokeWeight = 6;                  // a stroke's drawn points count 6 times (strokes draw slowly)
 constexpr double MinCoordinate = -50.0;
 constexpr double MaxCoordinate = 150.0;
 constexpr double MaxStrokeWidth = 12.0;
@@ -180,6 +181,9 @@ inline size_t drawnPoints(const Shape& shape, Part part) {
     for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part));
     return n;
 }
+
+/// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke.
+inline size_t cost(const Shape& shape, Part part) { return drawnPoints(shape, part) * (shape.stroke ? StrokeWeight : 1); }
 
 /// Twice a ring's area, in 1/10,000 grid units² (the shoelace formula; exact).
 inline int64_t doubleArea(const std::vector<Point>& ring) {
@@ -618,10 +622,10 @@ public:
                     }
                     // Counted on the shapes without errors (the others are refused anyway).
                     size_t drawn = 0;
-                    for (const auto& sh : shapes) drawn += drawnPoints(sh, part);
+                    for (const auto& sh : shapes) drawn += cost(sh, part);
                     if (drawn > maxDrawnPoints(part)) {
                         error("limit-points", path, "is drawn with " + std::to_string(drawn) + " points (at most " + std::to_string(maxDrawnPoints(part))
-                            + "; smooth curves, and every edge on legs and the tail, take a point per 3 cat units)");
+                            + "; smooth curves, and every edge on legs and the tail, take a point per 3 cat units, and a stroke's points count 6 times)");
                     }
                     const int64_t area = doubleArea(shapes);
                     if (area > MaxAreaPerPart * 2 * 10000) {
@@ -849,7 +853,7 @@ inline std::string checkReport(const Result& r, int& exitCode) {
             auto it = r.look->parts.find((Part)p);
             if (it == r.look->parts.end() || it->second.empty()) continue;
             size_t drawn = 0;
-            for (const auto& s : it->second) drawn += drawnPoints(s, (Part)p);
+            for (const auto& s : it->second) drawn += cost(s, (Part)p);
             out += std::string("  ") + partName((Part)p) + ": " + std::to_string(it->second.size()) + " of " + std::to_string(maxShapes((Part)p))
                 + " shapes, " + std::to_string(drawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " drawn points, area "
                 + areaText(doubleArea(it->second)) + " of " + std::to_string(MaxAreaPerPart) + "\n";

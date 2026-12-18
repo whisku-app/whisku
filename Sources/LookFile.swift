@@ -363,6 +363,7 @@ enum LookCheck {
     static let maxFileBytes = 64 * 1024
     static let maxNameLength = 40
     static let maxAreaPerPart: Int64 = 15000          // grid units², 1.5 times the part's 100 × 100 grid
+    static let strokeWeight = 6                       // a stroke's drawn points count 6 times (strokes draw slowly)
     static let minCoordinate = -50.0
     static let maxCoordinate = 150.0
     static let maxStrokeWidth = 12.0
@@ -435,6 +436,11 @@ enum LookCheck {
         let isFill = shape.paint == .fill
         return drawnPoints(shape.points, closed: isFill, split: split, size: part.restSize)
             + shape.holes.reduce(0) { $0 + drawnPoints($1, closed: true, split: split, size: part.restSize) }
+    }
+
+    /// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke.
+    static func cost(_ shape: LookShape, in part: LookPart) -> Int {
+        drawnPoints(shape, in: part) * (shape.paint == .fill ? 1 : strokeWeight)
     }
 
     /// Twice a ring's area, in 1/10,000 grid units² (the shoelace formula; exact).
@@ -605,10 +611,11 @@ enum LookCheck {
                             if let shape = self.shape(item, "\(path)[\(index)]") { shapes.append(shape) }
                         }
                         // Counted on the shapes without errors (the others are refused anyway).
-                        let drawn = shapes.reduce(0) { $0 + drawnPoints($1, in: part) }
+                        let drawn = shapes.reduce(0) { $0 + cost($1, in: part) }
                         if drawn > part.maxDrawnPoints {
                             error("limit-points", path, "is drawn with \(drawn) points (at most \(part.maxDrawnPoints); "
-                                  + "smooth curves, and every edge on legs and the tail, take a point per 3 cat units)")
+                                  + "smooth curves, and every edge on legs and the tail, take a point per 3 cat units, "
+                                  + "and a stroke's points count 6 times)")
                         }
                         let area = doubleArea(shapes)
                         if area > maxAreaPerPart * 2 * 10000 {
@@ -801,7 +808,7 @@ enum LookCheck {
             print("OK \"\(look.name)\" (base \(look.base.rawValue))")
             for part in LookPart.allCases {
                 guard let shapes = look.parts[part], !shapes.isEmpty else { continue }
-                let drawn = shapes.reduce(0) { $0 + drawnPoints($1, in: part) }
+                let drawn = shapes.reduce(0) { $0 + cost($1, in: part) }
                 print("  \(part.rawValue): \(shapes.count) of \(part.maxShapes) shapes, \(drawn) of \(part.maxDrawnPoints) "
                       + "drawn points, area \(areaText(doubleArea(shapes))) of \(maxAreaPerPart)")
             }

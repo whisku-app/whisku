@@ -70,6 +70,8 @@ Each part may have only so much paint, so a look costs about as much to draw as 
 - **Drawn points** are the points a part is drawn with. A smooth curve, and every edge on a leg or the tail, is cut
   into pieces of at most 3 cat units, so a long edge counts as several points. Straight edges on the head, belly, back
   and ears count once.
+- **Strokes count 6 times:** lines are much slower to draw than filled shapes, so each drawn point of a stroke counts
+  as 6. For stripes, a thin filled shape is cheaper than a stroke.
 - A file over a limit is refused, with every problem listed. `--look-check` prints each part's numbers.
 - To keep a part under its shape limit, put all the paint of one color in one shape: the first ring in `points`, the
   others in `holes` (rings that cross each other draw wrongly; separate islands are fine).
@@ -85,7 +87,8 @@ Every checker counts the same way, with whole numbers:
    pieces: the smallest `k ≥ 1` with `(30000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.
 4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
    first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges on the head, belly, back
-   and ears), a ring or a stroke counts its own points.
+   and ears), a ring or a stroke counts its own points. A shape's drawn points are those of all its rings; a stroke's
+   count 6 times toward the part's limit.
 5. The area of a ring is half of `|Σ (c(pᵢ.u) × c(pᵢ₊₁.v) − c(pᵢ₊₁.u) × c(pᵢ.v))|`, in 1/10,000 grid units²; strokes
    have no area.
 

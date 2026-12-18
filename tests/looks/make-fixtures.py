@@ -55,6 +55,13 @@ def drawn(shape, part):
             + sum(ring_points(h, True, split, rest(part)) for h in shape.get("holes", [])))
 
 
+STROKE_WEIGHT = 6   # a stroke's drawn points count 6 times toward the part's limit
+
+
+def cost(shape, part):
+    return drawn(shape, part) * (STROKE_WEIGHT if "stroke" in shape else 1)
+
+
 def double_area(ring):
     n = len(ring)
     return abs(sum(centi(ring[i][0]) * centi(ring[(i + 1) % n][1]) - centi(ring[(i + 1) % n][0]) * centi(ring[i][1])
@@ -116,8 +123,8 @@ add("ok-everything.whiskulook", "ok", "-", js({
     "base": "orangeWhite",
     "colors": {"fur": "#aabbcc", "nose": "#AABBCC80", "mouth": "#000000", "whiskers": "#FFFFFF",
                "outline": "#123456", "pads": "#FFC0CB", "eyes": "#33AA33", "_note": "ignored"},
-    "parts": {p: [{"fill": "#80808080", "points": TRI, "smooth": False, "_why": "test"},
-                  {"stroke": "#000000", "width": 12, "points": [[-50, -50], [150, 150]], "smooth": True}]
+    "parts": {p: [{"fill": "#80808080", "points": [[150, 150], [140, 150], [150, 140]], "smooth": False, "_why": "test"},
+                  {"stroke": "#000000", "width": 12, "points": [[-50, -50], [-48, -48]], "smooth": True}]
               for p in parts_all},
     "shape": {"earSize": 1.2, "anything": ["is", "ignored"]},
 }, pretty=True))
@@ -131,29 +138,8 @@ add("ok-numbers.whiskulook", "ok", "-",
     '"points":[[-50,150],[-0.0,1E2],[0.5e-3,-5E+1]]}]}}')
 
 
-def straight_stroke(part, target, v=50.0):
-    """A straight stroke along u (back and forth) drawn with exactly `target` points on a leg or the tail."""
-    if part in SURFACE or part in EAR:
-        raise ValueError("on surfaces and ears a straight stroke is drawn with its own points")
-    pts = [[-50, v]]
-    while True:
-        sh = {"stroke": "#000000", "width": 1, "smooth": False, "points": pts}
-        left = target - drawn(sh, part)            # points still to add
-        x0 = pts[-1][0]
-        direction = 1 if x0 < 50 else -1
-        full = pts + [[x0 + direction * 200, v]]
-        if drawn({**sh, "points": full}, part) < target:
-            pts = full
-            continue
-        for c in range(1, 20001):
-            trial = pts + [[x0 + direction * c / 100, v]]
-            if drawn({**sh, "points": trial}, part) == target:
-                return {**sh, "points": trial}
-        raise ValueError((part, target, left))
-
-
 def zigzag(n, v0=10.0):
-    """A straight stroke of n points (drawn with n points on surfaces and ears)."""
+    """A straight stroke of n points (drawn with n points on surfaces and ears; it counts 6n)."""
     return {"stroke": "#000000", "width": 1, "smooth": False,
             "points": [[(i * 7) % 100, v0 + (i % 2) * 5] for i in range(n)]}
 
@@ -164,47 +150,76 @@ def poly(n, cx=50.0, cy=50.0, r=10.0, smooth=False):
     return {"fill": "#000000", "smooth": smooth, "points": pts}
 
 
-def smooth_shapes(part, target):
-    """A smooth 12-point blob plus smooth lines, drawn together with exactly `target` points on `part`."""
-    shapes = [poly(12, 50, 50, 20 if part in SURFACE else 6, smooth=True)]
-    left = target - drawn(shapes[0], part)
-    v = -50.0
-    while left > (30 if part in EAR else 80):   # whole lines first, then one diagonal line of the exact length
-        line = {"stroke": "#000000", "width": 1, "points": [[-50, v], [150, v]]}
-        shapes.append(line)
-        left -= drawn(line, part)
-        v += 10
-    for c in range(1, 20001):
-        line = {"stroke": "#000000", "width": 1, "points": [[-50, -50], [-50 + c / 100, -50 + c / 100]]}
-        if drawn(line, part) == left:
-            return shapes + [line]
+def rect(u0, u1, v0, v1):
+    return {"fill": "#000000", "smooth": False, "points": [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]}
+
+
+TINY_TRI = {"fill": "#000000", "smooth": False, "points": [[1, 1], [2, 1], [1, 2]]}                 # 3 on any part
+TINY_QUAD = rect(1, 2, 1, 2)                                                                       # 4 on any part
+TINY_PENTA = {"fill": "#000000", "smooth": False, "points": [[1, 1], [2, 1], [2.5, 1.5], [2, 2], [1, 2]]}  # 5
+
+
+def bending_fills(part, target):
+    """Straight fills drawn with exactly `target` points on a leg or the tail (at most 4 shapes)."""
+    shapes, left, v = [], target, -40
+    while left > cost(rect(-50, 150, v, v + 20), part):
+        shapes.append(rect(-50, 150, v, v + 20))
+        left -= cost(shapes[-1], part)
+        v += 25
+    for extra in ([], [TINY_TRI], [TINY_QUAD], [TINY_PENTA]):
+        need = left - sum(cost(x, part) for x in extra)
+        if need == 0:
+            return shapes + extra
+        for c in range(1, 20001):
+            r = rect(-50, -50 + c / 100, v, v + 20)
+            if cost(r, part) == need:
+                out = shapes + [r] + extra
+                assert len(out) <= 4, (part, target)
+                return out
     raise ValueError((part, target))
 
 
-def check_part(part, shapes, points, area2_max=None):
-    got = sum(drawn(x, part) for x in shapes)
+def stroke_drawn(part, d):
+    """A straight 2-point stroke along u drawn with exactly d points on a leg or the tail (it counts 6d)."""
+    for c in range(1, 20001):
+        sh = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[-50, 50], [-50 + c / 100, 50]]}
+        if drawn(sh, part) == d:
+            return sh
+    raise ValueError((part, d))
+
+
+def smooth_shapes(part, target):
+    """A smooth 12-point blob plus a straight fill (not cut on surfaces and ears): exactly `target` points."""
+    blob = poly(12, 50, 50, 20 if part in SURFACE else 6, smooth=True)
+    return [blob, poly(target - cost(blob, part), 30, 30, 5)]
+
+
+def check_part(part, shapes, points):
+    got = sum(cost(x, part) for x in shapes)
     assert got == points, (part, got, points)
-    if area2_max is not None:
-        assert part_area2(shapes) <= area2_max
 
 
 AREA2_LIMIT = 15000 * 2 * 10000
 
 
 def at_limits():
-    head = [{"fill": "#000000", "smooth": False, "points": [[0, -25], [100, -25], [100, 125], [0, 125]]}]  # area 15000
-    head += [zigzag(42) for _ in range(6)] + [zigzag(44)]                                            # 8 shapes, 300
+    head = [rect(0, 100, 0, 100)] + [poly(42, r=5) for _ in range(6)] + [poly(44, r=5)]               # 8 shapes, 300
     check_part("head", head, 300)
-    assert part_area2(head) == AREA2_LIMIT
-    ear = [poly(20, r=8), poly(20, r=5)]                                                               # 2 shapes, 40
+    ear = [poly(20, r=8), poly(20, r=5)]                                                              # 2 shapes, 40
     check_part("leftEar", ear, 40)
-    tail = [straight_stroke("tail", 25, v) for v in (10, 30, 50, 70)]                                  # 4 shapes, 100
+    tail = bending_fills("tail", 100)
     check_part("tail", tail, 100)
+    leg = bending_fills("leftArmFront", 100)
+    check_part("leftArmFront", leg, 100)
+    striped = [stroke_drawn("rightArmBack", 16), TINY_QUAD]                                           # 96 + 4
+    check_part("rightArmBack", striped, 100)
     belly = smooth_shapes("belly", 300)
     check_part("belly", belly, 300)
-    assert len(belly) <= 8
-    return look(parts={"head": head, "leftEar": ear, "rightEar": ear, "tail": tail, "leftArmFront": tail,
-                       "belly": belly})
+    parts = {"head": head, "leftEar": ear, "rightEar": ear, "tail": tail, "leftArmFront": leg,
+             "rightArmBack": striped, "belly": belly}
+    for name, shapes in parts.items():
+        assert part_area2(shapes) <= AREA2_LIMIT, name
+    return look(parts=parts)
 
 
 add("ok-at-limits.whiskulook", "ok", "-", js(at_limits()))
@@ -302,7 +317,10 @@ add("bad-limit-shapes-head.whiskulook", "bad", "limit-shapes", js(head(*[FILL] *
 add("bad-limit-shapes-ear.whiskulook", "bad", "limit-shapes", js(look(parts={"rightEar": [FILL] * 3})))
 add("bad-limit-shapes-leg.whiskulook", "bad", "limit-shapes", js(look(parts={"leftHindBack": [FILL] * 5})))
 
-h301 = [zigzag(42) for _ in range(6)] + [zigzag(49)]
+h300 = [poly(42, r=5) for _ in range(6)] + [poly(48, r=5)]
+check_part("head", h300, 300)
+add("ok-points-head-300.whiskulook", "ok", "-", js(look(parts={"head": h300})))
+h301 = [poly(42, r=5) for _ in range(6)] + [poly(49, r=5)]
 check_part("head", h301, 301)
 add("bad-limit-points-head.whiskulook", "bad", "limit-points", js(look(parts={"head": h301})))
 add("ok-points-belly-smooth-300.whiskulook", "ok", "-", js(look(parts={"belly": smooth_shapes("belly", 300)})))
@@ -311,15 +329,38 @@ add("ok-points-ear-40.whiskulook", "ok", "-", js(look(parts={"rightEar": [poly(4
 add("bad-limit-points-ear.whiskulook", "bad", "limit-points", js(look(parts={"rightEar": [poly(41)]})))
 add("ok-points-ear-smooth-40.whiskulook", "ok", "-", js(look(parts={"leftEar": smooth_shapes("leftEar", 40)})))
 add("bad-limit-points-ear-smooth.whiskulook", "bad", "limit-points", js(look(parts={"leftEar": smooth_shapes("leftEar", 41)})))
-add("ok-points-tail-100.whiskulook", "ok", "-", js(look(parts={"tail": [straight_stroke("tail", 100)]})))
-add("bad-limit-points-tail.whiskulook", "bad", "limit-points", js(look(parts={"tail": [straight_stroke("tail", 101)]})))
-leg99 = poly(40, r=40, smooth=False)   # straight edges still split on legs
-n_leg = drawn(leg99, "rightArmFront")
-assert n_leg > 40, n_leg
-add("ok-points-leg-straight-split.whiskulook", "ok" if n_leg <= 100 else "bad", "-" if n_leg <= 100 else "limit-points",
-    js(look(parts={"rightArmFront": [leg99]})))
-add("ok-points-leg-100.whiskulook", "ok", "-", js(look(parts={"rightArmBack": [straight_stroke("rightArmBack", 100)]})))
-add("bad-limit-points-leg.whiskulook", "bad", "limit-points", js(look(parts={"rightArmBack": [straight_stroke("rightArmBack", 101)]})))
+add("ok-points-tail-100.whiskulook", "ok", "-", js(look(parts={"tail": bending_fills("tail", 100)})))
+add("bad-limit-points-tail.whiskulook", "bad", "limit-points", js(look(parts={"tail": bending_fills("tail", 101)})))
+leg_poly = poly(40, r=40, smooth=False)   # straight edges still cut on legs
+n_leg = cost(leg_poly, "rightArmFront")
+assert 40 < n_leg <= 100, n_leg
+add("ok-points-leg-straight-split.whiskulook", "ok", "-", js(look(parts={"rightArmFront": [leg_poly]})))
+add("ok-points-leg-100.whiskulook", "ok", "-", js(look(parts={"rightArmBack": bending_fills("rightArmBack", 100)})))
+add("bad-limit-points-leg.whiskulook", "bad", "limit-points", js(look(parts={"rightArmBack": bending_fills("rightArmBack", 101)})))
+
+# strokes count 6 times
+sh = [zigzag(49), poly(6)]                    # 294 + 6
+check_part("head", sh, 300)
+add("ok-stroke-weight-head-300.whiskulook", "ok", "-", js(look(parts={"head": sh})))
+sh = [zigzag(49), poly(7)]                    # 294 + 7
+check_part("head", sh, 301)
+add("bad-limit-points-stroke-head.whiskulook", "bad", "limit-points", js(look(parts={"head": sh})))
+sh = [stroke_drawn("leftHindFront", 16), TINY_QUAD]     # 96 + 4
+check_part("leftHindFront", sh, 100)
+add("ok-stroke-weight-leg-100.whiskulook", "ok", "-", js(look(parts={"leftHindFront": sh})))
+sh = [stroke_drawn("leftHindFront", 16), TINY_PENTA]    # 96 + 5
+check_part("leftHindFront", sh, 101)
+add("bad-limit-points-stroke-leg.whiskulook", "bad", "limit-points", js(look(parts={"leftHindFront": sh})))
+sh = [zigzag(6), TINY_QUAD]                   # 36 + 4
+check_part("rightEar", sh, 40)
+add("ok-stroke-weight-ear-40.whiskulook", "ok", "-", js(look(parts={"rightEar": sh})))
+sh = [zigzag(6), TINY_PENTA]                  # 36 + 5
+check_part("rightEar", sh, 41)
+add("bad-limit-points-stroke-ear.whiskulook", "bad", "limit-points", js(look(parts={"rightEar": sh})))
+sh = [{"stroke": "#000000", "width": 2, "points": [[20, 20], [40, 30], [60, 20]]}]   # smooth stroke on the tail
+add("ok-stroke-smooth-tail.whiskulook", "ok" if cost(sh[0], "tail") <= 100 else "bad", "-", js(look(parts={"tail": sh})))
+assert cost(sh[0], "tail") <= 100
+
 add("ok-area-15000.whiskulook", "ok", "-", js(head({"fill": "#000000", "smooth": False,
                                                       "points": [[0, -25], [100, -25], [100, 125], [0, 125]]})))
 add("bad-limit-area.whiskulook", "bad", "limit-area", js(head({"fill": "#000000", "smooth": False,
