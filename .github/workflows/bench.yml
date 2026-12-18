@@ -12,7 +12,7 @@ permissions:
 jobs:
   bench:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,6 +39,20 @@ jobs:
           cd windows
           start "" /wait Whisku.exe --bench-render
           if exist whisku-bench-render.txt type whisku-bench-render.txt
+
+      # What a look costs: each run takes turns without the look ("before") and with it ("now").
+      - name: Render benchmark with looks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && hashFiles('tests/looks-bench/*.whiskulook') != '' }}
+        timeout-minutes: 12
+        shell: cmd
+        run: |
+          cd windows
+          for %%f in (..\tests\looks\ok-at-limits.whiskulook ..\tests\looks-bench\*.whiskulook) do (
+            echo ==^> %%~nxf
+            start "" /wait Whisku.exe --bench-render --frames 300 --look %%f
+            if exist whisku-bench-render.txt type whisku-bench-render.txt
+            if exist whisku-bench-render.txt move /y whisku-bench-render.txt whisku-bench-look-%%~nf.txt
+          )
 
       # CPU used to send frames to the screen (UpdateLayeredWindow).
       - name: Frame-sending benchmark

@@ -1,0 +1,750 @@
+{
+ "whiskuLook": 1,
+ "name": "Max strokes",
+ "base": "black",
+ "parts": {
+  "head": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      10
+     ],
+     [
+      24.4,
+      10
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      20
+     ],
+     [
+      24.4,
+      20
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      30
+     ],
+     [
+      24.4,
+      30
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      40
+     ],
+     [
+      24.4,
+      40
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      24.4,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      60
+     ],
+     [
+      24.4,
+      60
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      70
+     ],
+     [
+      24.4,
+      70
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      80
+     ],
+     [
+      24.4,
+      80
+     ]
+    ]
+   }
+  ],
+  "belly": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      10
+     ],
+     [
+      24.4,
+      10
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      20
+     ],
+     [
+      24.4,
+      20
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      30
+     ],
+     [
+      24.4,
+      30
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      40
+     ],
+     [
+      24.4,
+      40
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      24.4,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      60
+     ],
+     [
+      24.4,
+      60
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      70
+     ],
+     [
+      24.4,
+      70
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      80
+     ],
+     [
+      24.4,
+      80
+     ]
+    ]
+   }
+  ],
+  "leftEar": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      20,
+      30
+     ],
+     [
+      41,
+      30
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      20,
+      60
+     ],
+     [
+      41,
+      60
+     ]
+    ]
+   }
+  ],
+  "rightEar": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      20,
+      30
+     ],
+     [
+      41,
+      30
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      20,
+      60
+     ],
+     [
+      41,
+      60
+     ]
+    ]
+   }
+  ],
+  "leftArmFront": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      24.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      30,
+      50
+     ],
+     [
+      44.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      50,
+      50
+     ],
+     [
+      64.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      70,
+      50
+     ],
+     [
+      84.9,
+      50
+     ]
+    ]
+   }
+  ],
+  "rightArmFront": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      24.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      30,
+      50
+     ],
+     [
+      44.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      50,
+      50
+     ],
+     [
+      64.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      70,
+      50
+     ],
+     [
+      84.9,
+      50
+     ]
+    ]
+   }
+  ],
+  "leftArmBack": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      24.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      30,
+      50
+     ],
+     [
+      44.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      50,
+      50
+     ],
+     [
+      64.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      70,
+      50
+     ],
+     [
+      84.9,
+      50
+     ]
+    ]
+   }
+  ],
+  "rightArmBack": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      24.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      30,
+      50
+     ],
+     [
+      44.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      50,
+      50
+     ],
+     [
+      64.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      70,
+      50
+     ],
+     [
+      84.9,
+      50
+     ]
+    ]
+   }
+  ],
+  "rightHindFront": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      24.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      30,
+      50
+     ],
+     [
+      44.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      50,
+      50
+     ],
+     [
+      64.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      70,
+      50
+     ],
+     [
+      84.9,
+      50
+     ]
+    ]
+   }
+  ],
+  "leftHindFront": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      24.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      30,
+      50
+     ],
+     [
+      44.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      50,
+      50
+     ],
+     [
+      64.9,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      70,
+      50
+     ],
+     [
+      84.9,
+      50
+     ]
+    ]
+   }
+  ],
+  "tail": [
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      10,
+      50
+     ],
+     [
+      22.8,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      30,
+      50
+     ],
+     [
+      42.8,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      50,
+      50
+     ],
+     [
+      62.8,
+      50
+     ]
+    ]
+   },
+   {
+    "stroke": "#F4F1EA",
+    "width": 12,
+    "smooth": false,
+    "points": [
+     [
+      70,
+      50
+     ],
+     [
+      82.8,
+      50
+     ]
+    ]
+   }
+  ]
+ },
+ "_note": "Every visible part at its stroke limit, width 12 (strokes count in 3-unit pieces, 6 times)."
+}

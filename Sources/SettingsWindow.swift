@@ -130,6 +130,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         self.model = model
         if let tab { model.tab = tab }   // an open window fits itself to the new tab
         if !(window?.isVisible ?? false) {
+            LookLibrary.shared.reload()   // looks saved into the folder since (by an AI agent, say) show up now
             // A fresh window each time, sized for its tab before it appears (resizing while it appears
             // makes it shake).
             build(model: model)
@@ -143,6 +144,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         // and the form would nudge itself to keep that field in view. Clicking a field still selects it.
         if opening { window.makeFirstResponder(nil) }
     }
+
+    /// A look was imported or deleted: show the new list.
+    func looksChanged() { model?.changed() }
+
+    /// The window, for sheets (Import…, Delete).
+    var visibleWindow: NSWindow? { window?.isVisible == true ? window : nil }
 
     /// The language changed: retitle the window (the views redraw themselves) and fit the new text.
     func languageChanged() {
@@ -604,8 +611,30 @@ private struct GeneralTab: View {
     }
 }
 
+/// Settings › Cat's Look list: a built-in coat, or a look from the looks folder.
+private enum LookChoice: Hashable {
+    case coat(CatCoatTheme)
+    case look(String)   // its file in the looks folder
+}
+
 private struct CatTab: View {
     @ObservedObject var model: SettingsModel
+    private var library: LookLibrary { .shared }
+
+    private var currentLook: LookChoice {
+        if let file = library.selected, library.look(file) != nil { return .look(file) }
+        return .coat(model.settings.coatTheme)
+    }
+    private var isLookWorn: Bool {
+        if case .look = currentLook { return true }
+        return false
+    }
+    private func choose(_ choice: LookChoice) {
+        switch choice {
+        case .coat(let coat): model.app?.setCoat(coat)
+        case .look(let file): model.app?.setLook(file)
+        }
+    }
     static var sizes: [(String, CGFloat)] {
         [(Loc.sizeMini, 0.65), (Loc.sizeSmall, 0.85), (Loc.sizeStandard, 1.0), (Loc.sizeLarge, 1.25), (Loc.sizeExtraLarge, 1.5)]
     }
@@ -614,10 +643,21 @@ private struct CatTab: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
-                    Picker(Loc.coat, selection: model.binding({ model.settings.coatTheme }, { model.app?.setCoat($0) })) {
-                        ForEach(CatCoatTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    Picker(Loc.look, selection: model.binding({ currentLook }, { choose($0) })) {
+                        ForEach(CatCoatTheme.allCases, id: \.self) { Text($0.displayName).tag(LookChoice.coat($0)) }
+                        if !library.entries.isEmpty { Divider() }
+                        ForEach(library.entries, id: \.self) { Text($0.name).tag(LookChoice.look($0.file)) }
                     }
-                    Note(Loc.aNewCoatComes)
+                    HStack(spacing: 8) {
+                        Button(Loc.importLook) { model.app?.importLook(from: SettingsWindow.shared.visibleWindow) }
+                        Button(Loc.deleteLook) {
+                            if case .look(let file) = currentLook { model.app?.deleteLook(file, from: SettingsWindow.shared.visibleWindow) }
+                        }
+                        .disabled(!isLookWorn)
+                        Spacer()
+                        Link(Loc.makeYourOwnCat, destination: URL(string: "https://whisku.app/look/")!)
+                    }
+                    Note(Loc.aNewLookComes)
                 }
                 Picker(Loc.eyeColor, selection: model.binding({ model.settings.eyeTheme }, { model.app?.setEyeTheme($0) })) {
                     ForEach(EyeColorTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }

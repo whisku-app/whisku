@@ -90,9 +90,9 @@ Each part may have only so much paint, so a look costs about as much to draw as 
 
 - **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
   holes included, added up.
-- **Drawn points** are the points a part is drawn with. A smooth curve, and every edge on a leg or the tail, is cut
-  into pieces of at most 3 cat units, so a long edge counts as several points. Straight edges on the head, belly, back
-  and ears count once.
+- **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on a leg or the
+  tail are cut into pieces of at most 3 cat units, so a long edge counts as several points. Straight edges of filled
+  shapes on the head, belly, back and ears count once.
 - **Strokes count 6 times:** lines are much slower to draw than filled shapes, so each drawn point of a stroke counts
   as 6. For stripes, a thin filled shape is cheaper than a stroke.
 - A file over a limit is refused, with every problem listed. `--look-check` prints each part's numbers.
@@ -109,11 +109,21 @@ Every checker counts the same way, with whole numbers:
 3. A segment from point p to point q with `du = c(q.u) − c(p.u)` and `dv = c(q.v) − c(p.v)` is drawn with `k`
    pieces: the smallest `k ≥ 1` with `(30000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.
 4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
-   first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges on the head, belly, back
-   and ears), a ring or a stroke counts its own points. A shape's drawn points are those of all its rings; a stroke's
+   first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges of fills, `"smooth":
+   false`, on the head, belly, back and ears), a ring counts its own points. A shape's drawn points are those of all its rings; a stroke's
    count 6 times toward the part's limit.
 5. The area of a ring is half of `|Σ (c(pᵢ.u) × c(pᵢ₊₁.v) − c(pᵢ₊₁.u) × c(pᵢ.v))|`, in 1/10,000 grid units²; strokes
    have no area.
+
+## Adding a look to Whisku
+
+- Settings › Cat › **Import…** checks the file, copies it into the looks folder and puts it on the cat. A file with
+  errors isn't added; Whisku lists what's wrong.
+- Or save the file straight into the looks folder: it shows up in Settings › Cat › Look the next time Settings opens.
+  - Mac: `~/Library/Application Support/Whisku/Looks/`
+  - Windows: `%APPDATA%\Whisku\Looks\`
+- **Delete** moves the worn look's file to the Trash (Recycle Bin on Windows); the cat keeps the look's base cat.
+- A friend over Cat Link sees your look's base cat.
 
 ## Checking a file
 

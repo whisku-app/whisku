@@ -52,7 +52,7 @@ def ring_points(ring, closed, split, size):
 
 
 def drawn(shape, part):
-    split = shape.get("smooth", True) or (part not in SURFACE and part not in EAR)
+    split = shape.get("smooth", True) or (part not in SURFACE and part not in EAR) or "stroke" in shape
     fill = "fill" in shape
     return (ring_points(shape["points"], fill, split, rest(part))
             + sum(ring_points(h, True, split, rest(part)) for h in shape.get("holes", [])))
@@ -168,12 +168,6 @@ add("ok-numbers.whiskulook", "ok", "-",
     '"points":[[-50,150],[-0.0,1E2],[0.5e-3,-5E+1]]}]}}')
 
 
-def zigzag(n, v0=10.0):
-    """A straight stroke of n points (drawn with n points on surfaces and ears; it counts 6n)."""
-    return {"stroke": "#000000", "width": 1, "smooth": False,
-            "points": [[(i * 7) % 100, v0 + (i % 2) * 5] for i in range(n)]}
-
-
 def poly(n, cx=50.0, cy=50.0, r=10.0, smooth=False):
     pts = [[round(cx + r * math.cos(2 * math.pi * i / n), 2), round(cy + r * math.sin(2 * math.pi * i / n), 2)]
            for i in range(n)]
@@ -209,10 +203,10 @@ def bending_fills(part, target):
     raise ValueError((part, target))
 
 
-def stroke_drawn(part, d):
-    """A straight 2-point stroke along u drawn with exactly d points on a leg or the tail (it counts 6d)."""
+def stroke_drawn(part, d, v=50):
+    """A straight 2-point stroke along u drawn with exactly d points on any part (it counts 6d)."""
     for c in range(1, 20001):
-        sh = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[-50, 50], [-50 + c / 100, 50]]}
+        sh = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[-50, v], [-50 + c / 100, v]]}
         if drawn(sh, part) == d:
             return sh
     raise ValueError((part, d))
@@ -369,10 +363,10 @@ add("ok-points-leg-100.whiskulook", "ok", "-", js(look(parts={"rightArmBack": be
 add("bad-limit-points-leg.whiskulook", "bad", "limit-points", js(look(parts={"rightArmBack": bending_fills("rightArmBack", 101)})))
 
 # strokes count 6 times
-sh = [zigzag(49), poly(6)]                    # 294 + 6
+sh = [stroke_drawn("head", 49), poly(6)]      # 294 + 6
 check_part("head", sh, 300)
 add("ok-stroke-weight-head-300.whiskulook", "ok", "-", js(look(parts={"head": sh})))
-sh = [zigzag(49), poly(7)]                    # 294 + 7
+sh = [stroke_drawn("head", 49), poly(7)]      # 294 + 7
 check_part("head", sh, 301)
 add("bad-limit-points-stroke-head.whiskulook", "bad", "limit-points", js(look(parts={"head": sh})))
 sh = [stroke_drawn("leftHindFront", 16), TINY_QUAD]     # 96 + 4
@@ -381,12 +375,17 @@ add("ok-stroke-weight-leg-100.whiskulook", "ok", "-", js(look(parts={"leftHindFr
 sh = [stroke_drawn("leftHindFront", 16), TINY_PENTA]    # 96 + 5
 check_part("leftHindFront", sh, 101)
 add("bad-limit-points-stroke-leg.whiskulook", "bad", "limit-points", js(look(parts={"leftHindFront": sh})))
-sh = [zigzag(6), TINY_QUAD]                   # 36 + 4
+sh = [stroke_drawn("rightEar", 6), TINY_QUAD]  # 36 + 4
 check_part("rightEar", sh, 40)
 add("ok-stroke-weight-ear-40.whiskulook", "ok", "-", js(look(parts={"rightEar": sh})))
-sh = [zigzag(6), TINY_PENTA]                  # 36 + 5
+sh = [stroke_drawn("rightEar", 6), TINY_PENTA]  # 36 + 5
 check_part("rightEar", sh, 41)
 add("bad-limit-points-stroke-ear.whiskulook", "bad", "limit-points", js(look(parts={"rightEar": sh})))
+# A straight stroke on the head counts by its length too (strokes cost by length x width): corner to corner
+# is 91 drawn points, 546 with the stroke weight.
+long_line = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[-50, -50], [150, 150]]}
+assert cost(long_line, "head") == 546, cost(long_line, "head")
+add("bad-limit-points-stroke-straight-head.whiskulook", "bad", "limit-points", js(head(long_line)))
 sh = [{"stroke": "#000000", "width": 2, "points": [[20, 20], [40, 30], [60, 20]]}]   # smooth stroke on the tail
 add("ok-stroke-smooth-tail.whiskulook", "ok" if cost(sh[0], "tail") <= 100 else "bad", "-", js(look(parts={"tail": sh})))
 assert cost(sh[0], "tail") <= 100

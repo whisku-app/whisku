@@ -422,8 +422,9 @@ enum LookCheck {
         return k
     }
 
-    /// Points a ring or line is drawn with. Smooth curves, and every edge on legs and the tail, are split into
-    /// pieces of at most 3 cat units; straight edges on the head, belly, back and ears stay one piece.
+    /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on legs and the tail are
+    /// split into pieces of at most 3 cat units; straight edges of fills on the head, belly, back and ears stay one
+    /// piece (a stroke costs by its length, a fill doesn't).
     static func drawnPoints(_ ring: [LookPoint], closed: Bool, split: Bool, size: (u: Int64, v: Int64)) -> Int {
         let n = ring.count
         if !split || n < 2 { return n }
@@ -436,8 +437,8 @@ enum LookCheck {
     }
 
     static func drawnPoints(_ shape: LookShape, in part: LookPart) -> Int {
-        let split = shape.smooth || part.kind == .bending
         let isFill = shape.paint == .fill
+        let split = shape.smooth || part.kind == .bending || !isFill
         return drawnPoints(shape.points, closed: isFill, split: split, size: part.restSize)
             + shape.holes.reduce(0) { $0 + drawnPoints($1, closed: true, split: split, size: part.restSize) }
     }
@@ -624,7 +625,7 @@ enum LookCheck {
                         let drawn = shapes.reduce(0) { $0 + cost($1, in: part) }
                         if drawn > part.maxDrawnPoints {
                             error("limit-points", path, "is drawn with \(drawn) points (at most \(part.maxDrawnPoints); "
-                                  + "smooth curves, and every edge on legs and the tail, take a point per 3 cat units, "
+                                  + "smooth curves, strokes, and every edge on legs and the tail take a point per 3 cat units, "
                                   + "and a stroke's points count 6 times)")
                         }
                         let area = doubleArea(shapes)

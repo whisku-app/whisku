@@ -6,7 +6,8 @@ Use these terms everywhere, so the same thing has the same name on every screen.
 |---|---|---|---|---|---|
 | Whisku | Whisku | Whisku | Whisku | Whisku | Whisku |
 | Cat Link (the feature) | 貓咪連線 | 猫リンク | 캣 링크 | Cat Link | Cat Link |
-| coat (the cat's look) | 毛色 | 毛色 | 털색 | pelage | pelaje |
+| coat (one of the four built-in cats) | 毛色 | 毛色 | 털색 | pelage | pelaje |
+| look (what the cat wears: a coat, or a custom look) | 造型 | 見た目 | 외형 | style | estilo |
 | eye color | 瞳色 | 目の色 | 눈 색 | couleur des yeux | color de ojos |
 | keyboard colors | 鍵盤配色 | キーボードの配色 | 키보드 색 | couleurs du clavier | colores del teclado |
 | break reminder | 休息提醒 | 休憩リマインダー | 휴식 알림 | rappel de pause | recordatorio de descanso |

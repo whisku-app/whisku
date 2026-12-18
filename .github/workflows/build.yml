@@ -126,7 +126,9 @@ jobs:
         run: ./Whisku.app/Contents/MacOS/Whisku --placement-selftest
 
       - name: Self-test reading look files (the same test files as the Windows app)
-        run: ./Whisku.app/Contents/MacOS/Whisku --look-selftest tests/looks
+        run: |
+          ./Whisku.app/Contents/MacOS/Whisku --look-selftest tests/looks
+          ./Whisku.app/Contents/MacOS/Whisku --look-library-selftest tests/looks
 
       - name: Upload macOS universal app artifact
         uses: actions/upload-artifact@v4

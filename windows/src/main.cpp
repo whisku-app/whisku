@@ -10,6 +10,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <commdlg.h>
 #include <commctrl.h>
 #include <winhttp.h>
 #include <objidl.h>
@@ -55,6 +56,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b, 0x9d, 0x00, 
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "comdlg32.lib")   // the Open dialog (Settings > Cat > Import...)
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "shell32.lib")
@@ -178,6 +180,7 @@ struct AppState {
     CatSettings settings;
     InputEngine input;
     CatPhysics physics;
+    std::unique_ptr<look::Paint> lookPaint;   // the look the cat wears (nil: a built-in coat)
 
     bool isVisible = true;
     bool hiddenForFullScreen = false;   // a full-screen app is in front (see updateFullScreenHiding)
@@ -1629,6 +1632,224 @@ void onClaudeAlert(AppState& app, const claude::Alert* alert) {
     if (app.claude.sound && app.isVisible) MessageBeep(alert->kind == claude::Kind::Done ? MB_OK : MB_ICONASTERISK);
 }
 
+// MARK: - Looks (the looks folder; Sources/LookLibrary.swift on the Mac)
+
+look::Result readLookFile(const std::wstring& path);
+std::optional<std::string> readSmallFile(const std::wstring& path, uint64_t maxBytes, uint64_t& size);
+
+/// The looks the user has added: .whiskulook (or .json) files in %APPDATA%\Whisku\Looks. Import… copies a file there
+/// after checking it; an AI agent may save one there directly. Read when Whisku starts and whenever Settings opens,
+/// never watched or polled.
+namespace looks {
+
+struct Entry {
+    std::wstring file;   // its name in the folder
+    std::string name;    // the look's own name (UTF-8), as shown
+};
+
+constexpr size_t MaxListed = 200;   // a folder with thousands of files can't slow Settings down
+
+inline std::vector<Entry>& entries() { static std::vector<Entry> e; return e; }
+inline std::map<std::wstring, look::Look>& loaded() { static std::map<std::wstring, look::Look> m; return m; }
+
+/// Self-tests only: a scratch folder instead of the real one.
+inline std::wstring& testFolder() { static std::wstring f; return f; }
+
+inline std::wstring folder() {
+    if (!testFolder().empty()) return testFolder();
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"";
+    return std::wstring(buf) + L"\\Whisku\\Looks";
+}
+
+inline bool isLookFile(const std::wstring& name) {
+    auto ends = [&](const wchar_t* ext) {
+        size_t n = wcslen(ext);
+        return name.size() > n && _wcsicmp(name.c_str() + name.size() - n, ext) == 0;
+    };
+    return (ends(L".whiskulook") || ends(L".json")) && name[0] != L'.';
+}
+
+/// The file of the look the cat wears ("" = a built-in coat).
+inline std::wstring selected() { return regReadString(L"Look"); }
+inline void setSelected(const std::wstring& file) { regWrite(L"Look", &file, 0); }
+
+inline const look::Look* find(const std::wstring& file) {
+    auto it = loaded().find(file);
+    return it == loaded().end() ? nullptr : &it->second;
+}
+
+/// Reads the folder again. Files that aren't looks, or have errors, are left out.
+inline void reload() {
+    entries().clear();
+    loaded().clear();
+    const std::wstring dir = folder();
+    if (dir.empty()) return;
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && isLookFile(fd.cFileName)) names.push_back(fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    std::sort(names.begin(), names.end());
+    for (const auto& name : names) {
+        if (entries().size() >= MaxListed) break;
+        look::Result r = readLookFile(dir + L"\\" + name);
+        if (!r.look) continue;
+        entries().push_back({ name, r.look->name });
+        loaded().emplace(name, *r.look);
+    }
+    std::sort(entries().begin(), entries().end(), [](const Entry& a, const Entry& b) {
+        std::wstring x = utf8ToWide(a.name), y = utf8ToWide(b.name);
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS,
+                               x.c_str(), (int)x.size(), y.c_str(), (int)y.size(), nullptr, nullptr, 0) == CSTR_LESS_THAN;
+    });
+}
+
+/// Checks a file and copies it into the folder (under a new name if a different file has the name). Returns the
+/// new file's name, or "" with the problems that stop it.
+inline std::wstring importFile(const std::wstring& path, std::vector<look::Problem>& problems) {
+    look::Result r = readLookFile(path);
+    if (!r.look) {
+        for (const auto& p : r.problems) if (p.level == look::Problem::Error) problems.push_back(p);
+        return L"";
+    }
+    uint64_t size = 0;
+    auto bytes = readSmallFile(path, look::MaxFileBytes, size);
+    const std::wstring dir = folder();
+    auto cantCopy = [&] {
+        problems.push_back({ look::Problem::Error, "file", "", "can't copy the file into the looks folder" });
+        return std::wstring();
+    };
+    if (!bytes || dir.empty()) return cantCopy();
+    CreateDirectoryW(dir.substr(0, dir.size() - 6).c_str(), nullptr);   // ...\Whisku
+    CreateDirectoryW(dir.c_str(), nullptr);
+    // The file's own name without its extension, made safe, then " 2", " 3"... if a different file has it.
+    std::wstring stem = path.substr(path.find_last_of(L"\\/") == std::wstring::npos ? 0 : path.find_last_of(L"\\/") + 1);
+    if (size_t dot = stem.find_last_of(L'.'); dot != std::wstring::npos) stem = stem.substr(0, dot);
+    std::wstring clean;
+    for (wchar_t c : stem) if (c >= 32 && !wcschr(L"/\\:*?\"<>|", c)) clean += c;
+    while (!clean.empty() && clean.back() == L' ') clean.pop_back();
+    while (!clean.empty() && clean.front() == L' ') clean.erase(0, 1);
+    if (clean.size() > 60) clean.resize(60);
+    if (clean.empty() || clean[0] == L'.') clean = L"Look";
+    std::wstring name = clean + L".whiskulook";
+    for (int n = 2; ; ++n) {
+        uint64_t existingSize = 0;
+        auto existing = readSmallFile(dir + L"\\" + name, look::MaxFileBytes, existingSize);
+        if (GetFileAttributesW((dir + L"\\" + name).c_str()) == INVALID_FILE_ATTRIBUTES) break;   // free
+        if (existing && *existing == *bytes) { reload(); return name; }                            // already there
+        name = clean + L" " + std::to_wstring(n) + L".whiskulook";
+    }
+    HANDLE f = CreateFileW((dir + L"\\" + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return cantCopy();
+    DWORD written = 0;
+    BOOL ok = WriteFile(f, bytes->data(), (DWORD)bytes->size(), &written, nullptr);
+    CloseHandle(f);
+    if (!ok || written != bytes->size()) return cantCopy();
+    reload();
+    return name;
+}
+
+/// Moves a look's file to the Recycle Bin.
+inline void remove(const std::wstring& file) {
+    std::wstring from = folder() + L"\\" + file;
+    from.push_back(L'\0');   // SHFileOperation wants a double-null-terminated list
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    SHFileOperationW(&op);
+    if (selected() == file) setSelected(L"");
+    reload();
+}
+
+}  // namespace looks
+
+/// Puts on the look in `file` (from the looks folder). The coat setting becomes the look's base cat, which is what a
+/// friend sees over Cat Link; the eye color starts as that cat's own, as with a coat.
+void setLook(AppState& app, const std::wstring& file) {
+    const look::Look* l = looks::find(file);
+    if (!l) return;
+    app.lookPaint = std::make_unique<look::Paint>(*l);
+    looks::setSelected(file);
+    app.settings.coatTheme = app.lookPaint->coat;
+    app.settings.eyeTheme = defaultEyeFor(app.settings.coatTheme);
+    app.settings.saveToRegistry();
+    app.link.profileChanged();
+}
+
+/// Picking a coat also picks its own eye color (which can still be changed afterwards), and takes off any look.
+void setCoat(AppState& app, CatCoatTheme coat) {
+    app.lookPaint.reset();
+    looks::setSelected(L"");
+    app.settings.coatTheme = coat;
+    app.settings.eyeTheme = defaultEyeFor(coat);
+    app.settings.saveToRegistry();
+    app.link.profileChanged();
+}
+
+/// At launch: wear the chosen look again, or forget it if its file is gone or no longer valid (the cat then keeps
+/// the look's base cat, which the coat setting already holds).
+void applySelectedLook(AppState& app) {
+    looks::reload();
+    const std::wstring file = looks::selected();
+    if (const look::Look* l = file.empty() ? nullptr : looks::find(file)) {
+        app.lookPaint = std::make_unique<look::Paint>(*l);
+        app.settings.coatTheme = app.lookPaint->coat;
+    } else {
+        if (!file.empty()) looks::setSelected(L"");
+        app.lookPaint.reset();
+    }
+}
+
+/// Settings > Cat > Import...: pick a look file, check it, copy it into the looks folder and put it on.
+/// Returns true if the list changed.
+bool importLook(AppState& app, HWND owner) {
+    wchar_t path[MAX_PATH] = {};
+    std::wstring filter = std::wstring(Loc::lookFiles()) + L" (*.whiskulook; *.json)";
+    filter.push_back(L'\0');
+    filter += L"*.whiskulook;*.json";
+    filter.push_back(L'\0');
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter.c_str();
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return false;
+    std::vector<look::Problem> problems;
+    std::wstring file = looks::importFile(path, problems);
+    if (file.empty()) {
+        std::string text;
+        for (size_t i = 0; i < problems.size() && i < 8; ++i) text += problems[i].line() + "\n";
+        if (problems.size() > 8) text += "... " + std::to_string(problems.size() - 8) + " more\n";
+        MessageBoxW(owner, utf8ToWide(text).c_str(), Loc::lookCantBeUsed(), MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    setLook(app, file);
+    return true;
+}
+
+/// Settings > Cat > Delete: after asking, moves the worn look's file to the Recycle Bin; the cat keeps its base cat.
+/// Returns true if the list changed.
+bool deleteLook(AppState& app, HWND owner) {
+    const std::wstring file = looks::selected();
+    const look::Look* l = file.empty() ? nullptr : looks::find(file);
+    if (!l) return false;
+    std::wstring text = Loc::deleteLookQuestion(utf8ToWide(l->name)) + L"\n\n" + Loc::lookGoesToRecycleBin();
+    if (MessageBoxW(owner, text.c_str(), Loc::deleteLook(), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return false;
+    const CatCoatTheme coat = app.settings.coatTheme;
+    looks::remove(file);
+    setCoat(app, coat);
+    return true;
+}
+
 // The settings window (everything that isn't in the short menu).
 #include "SettingsWindow.hpp"
 
@@ -1707,7 +1928,7 @@ HMENU buildContextMenu(AppState& app) {
     } else {
         AppendMenuW(menu, MF_STRING | (app.isVisible ? MF_CHECKED : 0), CMD_TOGGLE_VISIBLE, Loc::showMyCat());
     }
-    AppendMenuW(menu, MF_STRING, CMD_SETTINGS_CAT, Loc::catCoat());   // coat, eyes, keyboard, size
+    AppendMenuW(menu, MF_STRING, CMD_SETTINGS_CAT, Loc::catLook());   // look, eyes, keyboard, size
     AppendMenuW(menu, MF_STRING | (app.settings.showKeyBadges ? MF_CHECKED : 0), CMD_TOGGLE_KEY_BUBBLES, Loc::showKeyBubbles());
     if (linkOn) {
         AppendMenuW(menu, MF_STRING | (app.link.paused() ? MF_CHECKED : 0), CMD_LINK_PAUSE, Loc::pauseSharingMyCat2());
@@ -2013,7 +2234,7 @@ FramePace tickAndRender(AppState& app, bool woken = false) {
     Gdiplus::Graphics g(&bmp);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
     g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
-    CatRenderer::draw(g, app.physics, app.settings);
+    CatRenderer::draw(g, app.physics, app.settings, app.lookPaint.get());
     // While the break reminder is up, it takes the Claude bubbles' place above the cat.
     if (app.breaks.isShowingBubble()) app.breaks.draw(g, breaks::clock());
     else app.claude.draw(g, now);
@@ -2993,14 +3214,16 @@ int runRender() {
     auto ms = [&](LARGE_INTEGER a, LARGE_INTEGER b) { return (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)freq.QuadPart; };
 
     std::string log = line("Whisku render benchmark: Windows, %dx%d px (%dx), %d frames per scene each way, paced at 60 fps", w, h, scale, frames);
-    log += "before = keyboard drawn in full, text set up every frame (as v1.5.0); now = this build\n";
+    // `--look <file>`: "before" is this build without the look, "now" the same with it, taking turns every second,
+    // so a busy machine slows both alike and the difference is what the look costs.
     std::unique_ptr<look::Paint> lookPaint;
     if (auto lookFile = stringArgument(L"--look")) {
         look::Result r = readLookFile(*lookFile);
         if (!r.look) { writeLog(L"whisku-bench-render.txt", log + "The look can't be used:\n" + look::problemLines(r.problems)); return 1; }
         lookPaint = std::make_unique<look::Paint>(*r.look);
-        benchLook = lookPaint.get();
-        log += "Wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+        log += "before = this build, no look; now = wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+    } else {
+        log += "before = keyboard drawn in full, text set up every frame (as v1.5.0); now = this build\n";
     }
     log += line("%-16s%-8s%-16s%-8s%-8s%-9s%-15s%s", "scene", "way", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached");
     {
@@ -3039,8 +3262,9 @@ int runRender() {
             double seconds[2] = { 0.0, 0.0 };
             for (int i = 0; i < frames * 2; ++i, ++s.frame) {
                 const int way = (i / 60) % 2;   // 0 = before, 1 = now
-                CatRenderer::useSavedKeyboard = way == 1;
-                textcache::useCache = way == 1;
+                CatRenderer::useSavedKeyboard = lookPaint || way == 1;
+                textcache::useCache = lookPaint || way == 1;
+                benchLook = way == 1 ? lookPaint.get() : nullptr;
                 const double f0 = nowSeconds();
                 LARGE_INTEGER t0, t1, t2;
                 QueryPerformanceCounter(&t0);
@@ -3056,6 +3280,7 @@ int runRender() {
             }
             CatRenderer::useSavedKeyboard = true;
             textcache::useCache = true;
+            benchLook = nullptr;
             for (int way = 0; way < 2; ++way) {
                 auto mean = [](const std::vector<double>& v) { double t = 0; for (double x : v) t += x; return v.empty() ? 0.0 : t / v.size(); };
                 std::vector<double>& d = draw[way];
@@ -3255,6 +3480,54 @@ int runLookCheck() {
     return code;
 }
 
+/// The looks folder (Import..., the list) in a scratch folder, never the real one: the same cases as the Mac's
+/// `--look-library-selftest`. Adds to `failures`.
+std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
+    std::string log;
+    auto expect = [&](bool ok, const std::string& what) {
+        log += (ok ? "PASS  " : "FAIL  ") + what + "\n";
+        if (!ok) ++failures;
+    };
+    wchar_t tmp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, tmp);
+    const std::wstring scratch = std::wstring(tmp) + L"whisku-look-library-test-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring dir = scratch + L"\\Looks", other = scratch + L"\\other";
+    CreateDirectoryW(scratch.c_str(), nullptr);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    CreateDirectoryW(other.c_str(), nullptr);
+    looks::testFolder() = dir;
+    std::vector<look::Problem> problems;
+    auto names = [] { std::string s; for (const auto& e : looks::entries()) { if (!s.empty()) s += ", "; s += e.name; } return s; };
+
+    std::wstring a = looks::importFile(fixtures + L"\\ok-mochi.whiskulook", problems);
+    expect(a == L"ok-mochi.whiskulook" && looks::entries().size() == 1 && looks::entries()[0].name == "Mochi",
+           "Import copies a look into the folder and lists it by its name");
+    std::wstring again = looks::importFile(fixtures + L"\\ok-mochi.whiskulook", problems);
+    expect(again == a && looks::entries().size() == 1, "importing the same file again doesn't make a copy");
+    looks::importFile(fixtures + L"\\ok-minimal.whiskulook", problems);
+    expect(names() == "Mochi, Plain", "the list is sorted by name (" + names() + ")");
+    CopyFileW((fixtures + L"\\ok-everything.whiskulook").c_str(), (other + L"\\ok-mochi.whiskulook").c_str(), FALSE);
+    std::wstring second = looks::importFile(other + L"\\ok-mochi.whiskulook", problems);
+    expect(second == L"ok-mochi 2.whiskulook" && looks::entries().size() == 3, "a different file with a taken name gets \" 2\"");
+    problems.clear();
+    std::wstring bad = looks::importFile(fixtures + L"\\bad-several.whiskulook", problems);
+    expect(bad.empty() && problems.size() == 4 && looks::entries().size() == 3, "a look with errors is refused, with every error");
+    CopyFileW((fixtures + L"\\bad-json-nan.whiskulook").c_str(), (dir + L"\\broken.whiskulook").c_str(), FALSE);
+    CopyFileW((fixtures + L"\\ok-minimal.whiskulook").c_str(), (dir + L"\\notes.txt").c_str(), FALSE);
+    looks::reload();
+    expect(looks::entries().size() == 3, "broken files and other files in the folder aren't listed");
+
+    for (const wchar_t* f : { L"ok-mochi.whiskulook", L"ok-minimal.whiskulook", L"ok-mochi 2.whiskulook", L"broken.whiskulook", L"notes.txt" })
+        DeleteFileW((dir + L"\\" + f).c_str());
+    DeleteFileW((other + L"\\ok-mochi.whiskulook").c_str());
+    RemoveDirectoryW(dir.c_str());
+    RemoveDirectoryW(other.c_str());
+    RemoveDirectoryW(scratch.c_str());
+    looks::testFolder().clear();
+    looks::reload();
+    return log;
+}
+
 /// `Whisku.exe --look-selftest <folder>`: the shared look test files (tests/looks), the same ones the Mac app
 /// checks. Writes whisku-look-selftest.txt.
 int runLookSelfTest() {
@@ -3283,6 +3556,7 @@ int runLookSelfTest() {
     std::string log = look::selfTest(manifest, [&](const std::string& file) {
         return readLookFile(dir + L"\\" + utf8ToWide(file));
     }, files, failures);
+    log += lookLibrarySelfTest(dir, failures);
     bench::writeLog(L"whisku-look-selftest.txt", log);
     return failures == 0 ? 0 : 1;
 }
@@ -5442,6 +5716,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     AppState app;
     g_app = &app;
     app.settings.loadFromRegistry();
+    applySelectedLook(app);
     app.isElevated = isCurrentProcessElevated();
     app.savedLinkCode = regReadString(L"LinkCode");
     app.showFriendCat = regReadDword(L"LinkShowFriend", 1) != 0;

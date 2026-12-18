@@ -3,6 +3,7 @@ import AppKit
 import Carbon   // IsSecureEventInputEnabled
 import Security
 import CryptoKit
+import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
@@ -38,6 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // (A test copy runs next to the real Whisku on purpose, so it leaves other apps alone.)
         if !DevBuild.isDev { KuroCatMigration.quitRunningKuroCat() }
 
+        // The look the cat wore last time (its file must still be there and still be a valid look).
+        LookLibrary.shared.reload()
+        applySelectedLook()
         overlayWindow = OverlayWindow(defaultPlacement: DevBuild.isDev ? DevBuild.startOrigin : nil)
         DevBuild.addTag(to: overlayWindow.catView)
         overlayWindow.orderFrontRegardless()
@@ -352,7 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             menu.addItem(actionItem(Loc.showMyCat, #selector(toggleVisibility), on: isPetVisible))
         }
-        menu.addItem(actionItem(Loc.catCoat, #selector(openCatSettings)))   // coat, eyes, keyboard, size
+        menu.addItem(actionItem(Loc.catLook, #selector(openCatSettings)))   // look, eyes, keyboard, size
         menu.addItem(actionItem(Loc.showKeyBubbles, #selector(toggleKeyBubbles), on: CatSettings.shared.showKeyBadges))
         if catLink.isOn {
             menu.addItem(actionItem(Loc.pauseSharingMyCat, #selector(toggleSharingPaused), on: catLink.isSharingPaused))
@@ -527,9 +531,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Picking a coat also picks its own eye color (which can still be changed afterwards).
     func setCoat(_ coat: CatCoatTheme) {
+        LookLibrary.shared.selected = nil
+        CatRenderer.activeLook = nil
         CatSettings.shared.coatTheme = coat
         CatSettings.shared.eyeTheme = coat.defaultEye   // still freely changeable afterwards
         catLink.profileChanged()
+    }
+
+    // MARK: Looks
+
+    /// Puts on the look in `file` (from the looks folder). The coat setting becomes the look's base cat, which is
+    /// what a friend sees over Cat Link; the eye color starts as that cat's own, as with a coat.
+    func setLook(_ file: String) {
+        guard let look = LookLibrary.shared.look(file) else { return }
+        let paint = LookPaint(look)
+        LookLibrary.shared.selected = file
+        CatRenderer.activeLook = paint
+        CatSettings.shared.coatTheme = paint.coat
+        CatSettings.shared.eyeTheme = paint.coat.defaultEye
+        catLink.profileChanged()
+    }
+
+    /// At launch: wear the chosen look again, or forget it if its file is gone or no longer valid (the cat then
+    /// keeps the look's base cat, which the coat setting already holds).
+    private func applySelectedLook() {
+        let library = LookLibrary.shared
+        if let file = library.selected, let look = library.look(file) {
+            let paint = LookPaint(look)
+            CatRenderer.activeLook = paint
+            if CatSettings.shared.coatTheme != paint.coat { CatSettings.shared.coatTheme = paint.coat }
+        } else {
+            library.selected = nil
+            CatRenderer.activeLook = nil
+        }
+    }
+
+    /// Settings › Cat › Import…: pick a look file, check it, copy it into the looks folder and put it on.
+    func importLook(from window: NSWindow?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "whiskulook"), .json].compactMap { $0 }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            switch LookLibrary.shared.importFile(url) {
+            case .added(let entry):
+                self.setLook(entry.file)
+            case .refused(let problems):
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = Loc.lookCantBeUsed
+                let lines = problems.prefix(8).map(\.line) + (problems.count > 8 ? ["… \(problems.count - 8) more"] : [])
+                alert.informativeText = lines.joined(separator: "\n")
+                alert.addButton(withTitle: Loc.ok)
+                if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+            }
+            SettingsWindow.shared.looksChanged()
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
+    }
+
+    /// Settings › Cat › Delete: after asking, moves the worn look's file to the Trash; the cat keeps its base cat.
+    func deleteLook(_ file: String, from window: NSWindow?) {
+        guard let entry = LookLibrary.shared.entries.first(where: { $0.file == file }) else { return }
+        let alert = NSAlert()
+        alert.messageText = Loc.deleteLookQuestion(entry.name)
+        alert.informativeText = Loc.lookGoesToTrash
+        alert.addButton(withTitle: Loc.deleteLook)
+        alert.addButton(withTitle: Loc.cancel)
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            let coat = CatSettings.shared.coatTheme
+            LookLibrary.shared.delete(file)
+            if CatRenderer.activeLook != nil && LookLibrary.shared.selected == nil { self.setCoat(coat) }
+            SettingsWindow.shared.looksChanged()
+        }
+        if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
     }
 
     func setKeyboardTheme(_ theme: KeyboardTheme) {

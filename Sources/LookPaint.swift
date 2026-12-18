@@ -44,8 +44,8 @@ final class LookPaint {
             var list: [Piece] = []
             var clip = false
             for shape in shapes {
-                let split = shape.smooth || part.kind == .bending
                 let isFill = shape.paint == .fill
+                let split = shape.smooth || part.kind == .bending || !isFill   // as LookCheck.drawnPoints counts
                 var rings = [LookPaint.flatten(shape.points, closed: isFill, smooth: shape.smooth, split: split, size: part.restSize)]
                 for hole in shape.holes {
                     rings.append(LookPaint.flatten(hole, closed: true, smooth: shape.smooth, split: split, size: part.restSize))

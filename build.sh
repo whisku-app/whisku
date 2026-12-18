@@ -138,6 +138,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/LookFile.swift"
     "$ROOT/Sources/LookPaint.swift"
     "$ROOT/Sources/LookPreview.swift"
+    "$ROOT/Sources/LookLibrary.swift"
     "$ROOT/Sources/main.swift"
 )
 

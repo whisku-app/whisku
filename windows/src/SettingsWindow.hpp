@@ -26,7 +26,7 @@ inline const wchar_t* tabTitle(int tab) {
 enum Id : int {
     IdTabs = 5000,
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
-    IdCoat, IdEye, IdKeyboard, IdSize,
+    IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEye, IdKeyboard, IdSize,
     IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoWake, IdDemoCover,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
     IdBreakMinutes, IdBreakPreview,
@@ -79,6 +79,7 @@ inline std::wstring shapeOf(AppState& app) {
     s += app.link.status() == catlink::Status::Reconnecting && !app.link.lastError().empty() ? L"reason;" : L"";
     s += !app.availableUpdateVersion.empty() ? L"update;" : L"";
     s += app.isUpdating ? L"updating;" : L"";
+    for (const auto& e : looks::entries()) { s += L"look:"; s += e.file; s += L";"; }   // the Look list
     return s;
 }
 
@@ -313,13 +314,27 @@ inline void buildGeneral(AppState& app, Builder& b) {
     });
 }
 
+/// The Look list's row: the four coats, then the looks from the looks folder.
+inline int lookChoice(AppState& app) {
+    if (app.lookPaint) {
+        const std::wstring file = looks::selected();
+        const auto& list = looks::entries();
+        for (size_t i = 0; i < list.size(); ++i) if (list[i].file == file) return 4 + (int)i;
+    }
+    return (int)app.settings.coatTheme;
+}
+
 inline void buildCat(AppState& app, Builder& b) {
-    b.group(Loc::look(), [&] {
-        b.choice(Loc::coat(), IdCoat, {
+    b.group(Loc::catAndKeyboard(), [&] {
+        std::vector<std::wstring> items = {
             Loc::classicBlackCatOriginal(), Loc::sealPointSiamese(),
-            Loc::americanShorthairSilverTabby(), Loc::orangeWhite() },
-            (int)app.settings.coatTheme);
-        b.note(Loc::aNewCoatComes());
+            Loc::americanShorthairSilverTabby(), Loc::orangeWhite() };
+        for (const auto& e : looks::entries()) items.push_back(utf8ToWide(e.name));
+        b.choice(Loc::look(), IdCoat, items, lookChoice(app));
+        std::vector<HWND> row;
+        b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::deleteLook(), IdDeleteLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
+        if (row.size() > 1) EnableWindow(row[1], app.lookPaint != nullptr);
+        b.note(Loc::aNewLookComes());
         b.choice(Loc::eyeColor(), IdEye, {
             Loc::classicNeonChartreuseOriginal(), Loc::siameseSapphireBlue(),
             Loc::amberGold(), Loc::iceBlue(), Loc::softAmber(), Loc::paleGoldGreen() },
@@ -637,7 +652,8 @@ inline void refresh(AppState& app) {
     setCheck(IdAlwaysOnTop, app.settings.alwaysOnTop);
     setCheck(IdFullScreenOverlay, app.settings.fullScreenOverlay);
     setCheck(IdClickThrough, app.settings.fullClickThrough);
-    setChoice(IdCoat, (int)app.settings.coatTheme);
+    setChoice(IdCoat, lookChoice(app));
+    enable(IdDeleteLook, app.lookPaint != nullptr);
     setChoice(IdEye, (int)app.settings.eyeTheme);
     setChoice(IdKeyboard, (int)app.settings.keyboardTheme);
     setChoice(IdSize, sizeIndex(app.settings.scale));
@@ -722,14 +738,21 @@ inline void onCommand(AppState& app, int id, int notification) {
             app.settings.posY = -99999;
             applyWindowScaleAndPosition(app, false);
             break;
-        case IdCoat: {
-            auto coat = (CatCoatTheme)std::clamp(chosen(id), 0, 3);
-            app.settings.coatTheme = coat;   // a new coat comes with its own eye color
-            app.settings.eyeTheme = defaultEyeFor(coat);
-            app.settings.saveToRegistry();
-            app.link.profileChanged();
+        case IdCoat: {   // a coat, or a look (a new one comes with its own eye color)
+            int i = chosen(id);
+            if (i >= 0 && i < 4) setCoat(app, (CatCoatTheme)i);
+            else if (i >= 4 && i - 4 < (int)looks::entries().size()) setLook(app, looks::entries()[(size_t)(i - 4)].file);
             break;
         }
+        case IdImportLook:
+            if (importLook(app, st.hwnd)) { rebuild(app); showTab(st.tab); }
+            break;
+        case IdDeleteLook:
+            if (deleteLook(app, st.hwnd)) { rebuild(app); showTab(st.tab); }
+            break;
+        case IdMakeLook:
+            ShellExecuteW(nullptr, L"open", L"https://whisku.app/look/", nullptr, nullptr, SW_SHOWNORMAL);
+            break;
         case IdEye:
             app.settings.eyeTheme = (EyeColorTheme)std::clamp(chosen(id), 0, 5);
             app.settings.saveToRegistry();
@@ -1034,6 +1057,7 @@ inline void open(AppState& app, int tab = -1) {
         SetForegroundWindow(st.hwnd);
         return;
     }
+    looks::reload();   // looks saved into the folder since (by an AI agent, say) show up now
     static bool registered = false;
     if (!registered) {
         INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_TAB_CLASSES | ICC_LINK_CLASS | ICC_STANDARD_CLASSES };

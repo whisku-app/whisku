@@ -18,6 +18,7 @@ if CommandLine.arguments.contains("--look-check") { LookCheck.runCheck(arguments
 if CommandLine.arguments.contains("--look-selftest") { LookCheck.runSelfTest(arguments: CommandLine.arguments) }
 // `Whisku --look-preview <file> <out.png>`: a picture of the look in eight poses.
 if CommandLine.arguments.contains("--look-preview") { LookPreview.run(arguments: CommandLine.arguments) }
+if CommandLine.arguments.contains("--look-library-selftest") { LookLibrary.runSelfTest(arguments: CommandLine.arguments) }
 
 // `Whisku --verify-update <Whisku.app>`: exit 0 if that app is signed like this one, so the
 // in-app updater would install it (used by scripts/release.sh before publishing).

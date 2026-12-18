@@ -161,8 +161,9 @@ inline int64_t pieces(int64_t du, int64_t dv, RestSize size) {
     return k;
 }
 
-/// Points a ring or line is drawn with. Smooth curves, and every edge on legs and the tail, are split into
-/// pieces of at most 3 cat units; straight edges on the head, belly, back and ears stay one piece.
+/// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on legs and the tail are split
+/// into pieces of at most 3 cat units; straight edges of fills on the head, belly, back and ears stay one piece (a
+/// stroke costs by its length, a fill doesn't).
 inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size) {
     const size_t n = ring.size();
     if (!split || n < 2) return n;
@@ -176,7 +177,7 @@ inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool spli
 }
 
 inline size_t drawnPoints(const Shape& shape, Part part) {
-    const bool split = shape.smooth || kind(part) == Kind::Bending;
+    const bool split = shape.smooth || kind(part) == Kind::Bending || shape.stroke;
     size_t n = drawnPoints(shape.points, !shape.stroke, split, restSize(part));
     for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part));
     return n;
@@ -214,7 +215,7 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
 
 /// A shape's rings (a fill's outline and holes, or a stroke's line) cut into the points they're drawn with.
 inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part) {
-    const bool split = shape.smooth || kind(part) == Kind::Bending;
+    const bool split = shape.smooth || kind(part) == Kind::Bending || shape.stroke;
     std::vector<std::vector<Point>> rings;
     rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part)));
     for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part)));
@@ -664,7 +665,7 @@ public:
                     for (const auto& sh : shapes) drawn += cost(sh, part);
                     if (drawn > maxDrawnPoints(part)) {
                         error("limit-points", path, "is drawn with " + std::to_string(drawn) + " points (at most " + std::to_string(maxDrawnPoints(part))
-                            + "; smooth curves, and every edge on legs and the tail, take a point per 3 cat units, and a stroke's points count 6 times)");
+                            + "; smooth curves, strokes, and every edge on legs and the tail take a point per 3 cat units, and a stroke's points count 6 times)");
                     }
                     const int64_t area = doubleArea(shapes);
                     if (area > MaxAreaPerPart * 2 * 10000) {

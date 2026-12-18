@@ -107,6 +107,7 @@ ok-stroke-weight-leg-100.whiskulook ok -
 bad-limit-points-stroke-leg.whiskulook bad limit-points
 ok-stroke-weight-ear-40.whiskulook ok -
 bad-limit-points-stroke-ear.whiskulook bad limit-points
+bad-limit-points-stroke-straight-head.whiskulook bad limit-points
 ok-stroke-smooth-tail.whiskulook ok -
 ok-area-15000.whiskulook ok -
 bad-limit-area.whiskulook bad limit-area
