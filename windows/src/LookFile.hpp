@@ -182,6 +182,45 @@ inline size_t drawnPoints(const Shape& shape, Part part) {
     return n;
 }
 
+/// The points a ring or line is drawn with: smooth curves (uniform Catmull-Rom) and, where `split`, straight edges
+/// are cut into `pieces` pieces each; other straight edges keep their points. The count is always `drawnPoints`.
+/// (Sources/LookPaint.swift's flatten does exactly the same.)
+inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, bool smooth, bool split, RestSize size) {
+    const long n = (long)ring.size();
+    if (!split || n < 2) return ring;
+    auto at = [&](long i) -> const Point& {
+        return closed ? ring[(size_t)(((i % n) + n) % n)] : ring[(size_t)std::max(0L, std::min(n - 1, i))];
+    };
+    std::vector<Point> out;
+    for (long i = 0; i < (closed ? n : n - 1); ++i) {
+        const Point &p0 = at(i - 1), &p1 = at(i), &p2 = at(i + 1), &p3 = at(i + 2);
+        const int64_t k = pieces(centi(p2.u) - centi(p1.u), centi(p2.v) - centi(p1.v), size);
+        for (int64_t j = 0; j < k; ++j) {
+            const double t = (double)j / (double)k;
+            if (smooth) {
+                const double t2 = t * t, t3 = t2 * t;
+                auto cr = [&](double a, double b, double c, double d) {
+                    return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+                };
+                out.push_back({ cr(p0.u, p1.u, p2.u, p3.u), cr(p0.v, p1.v, p2.v, p3.v) });
+            } else {
+                out.push_back({ p1.u + (p2.u - p1.u) * t, p1.v + (p2.v - p1.v) * t });
+            }
+        }
+    }
+    if (!closed) out.push_back(ring[(size_t)n - 1]);
+    return out;
+}
+
+/// A shape's rings (a fill's outline and holes, or a stroke's line) cut into the points they're drawn with.
+inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part) {
+    const bool split = shape.smooth || kind(part) == Kind::Bending;
+    std::vector<std::vector<Point>> rings;
+    rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part)));
+    for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part)));
+    return rings;
+}
+
 /// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke.
 inline size_t cost(const Shape& shape, Part part) { return drawnPoints(shape, part) * (shape.stroke ? StrokeWeight : 1); }
 
@@ -924,6 +963,20 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
             if (p.level == Problem::Warning) warnings.insert(p.code);
         }
         std::string got = "errors [" + join(errors) + "] warnings [" + join(warnings) + "]";
+        // The drawing code cuts shapes into exactly as many points as the limits count.
+        if (r.look) {
+            for (const auto& [part, shapes] : r.look->parts) {
+                size_t counted = 0, cut = 0;
+                for (const auto& sh : shapes) {
+                    counted += drawnPoints(sh, part);
+                    for (const auto& ring : flattenShape(sh, part)) cut += ring.size();
+                }
+                if (cut != counted) {
+                    expect(false, file + ": " + partName(part) + " is drawn with " + std::to_string(cut) + " points, the check counts "
+                        + std::to_string(counted));
+                }
+            }
+        }
         if (kind == "ok") expect(r.look && errors.empty() && warnings.empty(), file + ": loads cleanly (" + got + ")");
         else if (kind == "bad") expect(!r.look && errors == expected, file + ": refused with " + fields[2] + " (" + got + ")");
         else if (kind == "warn") expect(r.look && errors.empty() && warnings == expected, file + ": loads with " + fields[2] + " (" + got + ")");

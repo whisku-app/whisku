@@ -62,6 +62,16 @@ jobs:
           start "" /wait Whisku.exe --render-preview preview.png
           dir preview.png
 
+      - name: Render look previews (the same test looks the Mac draws)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: cmd
+        run: |
+          cd windows
+          start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-mochi.whiskulook look-preview-mochi.png
+          start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-grid-test.whiskulook look-preview-grid.png
+          start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-colors-siamese.whiskulook look-preview-colors.png
+          dir look-preview-*.png
+
       - name: Upload Whisku.exe, the self-test logs and screenshots
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -72,6 +82,7 @@ jobs:
             windows/whisku-*.txt
             windows/whisku-settings-*.png
             windows/preview.png
+            windows/look-preview-*.png
 
   build-macos:
     runs-on: macos-latest

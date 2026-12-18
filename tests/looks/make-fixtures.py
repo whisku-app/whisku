@@ -117,6 +117,30 @@ add("ok-mochi.whiskulook", "ok", "-", js({
     },
 }, pretty=True))
 add("ok-minimal.whiskulook", "ok", "-", js({"whiskuLook": 1, "name": "Plain", "base": "siamese"}))
+
+
+def grid_test(base):
+    """Red at each part's (0, 0) corner, blue at (100, 100), a green line along the legs and tail: shows where every
+    grid sits and which way it runs (also drawn by CI as a preview picture on Windows)."""
+    def rect(u0, u1, v0, v1, c):
+        return {"fill": c, "smooth": False, "points": [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]}
+    parts = {p: [rect(0, 50, 0, 50, "#E53935"), rect(50, 100, 50, 100, "#1E88E5")]
+             for p in ["head", "belly", "leftEar", "rightEar"]}
+    for p in ["leftArmFront", "rightArmFront", "leftArmBack", "rightArmBack", "leftHindFront", "rightHindFront", "tail"]:
+        parts[p] = [rect(0, 50, 0, 50, "#E53935"), rect(50, 100, 50, 100, "#1E88E5"),
+                    rect(0, 80 if p == "tail" else 100, 46, 54, "#43A047")]
+    return {"whiskuLook": 1, "name": "Grid test", "base": base, "parts": parts}
+
+
+add("ok-grid-test.whiskulook", "ok", "-", js(grid_test("black"), pretty=True))
+add("ok-colors-siamese.whiskulook", "ok", "-", js({
+    "whiskuLook": 1, "name": "Colors test", "base": "siamese",
+    "colors": {"fur": "#5B4A3F", "nose": "#E8A0A8", "mouth": "#3A2A24", "whiskers": "#FFFFFF", "outline": "#F2C14E",
+               "pads": "#7FD1B9", "eyes": "#7E57C2"},
+    "parts": {"head": [{"fill": "#F4F1EA", "points": [[43, 83], [57, 83], [60, 92], [50, 100], [40, 92]]}],
+              "rightArmBack": [{"fill": "#F4F1EA", "smooth": False, "points": [[74, -20], [120, -20], [120, 120], [74, 120]]}],
+              "tail": [{"fill": "#F4F1EA", "smooth": False, "points": [[84, -20], [120, -20], [120, 120], [84, 120]]}]},
+}, pretty=True))
 parts_all = ["head", "leftEar", "rightEar", "belly", "back", "leftArmFront", "leftArmBack", "rightArmFront",
              "rightArmBack", "leftHindFront", "leftHindBack", "rightHindFront", "rightHindBack", "tail"]
 add("ok-everything.whiskulook", "ok", "-", js({

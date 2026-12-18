@@ -1,6 +1,8 @@
 # Written by make-fixtures.py (don't edit by hand). <file> <ok|bad|warn> <codes or ->
 ok-mochi.whiskulook ok -
 ok-minimal.whiskulook ok -
+ok-grid-test.whiskulook ok -
+ok-colors-siamese.whiskulook ok -
 ok-everything.whiskulook ok -
 ok-bom.whiskulook ok -
 ok-name-cleaned.whiskulook ok -

@@ -1,0 +1,91 @@
+{
+  "whiskuLook": 1,
+  "name": "Colors test",
+  "base": "siamese",
+  "colors": {
+    "fur": "#5B4A3F",
+    "nose": "#E8A0A8",
+    "mouth": "#3A2A24",
+    "whiskers": "#FFFFFF",
+    "outline": "#F2C14E",
+    "pads": "#7FD1B9",
+    "eyes": "#7E57C2"
+  },
+  "parts": {
+    "head": [
+      {
+        "fill": "#F4F1EA",
+        "points": [
+          [
+            43,
+            83
+          ],
+          [
+            57,
+            83
+          ],
+          [
+            60,
+            92
+          ],
+          [
+            50,
+            100
+          ],
+          [
+            40,
+            92
+          ]
+        ]
+      }
+    ],
+    "rightArmBack": [
+      {
+        "fill": "#F4F1EA",
+        "smooth": false,
+        "points": [
+          [
+            74,
+            -20
+          ],
+          [
+            120,
+            -20
+          ],
+          [
+            120,
+            120
+          ],
+          [
+            74,
+            120
+          ]
+        ]
+      }
+    ],
+    "tail": [
+      {
+        "fill": "#F4F1EA",
+        "smooth": false,
+        "points": [
+          [
+            84,
+            -20
+          ],
+          [
+            120,
+            -20
+          ],
+          [
+            120,
+            120
+          ],
+          [
+            84,
+            120
+          ]
+        ]
+      }
+    ]
+  }
+}

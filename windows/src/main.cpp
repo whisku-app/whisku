@@ -2729,6 +2729,120 @@ int renderPreviewSheet(const std::wstring& outPath) {
     return ok ? 0 : 1;
 }
 
+// MARK: - Look preview (`--look-preview <file> <out.png>`)
+
+look::Result readLookFile(const std::wstring& path);
+void writeToCaller(const std::string& utf8);
+std::optional<std::wstring> stringArgument(const wchar_t* flag);
+
+/// The look in eight poses on one picture (the same poses as the Mac's LookPreview), so whoever made it can see it
+/// without installing it. Changes no settings.
+int runLookPreview() {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::wstring file, out;
+    for (int i = 1; argv && i + 2 < argc; ++i) {
+        if (wcscmp(argv[i], L"--look-preview") == 0) { file = argv[i + 1]; out = argv[i + 2]; }
+    }
+    if (argv) LocalFree(argv);
+    if (file.empty() || out.empty()) {
+        writeToCaller("usage: Whisku --look-preview <file.whiskulook> <out.png>\n");
+        return 2;
+    }
+    look::Result r = readLookFile(file);
+    if (!r.look) {
+        int code = 0;
+        writeToCaller(look::checkReport(r, code));
+        if (code == 1) writeToCaller("REFUSED: the look has errors, so there is no picture\n");
+        return code;
+    }
+    writeToCaller(look::problemLines(r.problems));
+    const look::Paint paint(*r.look);
+
+    Gdiplus::GdiplusStartupInput in;
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartup(&token, &in, nullptr);
+    CatSettings st;
+    st.coatTheme = paint.coat;
+    st.eyeTheme = defaultEyeFor(paint.coat);
+    st.keyboardTheme = KeyboardTheme::ClassicMilk;
+    st.showKeyBadges = st.showMouseBadges = false;
+
+    auto rest = [](CatPhysics& p) {
+        p.leftPaw.x.value = CatPhysics::LeftPawRest.x; p.leftPaw.y.value = CatPhysics::LeftPawRest.y;
+        p.rightPaw.x.value = CatPhysics::RightPawRest.x; p.rightPaw.y.value = CatPhysics::RightPawRest.y;
+    };
+    auto key = [](PhysicalKey k) { return KeyboardLayout::canvasPointForKey(k); };
+    struct Pose { const wchar_t* name; std::function<void(CatPhysics&)> set; };
+    const std::vector<Pose> poses = {
+        { L"Sitting", [&](CatPhysics& p) { rest(p); } },
+        { L"Typing, head turned", [&](CatPhysics& p) {
+            Pt l = key(PhysicalKey::O), r = key(PhysicalKey::F);
+            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
+            p.leftPawTyping = p.rightPawTyping = true;
+            p.headYaw.value = 0.72f; p.headPitch.value = 0.6f; p.headTilt.value = 0.09f;
+            p.eyeGaze.x.value = 0.65f; p.eyeGaze.y.value = 0.6f; } },
+        { L"Using the mouse", [&](CatPhysics& p) {
+            rest(p);
+            p.leftPaw.x.value = CatPhysics::MouseBaseCenter.x + 2; p.leftPaw.y.value = CatPhysics::MouseBaseCenter.y - 3;
+            p.leftPawOnMouse = true;
+            p.bodyShiftX.value = -9; p.bodyTilt.value = -0.07f;
+            p.headYaw.value = -0.88f; p.headPitch.value = -0.5f; p.headTilt.value = -0.11f;
+            p.eyeGaze.x.value = -0.78f; p.eyeGaze.y.value = -0.5f; } },
+        { L"Waving (pad side)", [&](CatPhysics& p) {
+            rest(p); p.rightPaw.x.value = 214; p.rightPaw.y.value = 146; p.rightPawTyping = true; p.wantsAttention = true; } },
+        { L"Covering its eyes", [&](CatPhysics& p) {
+            p.coverLevel = 1; p.leftPawTyping = p.rightPawTyping = true;
+            Pt l = p.coverPawPoint(true), r = p.coverPawPoint(false);
+            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
+            p.headPitch.value = 0.22f; } },
+        { L"Grumpy, tail tucking", [&](CatPhysics& p) { rest(p); p.angerLevel = 1; p.tailTuck = 0.45f; p.earFold.value = 0.6f; } },
+        { L"Hind foot on a key", [&](CatPhysics& p) {
+            Pt l = key(PhysicalKey::Space), r = key(PhysicalKey::W), f = key(PhysicalKey::LeftShift);
+            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
+            p.leftPawTyping = p.rightPawTyping = true;
+            p.hindFoot.x.value = f.x; p.hindFoot.y.value = f.y; p.hindFootActive.value = 1; p.headPitch.value = 0.5f; } },
+        { L"Asleep", [&](CatPhysics& p) { rest(p); p.sleepiness = 1; p.headPitch.value = 0.35f; } },
+    };
+
+    // 4 across, 2 down, at twice the cat's size (the canvas's top 20 is empty room for bubbles).
+    const float scale = 2.0f, cellW = 360, cellH = 300, labelH = 24, top = 40;
+    const int cols = 4, rows = ((int)poses.size() + cols - 1) / cols;
+    Gdiplus::Bitmap sheet((INT)(cellW * cols * scale), (INT)((top + (cellH + labelH) * rows) * scale), PixelFormat32bppARGB);
+    {
+        Gdiplus::Graphics g(&sheet);
+        g.Clear(Gdiplus::Color(255, 204, 209, 204));
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+        g.ScaleTransform(scale, scale);
+        Gdiplus::FontFamily ff(L"Segoe UI");
+        Gdiplus::Font titleFont(&ff, 17.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        Gdiplus::Font font(&ff, 13.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        Gdiplus::SolidBrush ink(Gdiplus::Color(255, 31, 31, 31));
+        std::wstring title = L"Look \"" + utf8ToWide(r.look->name) + L"\" (base " + utf8ToWide(look::baseName(r.look->base)) + L")";
+        g.DrawString(title.c_str(), -1, &titleFont, Gdiplus::PointF(14, 10), &ink);
+        for (size_t i = 0; i < poses.size(); ++i) {
+            const float x = (float)(i % cols) * cellW, y = top + (float)(i / cols) * (cellH + labelH);
+            CatPhysics p;
+            poses[i].set(p);
+            Gdiplus::GraphicsState state = g.Save();
+            g.TranslateTransform(x, y - 20);
+            g.SetClip(Gdiplus::RectF(0, 20, cellW, cellH), Gdiplus::CombineModeIntersect);
+            CatRenderer::draw(g, p, st, &paint);
+            g.Restore(state);
+            g.DrawString(poses[i].name, -1, &font, Gdiplus::PointF(x + 14, y + cellH), &ink);
+        }
+    }
+    CLSID png;
+    const bool ok = pngEncoder(png) && sheet.Save(out.c_str(), &png, nullptr) == Gdiplus::Ok;
+    textcache::shutdownGdiplus(token);
+    if (!ok) { writeToCaller("error [file] can't write the picture\n"); return 2; }
+    int n = WideCharToMultiByte(CP_UTF8, 0, out.c_str(), (int)out.size(), nullptr, 0, nullptr, nullptr);
+    std::string outUtf8(n > 0 ? n : 0, '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, out.c_str(), (int)out.size(), &outUtf8[0], n, nullptr, nullptr);
+    writeToCaller("wrote " + outUtf8 + "\n");
+    return 0;
+}
+
 // MARK: - Speed benchmark (`--bench-render`, `--bench-present`; nothing here runs in normal use)
 
 namespace bench {
@@ -2827,6 +2941,9 @@ struct Buffer {
     ~Buffer() { if (old) SelectObject(dc, old); if (bmp) DeleteObject(bmp); if (dc) DeleteDC(dc); }
 };
 
+/// `--look <file>`: the user's cat wears this look (for measuring what a look costs); a friend's cat never does.
+const look::Paint* benchLook = nullptr;
+
 /// Draws one frame exactly as tickAndRender / renderFriendCat do.
 void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings& st, const Scene& scene,
                const claude::Center& bubbles) {
@@ -2834,7 +2951,7 @@ void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings
     Gdiplus::Graphics g(&bmp);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
     g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
-    CatRenderer::draw(g, p, st);
+    CatRenderer::draw(g, p, st, scene.friendCat ? nullptr : benchLook);
     if (scene.friendCat) drawFriendLabel(g, L"Mochi · online", false);
     if (scene.claudeBubbles) bubbles.draw(g, nowSeconds());
     textcache::dropLoose();   // fonts made with the cache off are freed with each frame, as they used to be
@@ -2877,6 +2994,14 @@ int runRender() {
 
     std::string log = line("Whisku render benchmark: Windows, %dx%d px (%dx), %d frames per scene each way, paced at 60 fps", w, h, scale, frames);
     log += "before = keyboard drawn in full, text set up every frame (as v1.5.0); now = this build\n";
+    std::unique_ptr<look::Paint> lookPaint;
+    if (auto lookFile = stringArgument(L"--look")) {
+        look::Result r = readLookFile(*lookFile);
+        if (!r.look) { writeLog(L"whisku-bench-render.txt", log + "The look can't be used:\n" + look::problemLines(r.problems)); return 1; }
+        lookPaint = std::make_unique<look::Paint>(*r.look);
+        benchLook = lookPaint.get();
+        log += "Wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+    }
     log += line("%-16s%-8s%-16s%-8s%-8s%-9s%-15s%s", "scene", "way", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached");
     {
         Buffer buf(w, h);
@@ -5255,6 +5380,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (commandLineHasFlag(L"--placement-selftest")) return runPlacementSelfTest();
     if (commandLineHasFlag(L"--look-check")) return runLookCheck();
     if (commandLineHasFlag(L"--look-selftest")) return runLookSelfTest();
+    if (commandLineHasFlag(L"--look-preview")) return runLookPreview();
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();
