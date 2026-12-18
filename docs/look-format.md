@@ -1,0 +1,96 @@
+# Look files (`.whiskulook`)
+
+A look is paint on top of one of Whisku's four cats: patches, spots, stripes and colors. Looks are made on
+whisku.app or by an AI agent, and added to Whisku in Settings › Cat. This is format version 1 (draft until
+Whisku 1.6.0; the limits may still change).
+
+## The file
+
+- One JSON object, UTF-8 (a BOM is allowed), at most 64 KB.
+- Strict JSON: no comments, no trailing commas, no NaN or Infinity, no duplicate keys, nesting at most 16 deep.
+- Keys starting with `_` are comments and are ignored. Other unknown keys are ignored too, so newer files still load
+  in older versions of Whisku; `--look-check` warns about each one.
+
+```json
+{
+  "whiskuLook": 1,
+  "name": "Mochi",
+  "base": "black",
+  "colors": { "nose": "#E8A0A8" },
+  "parts": {
+    "belly": [ { "fill": "#F4F1EA", "points": [[42,38],[55,32],[64,44],[66,67],[60,88],[48,94],[38,81],[37,57]] } ],
+    "rightArmFront": [ { "fill": "#F4F1EA", "smooth": false, "points": [[74,-20],[120,-20],[120,120],[74,120]] } ],
+    "tail": [ { "stroke": "#2A2522", "width": 1.5, "points": [[30,20],[30,80]] } ]
+  }
+}
+```
+
+| Key | Rule |
+|---|---|
+| `whiskuLook` | Required: `1`. A higher number means the look needs a newer Whisku. |
+| `name` | Required: 1–40 characters after control and bidi-override characters are removed and the ends trimmed. |
+| `base` | Required: `black`, `siamese`, `shorthair` or `orangeWhite`. Anything the look doesn't paint stays as on this cat. |
+| `colors` | Optional: `fur`, `nose`, `mouth`, `whiskers`, `outline`, `pads`, `eyes`. |
+| `parts` | Optional: part name → list of shapes. |
+| `shape` | Reserved for later (body shape); ignored. |
+
+Colors are `"#RRGGBB"` or `"#RRGGBBAA"`.
+
+## Parts
+
+`head`, `leftEar`, `rightEar`, `belly`, `back`, `leftArmFront`, `leftArmBack`, `rightArmFront`, `rightArmBack`,
+`leftHindFront`, `leftHindBack`, `rightHindFront`, `rightHindBack`, `tail`.
+
+- Left and right are as you look at the cat. Front is the fur side, Back the pad side.
+- Each part has its own grid, 0–100 on both axes, that moves with it. The grids of the legs and the tail bend with
+  them. Ears and legs are mirrored left and right, so the same numbers paint a matching pair.
+- No pose shows `back`, `leftHindBack` or `rightHindBack` yet; paint on them is kept for later poses.
+
+## Shapes
+
+- `fill` (a filled shape) or `stroke` (a line) with a color: exactly one of them.
+- `points`: `[u, v]` pairs from −50 to 150. Paint outside the part is cut off at its outline. A fill needs at least
+  3 points, a stroke at least 2.
+- `holes` (fills only): rings of at least 3 points each, cut out of the fill.
+- `smooth` (default `true`): a smooth curve through the points; `false` keeps straight edges.
+- `width` (strokes only, required): more than 0, at most 12, in cat units (the cat is drawn on a 360 × 320 canvas).
+
+## Limits
+
+Each part may have only so much paint, so a look costs about as much to draw as Whisku's busiest built-in cat.
+
+| Part | Shapes | Drawn points |
+|---|---|---|
+| `head`, `belly`, `back` | 8 | 300 |
+| `leftEar`, `rightEar` | 2 | 40 |
+| legs and `tail` | 4 | 100 |
+
+- **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
+  holes included, added up.
+- **Drawn points** are the points a part is drawn with. A smooth curve, and every edge on a leg or the tail, is cut
+  into pieces of at most 3 cat units, so a long edge counts as several points. Straight edges on the head, belly, back
+  and ears count once.
+- A file over a limit is refused, with every problem listed. `--look-check` prints each part's numbers.
+- To keep a part under its shape limit, put all the paint of one color in one shape: the first ring in `points`, the
+  others in `holes` (rings that cross each other draw wrongly; separate islands are fine).
+
+### Counting exactly
+
+Every checker counts the same way, with whole numbers:
+
+1. Round each coordinate to hundredths of a grid unit, half away from zero: `c = round(x × 100)`.
+2. Each part has a size at rest, in cat units for its whole grid (u, v): head 104 × 86, belly and back 104 × 76,
+   ears 28 × 45, legs 60 × 16 (u runs along the leg), tail 70 × 11 (u runs along the tail).
+3. A segment from point p to point q with `du = c(q.u) − c(p.u)` and `dv = c(q.v) − c(p.v)` is drawn with `k`
+   pieces: the smallest `k ≥ 1` with `(30000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.
+4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
+   first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges on the head, belly, back
+   and ears), a ring or a stroke counts its own points.
+5. The area of a ring is half of `|Σ (c(pᵢ.u) × c(pᵢ₊₁.v) − c(pᵢ₊₁.u) × c(pᵢ.v))|`, in 1/10,000 grid units²; strokes
+   have no area.
+
+## Checking a file
+
+- `Whisku --look-check <file>` prints `OK` or one line per problem, then exits with 0 (the look loads), 1 (refused)
+  or 2 (the file can't be read). On Windows: `Whisku.exe --look-check <file>`.
+- `tests/looks/` holds the test files both apps must agree on (`--look-selftest tests/looks`, run in CI).

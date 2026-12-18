@@ -34,6 +34,7 @@
 #include "ClaudeAlerts.hpp"
 #include "BreakReminder.hpp"
 #include "ScreenPlacement.hpp"
+#include "LookFile.hpp"
 static_assert(placement::CanvasWidth == CatPhysics::CanvasWidth && placement::CanvasHeight == CatPhysics::CanvasHeight);
 #include <UIAutomation.h>
 #include <mmdeviceapi.h>
@@ -3052,6 +3053,115 @@ int runPresent() {
 
 }  // namespace bench
 
+// MARK: - Look files (`--look-check`, `--look-selftest`; rules in docs/look-format.md)
+
+/// The value after `flag` on the command line, if there is one.
+std::optional<std::wstring> stringArgument(const wchar_t* flag) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::optional<std::wstring> value;
+    for (int i = 1; argv && i + 1 < argc; ++i) {
+        if (wcscmp(argv[i], flag) == 0) { value = argv[i + 1]; break; }
+    }
+    if (argv) LocalFree(argv);
+    return value;
+}
+
+/// A whole file, or nothing if it can't be read or is bigger than `maxBytes` (then `size` says how big).
+std::optional<std::string> readSmallFile(const std::wstring& path, uint64_t maxBytes, uint64_t& size) {
+    size = 0;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return std::nullopt;   // also a folder
+    LARGE_INTEGER li{};
+    if (!GetFileSizeEx(f, &li)) { CloseHandle(f); return std::nullopt; }
+    size = (uint64_t)li.QuadPart;
+    if (size > maxBytes) { CloseHandle(f); return std::nullopt; }
+    std::string bytes((size_t)size, '\0');
+    DWORD read = 0;
+    BOOL ok = bytes.empty() ? TRUE : ReadFile(f, bytes.data(), (DWORD)bytes.size(), &read, nullptr);
+    CloseHandle(f);
+    if (!ok || read != bytes.size()) return std::nullopt;
+    return bytes;
+}
+
+/// Reads and checks a look file. The size is checked before reading, so a huge file is never loaded.
+look::Result readLookFile(const std::wstring& path) {
+    uint64_t size = 0;
+    auto bytes = readSmallFile(path, look::MaxFileBytes, size);
+    if (!bytes) {
+        if (size > look::MaxFileBytes) {
+            look::Result r;
+            r.problems.push_back(look::tooBig(size));
+            return r;
+        }
+        return look::cantRead();
+    }
+    return look::check(*bytes);
+}
+
+/// Text for whoever ran Whisku.exe from a command line: the pipe or file it reads, else its console.
+/// (Whisku is a GUI app, so it has no console of its own.)
+void writeToCaller(const std::string& utf8) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!out || out == INVALID_HANDLE_VALUE) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        }
+    }
+    if (!out || out == INVALID_HANDLE_VALUE) return;
+    DWORD mode = 0, written = 0;
+    if (GetConsoleMode(out, &mode)) {
+        std::wstring w = utf8ToWide(utf8);
+        WriteConsoleW(out, w.c_str(), (DWORD)w.size(), &written, nullptr);
+    } else {
+        WriteFile(out, utf8.data(), (DWORD)utf8.size(), &written, nullptr);
+    }
+}
+
+/// `Whisku.exe --look-check <file>`: is this look file OK? Exit code 0 = it loads, 1 = refused, 2 = can't read.
+int runLookCheck() {
+    auto path = stringArgument(L"--look-check");
+    if (!path) {
+        writeToCaller("usage: Whisku --look-check <file.whiskulook>\n");
+        return 2;
+    }
+    int code = 0;
+    writeToCaller(look::checkReport(readLookFile(*path), code));
+    return code;
+}
+
+/// `Whisku.exe --look-selftest <folder>`: the shared look test files (tests/looks), the same ones the Mac app
+/// checks. Writes whisku-look-selftest.txt.
+int runLookSelfTest() {
+    auto folder = stringArgument(L"--look-selftest");
+    if (!folder) {
+        writeToCaller("usage: Whisku --look-selftest <folder>\n");
+        return 2;
+    }
+    const std::wstring dir = *folder;
+    uint64_t size = 0;
+    std::optional<std::string> manifest = readSmallFile(dir + L"\\expected.txt", 1024 * 1024, size);
+    std::vector<std::string> files;
+    WIN32_FIND_DATAW fd{};
+    HANDLE find = FindFirstFileW((dir + L"\\*.whiskulook").c_str(), &fd);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            std::wstring name = fd.cFileName;
+            int n = WideCharToMultiByte(CP_UTF8, 0, name.c_str(), (int)name.size(), nullptr, 0, nullptr, nullptr);
+            std::string utf8(n > 0 ? n : 0, '\0');
+            if (n > 0) WideCharToMultiByte(CP_UTF8, 0, name.c_str(), (int)name.size(), &utf8[0], n, nullptr, nullptr);
+            files.push_back(utf8);
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    int failures = 0;
+    std::string log = look::selfTest(manifest, [&](const std::string& file) {
+        return readLookFile(dir + L"\\" + utf8ToWide(file));
+    }, files, failures);
+    bench::writeLog(L"whisku-look-selftest.txt", log);
+    return failures == 0 ? 0 : 1;
+}
+
 // MARK: - Keyboard self-test (run on GitHub Actions by windows/selftest.ps1)
 
 /// `Whisku.exe --keyboard-selftest`: the keyboard drawn from saved pictures must match the keyboard drawn in full,
@@ -5143,6 +5253,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (commandLineHasFlag(L"--text-selftest")) return runTextSelfTest();
     if (commandLineHasFlag(L"--frame-pace-selftest")) return runFramePaceSelfTest();
     if (commandLineHasFlag(L"--placement-selftest")) return runPlacementSelfTest();
+    if (commandLineHasFlag(L"--look-check")) return runLookCheck();
+    if (commandLineHasFlag(L"--look-selftest")) return runLookSelfTest();
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();

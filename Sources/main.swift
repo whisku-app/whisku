@@ -12,6 +12,11 @@ if CommandLine.arguments.contains("--bench-present") { RenderBenchmark.runSendin
 if CommandLine.arguments.contains("--frame-pace-selftest") { FrameScheduler.runSelfTest() }
 if CommandLine.arguments.contains("--placement-selftest") { ScreenPlacement.runSelfTest() }
 
+// `Whisku --look-check <file>`: is this look file OK? (for AI agents and the website's guide)
+// `Whisku --look-selftest <folder>`: the shared look test files (tests/looks), also run by the Windows app.
+if CommandLine.arguments.contains("--look-check") { LookCheck.runCheck(arguments: CommandLine.arguments) }
+if CommandLine.arguments.contains("--look-selftest") { LookCheck.runSelfTest(arguments: CommandLine.arguments) }
+
 // `Whisku --verify-update <Whisku.app>`: exit 0 if that app is signed like this one, so the
 // in-app updater would install it (used by scripts/release.sh before publishing).
 if let idx = CommandLine.arguments.firstIndex(of: "--verify-update"), idx + 1 < CommandLine.arguments.count {

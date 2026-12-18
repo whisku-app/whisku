@@ -51,10 +51,14 @@ foreach ($option in $tests.Keys) {
     if (-not (Invoke-SelfTest @($option) $tests[$option])) { $failed += $option }
 }
 
+# The look test files are shared with the Mac app, so both apps read look files the same way.
+$looks = (Resolve-Path (Join-Path $PSScriptRoot "..\tests\looks")).Path
+if (-not (Invoke-SelfTest @("--look-selftest", "`"$looks`"") "whisku-look-selftest.txt")) { $failed += "--look-selftest" }
+
 Write-Host ""
 if ($failed.Count -gt 0) {
     Write-Host "==> Failed: $($failed -join ', ')"
     exit 1
 }
-Write-Host "==> All $($tests.Count + 1) self-tests passed."
+Write-Host "==> All $($tests.Count + 2) self-tests passed."
 exit 0

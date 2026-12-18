@@ -135,6 +135,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/SettingsWindow.swift"
     "$ROOT/Sources/FullScreenWatcher.swift"
     "$ROOT/Sources/RenderBenchmark.swift"
+    "$ROOT/Sources/LookFile.swift"
     "$ROOT/Sources/main.swift"
 )
 

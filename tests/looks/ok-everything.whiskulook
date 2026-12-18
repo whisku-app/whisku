@@ -1,0 +1,529 @@
+{
+  "_comment": "keys starting with _ are comments",
+  "whiskuLook": 1,
+  "name": "Evéry 猫 🐱",
+  "base": "orangeWhite",
+  "colors": {
+    "fur": "#aabbcc",
+    "nose": "#AABBCC80",
+    "mouth": "#000000",
+    "whiskers": "#FFFFFF",
+    "outline": "#123456",
+    "pads": "#FFC0CB",
+    "eyes": "#33AA33",
+    "_note": "ignored"
+  },
+  "parts": {
+    "head": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "leftEar": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "rightEar": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "belly": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "back": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "leftArmFront": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "leftArmBack": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "rightArmFront": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "rightArmBack": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "leftHindFront": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "leftHindBack": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "rightHindFront": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "rightHindBack": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ],
+    "tail": [
+      {
+        "fill": "#80808080",
+        "points": [
+          [
+            10,
+            10
+          ],
+          [
+            20,
+            10
+          ],
+          [
+            15,
+            20
+          ]
+        ],
+        "smooth": false,
+        "_why": "test"
+      },
+      {
+        "stroke": "#000000",
+        "width": 12,
+        "points": [
+          [
+            -50,
+            -50
+          ],
+          [
+            150,
+            150
+          ]
+        ],
+        "smooth": true
+      }
+    ]
+  },
+  "shape": {
+    "earSize": 1.2,
+    "anything": [
+      "is",
+      "ignored"
+    ]
+  }
+}
