@@ -122,6 +122,16 @@ def strokes(part):
     return out
 
 
+def paw_bands():
+    """Six bands over the bottom of the belly (v 75–100), 50 points each: every one reaches both tucked hind paws, so
+    each is drawn a second time on the toes (the paws' worst case)."""
+    ring = []
+    for i in range(50):           # around the band's 250-unit outline in steps of 5
+        d = i * 5.0
+        ring.append([d, 75.0] if d < 100 else [100.0, d - 25] if d < 125 else [225 - d, 100.0] if d < 225 else [0.0, 325 - d])
+    return [{"fill": COLORS[i], "smooth": False, "points": ring} for i in range(SHAPES["surface"])]
+
+
 def write(name, look):
     with open(os.path.join(HERE, name), "w") as fh:
         json.dump(look, fh, separators=(",", ":"))
@@ -135,6 +145,7 @@ def make(name, parts):
 write("max-fill-black.whiskulook", make("Max fills", {p: fills(p, False) for p in ALL}))
 write("max-clip-black.whiskulook", make("Max fills past the grid", {p: fills(p, True) for p in ALL}))
 write("max-stroke-black.whiskulook", make("Max strokes", {p: strokes(p) for p in ALL}))
+write("paw-worst-black.whiskulook", make("Paw worst", {**{p: fills(p, False) for p in ALL}, "belly": paw_bands()}))
 write("tabby-bar.whiskulook", {"whiskuLook": 1, "name": "Tabby bar", "base": "shorthair",
                                "_note": "An empty look on the Shorthair: its now minus before (before = the black cat) "
                                         "is what the silver tabby itself costs, the bar every look must stay near."})
