@@ -50,8 +50,11 @@ final class LookLibrary {
     func reload() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         var list: [Entry] = [], loaded: [String: Look] = [:]
+        var read = 0
         for name in names.sorted() where Self.isLookFile(name) && !name.hasPrefix(".") {
-            guard list.count < Self.maxListed else { break }
+            // At most maxListed looks, and at most twice that many files read (broken ones count too).
+            guard list.count < Self.maxListed, read < Self.maxListed * 2 else { break }
+            read += 1
             if let look = LookCheck.read(path: folder.appendingPathComponent(name).path).look {
                 list.append(Entry(file: name, name: look.name))
                 loaded[name] = look
@@ -68,12 +71,14 @@ final class LookLibrary {
 
     /// Checks a file and copies it into the folder (under a new name if one is taken by a different file).
     func importFile(_ url: URL) -> ImportResult {
-        let (look, problems) = LookCheck.read(path: url.path)
+        let read = LookCheck.readBytes(path: url.path)
+        guard let bytes = read.bytes else { return .refused(read.problem.map { [$0] } ?? []) }
+        let (look, problems) = LookCheck.check(bytes)   // the bytes that get copied are the ones checked
         guard let look else { return .refused(problems.filter { $0.level == .error }) }
         let fm = FileManager.default
+        let data = Data(bytes)
         do {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            guard let data = fm.contents(atPath: url.path) else { throw CocoaError(.fileReadUnknown) }
             // The file's own name without its extension, made safe, then " 2", " 3"… if a different file has it.
             var stem = url.deletingPathExtension().lastPathComponent
                 .components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)).joined()

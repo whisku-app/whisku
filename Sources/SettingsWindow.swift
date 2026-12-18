@@ -131,6 +131,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         if let tab { model.tab = tab }   // an open window fits itself to the new tab
         if !(window?.isVisible ?? false) {
             LookLibrary.shared.reload()   // looks saved into the folder since (by an AI agent, say) show up now
+            app.applySelectedLook(notifyFriend: true)   // and the worn look as its file is now
             // A fresh window each time, sized for its tab before it appears (resizing while it appears
             // makes it shake).
             build(model: model)

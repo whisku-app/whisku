@@ -1696,8 +1696,11 @@ inline void reload() {
         FindClose(h);
     }
     std::sort(names.begin(), names.end());
+    size_t read = 0;
     for (const auto& name : names) {
-        if (entries().size() >= MaxListed) break;
+        // At most MaxListed looks, and at most twice that many files read (broken ones count too).
+        if (entries().size() >= MaxListed || read >= MaxListed * 2) break;
+        ++read;
         look::Result r = readLookFile(dir + L"\\" + name);
         if (!r.look) continue;
         entries().push_back({ name, r.look->name });
@@ -1713,19 +1716,23 @@ inline void reload() {
 /// Checks a file and copies it into the folder (under a new name if a different file has the name). Returns the
 /// new file's name, or "" with the problems that stop it.
 inline std::wstring importFile(const std::wstring& path, std::vector<look::Problem>& problems) {
-    look::Result r = readLookFile(path);
+    uint64_t size = 0;
+    auto bytes = readSmallFile(path, look::MaxFileBytes, size);   // read once: the bytes copied are the ones checked
+    if (!bytes) {
+        problems.push_back(size > look::MaxFileBytes ? look::tooBig(size) : look::cantRead().problems[0]);
+        return L"";
+    }
+    look::Result r = look::check(*bytes);
     if (!r.look) {
         for (const auto& p : r.problems) if (p.level == look::Problem::Error) problems.push_back(p);
         return L"";
     }
-    uint64_t size = 0;
-    auto bytes = readSmallFile(path, look::MaxFileBytes, size);
     const std::wstring dir = folder();
     auto cantCopy = [&] {
         problems.push_back({ look::Problem::Error, "file", "", "can't copy the file into the looks folder" });
         return std::wstring();
     };
-    if (!bytes || dir.empty()) return cantCopy();
+    if (dir.empty()) return cantCopy();
     CreateDirectoryW(dir.substr(0, dir.size() - 6).c_str(), nullptr);   // ...\Whisku
     CreateDirectoryW(dir.c_str(), nullptr);
     // The file's own name without its extension, made safe, then " 2", " 3"... if a different file has it.
@@ -1793,14 +1800,23 @@ void setCoat(AppState& app, CatCoatTheme coat) {
     app.link.profileChanged();
 }
 
-/// At launch: wear the chosen look again, or forget it if its file is gone or no longer valid (the cat then keeps
-/// the look's base cat, which the coat setting already holds).
-void applySelectedLook(AppState& app) {
+/// At launch, and each time Settings opens: read the folder again, then wear the chosen look as its file is now (an
+/// AI agent may have changed it), or forget it if the file is gone or no longer valid (the cat then keeps the look's
+/// base cat, which the coat setting already holds).
+/// `notifyFriend`: save and tell Cat Link if the base cat changed (from Settings; at launch Cat Link isn't set up yet
+/// and sends the profile when it starts).
+void applySelectedLook(AppState& app, bool notifyFriend = false) {
     looks::reload();
     const std::wstring file = looks::selected();
     if (const look::Look* l = file.empty() ? nullptr : looks::find(file)) {
         app.lookPaint = std::make_unique<look::Paint>(*l);
-        app.settings.coatTheme = app.lookPaint->coat;
+        if (app.settings.coatTheme != app.lookPaint->coat) {
+            app.settings.coatTheme = app.lookPaint->coat;
+            if (notifyFriend) {
+                app.settings.saveToRegistry();
+                app.link.profileChanged();
+            }
+        }
     } else {
         if (!file.empty()) looks::setSelected(L"");
         app.lookPaint.reset();
@@ -1844,9 +1860,8 @@ bool deleteLook(AppState& app, HWND owner) {
     if (!l) return false;
     std::wstring text = Loc::deleteLookQuestion(utf8ToWide(l->name)) + L"\n\n" + Loc::lookGoesToRecycleBin();
     if (MessageBoxW(owner, text.c_str(), Loc::deleteLook(), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return false;
-    const CatCoatTheme coat = app.settings.coatTheme;
     looks::remove(file);
-    setCoat(app, coat);
+    app.lookPaint.reset();   // the cat keeps the look's base cat (already the coat setting) and its eye color
     return true;
 }
 
@@ -3562,8 +3577,7 @@ int runLookSelfTest() {
     int failures = 0;
     std::string log = look::selfTest(manifest, [&](const std::string& file) {
         return readLookFile(dir + L"\\" + utf8ToWide(file));
-    }, files, failures);
-    log += lookLibrarySelfTest(dir, failures);
+    }, files, failures, [&](int& f) { return lookLibrarySelfTest(dir, f); });
     bench::writeLog(L"whisku-look-selftest.txt", log);
     return failures == 0 ? 0 : 1;
 }

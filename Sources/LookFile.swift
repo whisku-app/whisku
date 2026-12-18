@@ -477,14 +477,22 @@ enum LookCheck {
     /// Reads and checks a file. The size of the opened file (a link's target) is checked before reading, so a huge
     /// file is never loaded; only regular files are read (not folders or pipes).
     static func read(path: String) -> (look: Look?, problems: [LookProblem]) {
-        let cantRead = (nil as Look?, [LookProblem(level: .error, code: "file", path: "", detail: "can't read the file")])
+        let (bytes, problem) = readBytes(path: path)
+        guard let bytes else { return (nil, problem.map { [$0] } ?? []) }
+        return check(bytes)
+    }
+
+    /// A look file's bytes, read once (Import copies these same bytes): regular files only, the size of the opened file
+    /// (a link's target) checked first, at most `maxFileBytes`. Either the bytes or the problem.
+    static func readBytes(path: String) -> (bytes: [UInt8]?, problem: LookProblem?) {
+        let cantRead: ([UInt8]?, LookProblem?) = (nil, LookProblem(level: .error, code: "file", path: "", detail: "can't read the file"))
         let fd = open(path, O_RDONLY | O_NONBLOCK)
         guard fd >= 0 else { return cantRead }
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return cantRead }
         let size = Int(info.st_size)
-        if size > maxFileBytes { return (nil, [tooBig(size)]) }
+        if size > maxFileBytes { return (nil, tooBig(size)) }
         var bytes = [UInt8](repeating: 0, count: maxFileBytes + 1)   // one more, in case it grew since fstat
         var count = 0
         while count < bytes.count {
@@ -493,8 +501,8 @@ enum LookCheck {
             if n == 0 { break }
             count += n
         }
-        if count > maxFileBytes { return (nil, [tooBig(max(size, count))]) }   // it grew while being read
-        return check(Array(bytes[0..<count]))
+        if count > maxFileBytes { return (nil, tooBig(max(size, count))) }   // it grew while being read
+        return (Array(bytes[0..<count]), nil)
     }
 
     static func tooBig(_ size: Int) -> LookProblem {
@@ -884,7 +892,11 @@ enum LookCheck {
             expect(false, "\(file) isn't listed in expected.txt")
         }
 
-        // The size limit, without a 256 KB file in the repo: a valid look padded with spaces to exactly the
+        // A file that isn't there, or a folder: "can't read" (exit 2), never a crash.
+        expect(read(path: folder + "/no-such-look.whiskulook").problems.map(\.code) == ["file"], "a missing file can't be read (file)")
+        expect(read(path: folder).problems.map(\.code) == ["file"], "a folder can't be read (file)")
+
+        // The size limit, without a file that big in the repo: a valid look padded with spaces to exactly the
         // limit loads; one byte more is refused before it's read.
         let small = Array(#"{"whiskuLook":1,"name":"Pad","base":"black"}"#.utf8)
         var padded = small + [UInt8](repeating: 0x20, count: maxFileBytes - small.count)

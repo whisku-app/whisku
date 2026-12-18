@@ -1057,7 +1057,7 @@ inline void open(AppState& app, int tab = -1) {
         SetForegroundWindow(st.hwnd);
         return;
     }
-    looks::reload();   // looks saved into the folder since (by an AI agent, say) show up now
+    applySelectedLook(app, true);   // the folder read again (new looks show up) and the worn look as its file is now
     static bool registered = false;
     if (!registered) {
         INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_TAB_CLASSES | ICC_LINK_CLASS | ICC_STANDARD_CLASSES };

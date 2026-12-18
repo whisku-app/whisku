@@ -50,7 +50,8 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 - Left and right are as you look at the cat. Front is the fur side, Back the pad side.
 - Each part has its own grid, 0–100 on both axes, that moves with it. The grids of the legs and the tail bend with
   them. Ears and legs are mirrored left and right, so the same numbers paint a matching pair.
-- No pose shows `back`, `leftHindBack` or `rightHindBack` yet; paint on them is kept for later poses.
+- No pose shows `back`, `leftHindBack` or `rightHindBack` yet; paint on them is kept for later poses. Of
+  `leftHindFront`, only the tucked left hind paw shows for now (its color: see below).
 
 ### Where each grid sits
 

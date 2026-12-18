@@ -911,7 +911,8 @@ inline std::string checkReport(const Result& r, int& exitCode) {
 /// `--look-selftest <folder>`: every file listed in <folder>/expected.txt must give the listed result.
 /// `readFile(name)` checks one file of the folder (size first); `files` lists the folder's .whiskulook files.
 inline std::string selfTest(const std::optional<std::string>& manifest, const std::function<Result(const std::string&)>& readFile,
-                            const std::vector<std::string>& files, int& failures) {
+                            const std::vector<std::string>& files, int& failures,
+                            const std::function<std::string(int&)>& more = nullptr) {
     std::string log;
     failures = 0;
     auto expect = [&](bool ok, const std::string& what) {
@@ -988,7 +989,11 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
         if (!listed.count(f)) expect(false, f + " isn't listed in expected.txt");
     }
 
-    // The size limit, without a 256 KB file in the repo: a valid look padded with spaces to exactly the limit
+    // A file that isn't there: "can't read", never a crash.
+    Result missing = readFile("no-such-look.whiskulook");
+    expect(missing.problems.size() == 1 && missing.problems[0].code == "file", "a missing file can't be read (file)");
+
+    // The size limit, without a file that big in the repo: a valid look padded with spaces to exactly the limit
     // loads; one byte more is refused before it's read.
     std::string padded = "{\"whiskuLook\":1,\"name\":\"Pad\",\"base\":\"black\"}";
     padded.append(MaxFileBytes - padded.size(), ' ');
@@ -998,6 +1003,7 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
     expect(big.problems.size() == 1 && big.problems[0].code == "too-big",
            "a file of " + std::to_string(MaxFileBytes + 1) + " bytes is refused (too-big)");
 
+    if (more) log += more(failures);   // the app's own cases (the looks folder), before the summary
     log += failures == 0 ? "ALL PASS\n" : std::to_string(failures) + " FAILED\n";
     return log;
 }

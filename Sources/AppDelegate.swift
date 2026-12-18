@@ -552,14 +552,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catLink.profileChanged()
     }
 
-    /// At launch: wear the chosen look again, or forget it if its file is gone or no longer valid (the cat then
-    /// keeps the look's base cat, which the coat setting already holds).
-    private func applySelectedLook() {
+    /// At launch, and each time Settings opens (after the folder is read again): wear the chosen look as its file is
+    /// now (an AI agent may have changed it), or forget it if the file is gone or no longer valid (the cat then keeps
+    /// the look's base cat, which the coat setting already holds).
+    /// `notifyFriend`: tell Cat Link if the base cat changed (from Settings; at launch Cat Link sends it when it starts).
+    func applySelectedLook(notifyFriend: Bool = false) {
         let library = LookLibrary.shared
         if let file = library.selected, let look = library.look(file) {
             let paint = LookPaint(look)
             CatRenderer.activeLook = paint
-            if CatSettings.shared.coatTheme != paint.coat { CatSettings.shared.coatTheme = paint.coat }
+            if CatSettings.shared.coatTheme != paint.coat {
+                CatSettings.shared.coatTheme = paint.coat
+                if notifyFriend { catLink.profileChanged() }
+            }
         } else {
             library.selected = nil
             CatRenderer.activeLook = nil
@@ -601,9 +606,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.addButton(withTitle: Loc.cancel)
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
-            let coat = CatSettings.shared.coatTheme
             LookLibrary.shared.delete(file)
-            if CatRenderer.activeLook != nil && LookLibrary.shared.selected == nil { self.setCoat(coat) }
+            // The cat keeps the look's base cat (already the coat setting) and its eye color.
+            if LookLibrary.shared.selected == nil { CatRenderer.activeLook = nil }
             SettingsWindow.shared.looksChanged()
         }
         if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
