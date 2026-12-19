@@ -198,13 +198,20 @@ private:
     static void drawCoatMarks(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics, CatCoatTheme coat) {
         using namespace Gdiplus;
         const auto& marks = coat == CatCoatTheme::Shorthair ? shorthairMarks() : orangeWhiteMarks();
+        // The coat's own face colors end where the head ball ends, like a look's head paint.
+        GraphicsPath face;
+        look::Paint::headCover(face, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
+                               physics.headTilt.value);
         for (const auto& mark : marks) {
             std::vector<PointF> points;
             for (const auto& p : mark.points) points.push_back(coatMarkPoint(p, mark.head, mark.skull, coat, seatX, seatY, head, physics));
+            GraphicsState fs = g.Save();
+            if (mark.head) g.SetClip(&face, CombineModeIntersect);
             GraphicsPath path;
             Color color = rgb(mark.rgb, (BYTE)(mark.alpha*255));
             if (mark.width == 0) { path.AddPolygon(points.data(), (INT)points.size()); SolidBrush brush(color); g.FillPath(&brush, &path); }
             else { path.AddLines(points.data(), (INT)points.size()); Pen pen(color, mark.width); pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound); g.DrawPath(&pen, &path); }
+            g.Restore(fs);
         }
     }
 
@@ -1030,6 +1037,9 @@ private:
             float maskSY = std::max(0.82f, std::cos(pitchRad * 0.7f)) * 0.88f;
 
             GraphicsState ms = g.Save();
+            GraphicsPath face;   // the mask ends where the head ends
+            look::Paint::headCover(face, PointF(headCenter.x, headCenter.y), yawRad, pitchRad, hTilt);
+            g.SetClip(&face, CombineModeIntersect);
             g.TranslateTransform(headCenter.x, headCenter.y);
             g.RotateTransform(hTilt * RadToDeg);
             g.TranslateTransform(maskC.x, maskC.y);

@@ -10,8 +10,10 @@ final class RenderSettings {
 }
 let output = URL(fileURLWithPath: CommandLine.arguments[1])
 try! FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
+var lastPhysics = CatPhysics()   // the pose of the last frame drawn
 func frame(_ coat: CatCoatTheme,_ eye:EyeColorTheme,_ state:Int,_ legacy:Bool = false,_ pose:Int = 0)->CGContext {
  let p=CatPhysics()
+ lastPhysics=p
  switch state {
  case 1: p.headYaw.value = -1; p.headPitch.value = -0.65; p.headTilt.value = -0.13
  case 2: p.headYaw.value = 1; p.headPitch.value = 0.65; p.headTilt.value = 0.13
@@ -51,8 +53,8 @@ func save(_ c:CGContext,_ name:String){let rep=NSBitmapImageRep(cgImage:c.makeIm
 var n=0
 let catRegionBytes = 720 * 460 * 4 // Cat silhouette/head/body above the keyboard (y < 230pt)
 // The tabby coats changed on purpose in 1.4.4 (idle legs in the arm color, arms fading in from the body,
-// the Shorthair's muzzle running into its chest), so only classic black and Siamese must still match.
-for coat in [CatCoatTheme.classicBlack,.siamese] {
+// the Shorthair's muzzle running into its chest), and the Siamese in 1.6.0 (below), so only classic black must still match.
+for coat in [CatCoatTheme.classicBlack] {
  for eye in [EyeColorTheme.neonChartreuse,.siameseBlue,.warmAmber,.iceCyan] {
   for state in [0,1,2,4,5,6,7] {
    let cur = pixels(frame(coat,eye,state))
@@ -61,6 +63,30 @@ for coat in [CatCoatTheme.classicBlack,.siamese] {
   }
  }
 }
+// Since 1.6.0 a coat's own face colors end where the head ball ends (as a look's head paint does), instead of spilling
+// below the chin. Inside the head the Siamese still matches the old renderer (within 1 per channel: the clip changes how
+// the mask's gradient rounds); outside it, only the spill is gone.
+var maskSpill = 0
+for eye in [EyeColorTheme.siameseBlue,.warmAmber] {
+ for state in [0,1,2,4,5,6,7] {
+  let cur = pixels(frame(.siamese,eye,state)), p = lastPhysics
+  let old = pixels(frame(.siamese,eye,state,true))
+  let cover = LookPaint.headCover(center: p.headCenter, yaw: p.headYaw.value * 0.50, pitch: p.headPitch.value * 0.36, tilt: p.headTilt.value)
+  for y in 0..<460 {
+   for x in 0..<720 {
+    let i = (y * 720 + x) * 4
+    if cur[i..<i+4] == old[i..<i+4] {continue}
+    let c = CGPoint(x: (CGFloat(x) + 0.5) / 2, y: (CGFloat(y) + 0.5) / 2)
+    let inside = [(-1.0, -1.0), (1, -1), (-1, 1), (1, 1)].allSatisfy { cover.contains(CGPoint(x: c.x + $0.0, y: c.y + $0.1)) }
+    if inside {
+     precondition((0..<4).allSatisfy { abs(Int(cur[i+$0]) - Int(old[i+$0])) <= 1 }, "Siamese changed inside the head: \(eye), \(state) at \(x),\(y)")
+    } else {maskSpill += 1}
+   }
+  }
+  n += 1
+ }
+}
+precondition(maskSpill > 0, "The Siamese mask still spills below the head")
 for (name,coat) in [("shorthair",CatCoatTheme.shorthair),("orangeWhite",.orangeWhite)] {
  for state in 0..<8 {
   let c=frame(coat,.referenceHazel,state)
@@ -70,7 +96,7 @@ for (name,coat) in [("shorthair",CatCoatTheme.shorthair),("orangeWhite",.orangeW
 }
 for (name,coat) in [("black",CatCoatTheme.classicBlack),("siamese",.siamese)] {save(frame(coat,coat == .siamese ? .siameseBlue : .neonChartreuse,0),name+".png")}
 save(frame(.shorthair,.softAmber,0),"shorthair-amber.png")
-print("PASS: \(n) legacy skin/eye/action frames pixel-identical to the pre-fix renderer; rendered 16 new skin/action frames including turned heads, typing/mouse/third paw, sleep, petting and hunting.")
+print("PASS: \(n) legacy skin/eye/action frames pixel-identical to the pre-fix renderer (Siamese: inside the head, ±1; \(maskSpill) spilled mask pixels gone); rendered 16 new skin/action frames including turned heads, typing/mouse/third paw, sleep, petting and hunting.")
 
 for (name,coat) in [("shorthair",CatCoatTheme.shorthair),("orangeWhite",.orangeWhite)] {
  save(frame(coat,.softAmber,8),name+"-shoulder-after.png")

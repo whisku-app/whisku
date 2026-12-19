@@ -953,6 +953,8 @@ enum CatRenderer {
             let yawRad = yaw * 0.50
             let pitchRad = pitch * 0.36
             ctx.saveGState()
+            ctx.addPath(LookPaint.headCover(center: headCenter, yaw: yawRad, pitch: pitchRad, tilt: hTilt))   // ends where the head ends
+            ctx.clip()
             ctx.translateBy(x: headCenter.x, y: headCenter.y)
             ctx.rotate(by: hTilt)
 
@@ -1110,7 +1112,17 @@ enum CatRenderer {
             if mark.width == 0 { path.closeSubpath() }
             return path
         }
+        // The coat's own face colors end where the head ball ends, like a look's head paint. The head's marks are cut as
+        // one group, so their soft edges along the cut don't leave a hairline of the color underneath.
+        let face = LookPaint.headCover(center: head, yaw: physics.headYaw.value * 0.50, pitch: physics.headPitch.value * 0.36,
+                                       tilt: physics.headTilt.value)
+        var inFace = false
         for mark in marks {
+            if mark.head != inFace {
+                if inFace { ctx.endTransparencyLayer(); ctx.restoreGState() }
+                else { ctx.saveGState(); ctx.addPath(face); ctx.clip(); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+                inFace = mark.head
+            }
             ctx.saveGState()
             let path = markPath(mark)
             let color = rgb(mark.rgb, mark.alpha)
@@ -1122,6 +1134,7 @@ enum CatRenderer {
             }
             ctx.restoreGState()
         }
+        if inFace { ctx.endTransparencyLayer(); ctx.restoreGState() }
     }
 
     // MARK: - 3rd Key Hind Foot Easter Egg
