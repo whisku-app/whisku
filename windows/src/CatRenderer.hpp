@@ -901,7 +901,11 @@ private:
         TailCurve c = shown < 1.0f ? bezierPrefix(full, shown) : full;
         PointF root = c.root, c1 = c.c1, c2 = c.c2, tip = c.tip;
 
-        if (auto edge = lookColor(look::ColorKey::BodyOutline)) {   // under the tail, a little wider (the body, drawn later, covers its root)
+        // A look's outline: under the tail, a little wider (cheaper), unless the tail is see-through and would show it;
+        // then round its edge, after it. Either way the body, drawn later, covers its root.
+        const auto edge = lookColor(look::ColorKey::BodyOutline);
+        const bool edgeUnder = earTailColor(coat).GetA() == 255;
+        if (edge && edgeUnder) {
             Pen edgePen(*edge, 11.0f + 2 * edgeWidth);
             edgePen.SetStartCap(LineCapRound); edgePen.SetEndCap(LineCapRound); edgePen.SetLineJoin(LineJoinRound);
             g.DrawBezier(&edgePen, root, c1, c2, tip);
@@ -946,6 +950,10 @@ private:
             }
             drawingLook->drawBending(g, look::Part::Tail, look::LimbGrid(upper, lower, 5.5f));
             g.Restore(state);
+        }
+        if (edge && !edgeUnder) {
+            GraphicsPath outline; outline.AddBezier(root, c1, c2, tip); outline.Widen(&tailPen);
+            strokeEdge(g, *edge, outline);
         }
     }
 
@@ -1047,11 +1055,14 @@ private:
         path.CloseFigure();
 
         // A look's outline round the tucked paws, drawn first (twice as wide): the body and the paws, drawn over it, leave
-        // only the part outside them.
-        if (auto edge = lookColor(look::ColorKey::BodyOutline)) {
+        // only the part outside them. If either is see-through it would show, so then it goes round them after, outside the body.
+        const auto pawEdge = lookColor(look::ColorKey::BodyOutline);
+        const bool pawsUnder = pawColor(coat).GetA() == 255 && (coat == CatCoatTheme::Siamese ? siameseCream() : bodyColor(coat)).GetA() == 255;
+        if (pawEdge && pawsUnder) {
+            const Gdiplus::Color edge = *pawEdge;
             GraphicsState es = g.Save();
             g.TranslateTransform(seatX, seatY); g.RotateTransform(bTilt * RadToDeg); g.ScaleTransform(sx, sy);
-            Pen pen(*edge, 2 * edgeWidth);
+            Pen pen(edge, 2 * edgeWidth);
             g.DrawEllipse(&pen, -35.0f, 3.0f, 17.0f, 11.0f);
             if (physics.hindFootActive.value < 0.35f) g.DrawEllipse(&pen, 18.0f, 3.0f, 17.0f, 11.0f);
             g.Restore(es);
@@ -1146,6 +1157,16 @@ private:
             g.DrawArc(&rimPen, 19.0f, 1.0f, 15.0f, 15.0f, 15.0f, 150.0f);
         }
         g.Restore(ps);
+        if (pawEdge && !pawsUnder) {   // outside the body: clipped before the paws' transform (GDI+ moves a clip path by it)
+            GraphicsState es = g.Save();
+            g.SetClip(&path, CombineModeExclude);
+            g.TranslateTransform(seatX, seatY); g.RotateTransform(bTilt * RadToDeg); g.ScaleTransform(sx, sy);
+            for (float x : rightPawTucked ? std::vector<float>{-35.0f, 18.0f} : std::vector<float>{-35.0f}) {
+                GraphicsPath paw; paw.AddEllipse(x, 3.0f, 17.0f, 11.0f);
+                strokeEdge(g, *pawEdge, paw);
+            }
+            g.Restore(es);
+        }
     }
 
     /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, and its

@@ -814,7 +814,10 @@ enum CatRenderer {
         let (root, c1, c2, tip) = shown < 1 ? bezierPrefix(full, t: shown) : full
 
         ctx.saveGState()
-        if let edge = lookColor(.bodyOutline) {   // under the tail, a little wider (the body, drawn later, covers its root)
+        // A look's outline: under the tail, a little wider (cheaper), unless the tail is see-through and would show it;
+        // then round its edge, after it. Either way the body, drawn later, covers its root.
+        let edge = lookColor(.bodyOutline), edgeUnder = earTailColor(coat).alphaComponent >= 1
+        if let edge, edgeUnder {
             ctx.setStrokeColor(edge.cgColor); ctx.setLineWidth(11 + 2 * edgeWidth)
             ctx.setLineCap(.round); ctx.setLineJoin(.round)
             ctx.move(to: root); ctx.addCurve(to: tip, control1: c1, control2: c2); ctx.strokePath()
@@ -861,6 +864,9 @@ enum CatRenderer {
             }
             look.drawBending(.tail, in: ctx, grid: LimbGrid(inner: upper, outer: lower, tipLength: 5.5))
             ctx.restoreGState()
+        }
+        if let edge, !edgeUnder, let line = tailLine {
+            strokeEdge(edge, line.copy(strokingWithWidth: 11, lineCap: .round, lineJoin: .round, miterLimit: 10), in: ctx)
         }
         ctx.restoreGState()
     }
@@ -933,8 +939,10 @@ enum CatRenderer {
         path.closeSubpath()
 
         // A look's outline round the tucked paws, drawn first (twice as wide): the body and the paws, drawn over it, leave
-        // only the part outside them.
-        if let edge = lookColor(.bodyOutline) {
+        // only the part outside them. If either is see-through it would show, so then it goes round them after, outside the body.
+        let pawEdge = lookColor(.bodyOutline)
+        let pawsUnder = pawColor(coat).alphaComponent >= 1 && (coat == .siamese ? siameseBody() : bodyColor(coat)).alphaComponent >= 1
+        if let edge = pawEdge, pawsUnder {
             ctx.saveGState()
             ctx.translateBy(x: seatX, y: seatY); ctx.rotate(by: bTilt); ctx.scaleBy(x: sx, y: sy)
             ctx.setStrokeColor(edge.cgColor); ctx.setLineWidth(2 * edgeWidth)
@@ -1046,6 +1054,15 @@ enum CatRenderer {
             ctx.strokePath()
         }
         ctx.restoreGState()
+        if let edge = pawEdge, !pawsUnder {
+            ctx.saveGState()
+            ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000)); ctx.addPath(path); ctx.clip(using: .evenOdd)
+            ctx.translateBy(x: seatX, y: seatY); ctx.rotate(by: bTilt); ctx.scaleBy(x: sx, y: sy)
+            for x: CGFloat in rightPawTucked ? [-35, 18] : [-35] {
+                strokeEdge(edge, CGPath(ellipseIn: CGRect(x: x, y: 3, width: 17, height: 11), transform: nil), in: ctx)
+            }
+            ctx.restoreGState()
+        }
     }
 
     /// The chest turns a little with the head. When the head turns, the outline beside the neck moves with it (the head's
