@@ -135,6 +135,26 @@ def paw_bands():
     return [{"fill": COLORS[i], "smooth": False, "points": ring} for i in range(SHAPES["surface"])]
 
 
+def belly_spikes():
+    # Thin spikes from the middle out to the edge of the belly grid (from the architecture agent's worst cases): few
+    # counted points and little area, but long edges for the chest turn to cut while the head is turned.
+    def box_point(ang):
+        dx, dy = math.cos(ang), math.sin(ang)
+        t = min(100 / abs(dx) if abs(dx) > 1e-9 else 1e9, 100 / abs(dy) if abs(dy) > 1e-9 else 1e9)
+        return [round(50 + dx * t, 2), round(50 + dy * t, 2)]
+    colors = ['#F4F1EA', '#D98C4A', '#6B4A3A', '#E8C9A0', '#B0B0B0', '#FFFFFF']
+    shapes = []
+    for k in range(6):
+        pts = []
+        for i in range(25):
+            a = 2 * math.pi * (i + k / 6) / 25
+            pts.append(box_point(a))
+            b = a + math.pi / 25
+            pts.append([round(50 + 0.6 * math.cos(b), 2), round(50 + 0.6 * math.sin(b), 2)])
+        shapes.append({"fill": colors[k], "smooth": False, "points": pts})
+    return {"whiskuLook": 1, "name": "Belly spikes", "base": "black", "parts": {"belly": shapes}}
+
+
 def write(name, look):
     with open(os.path.join(HERE, name), "w") as fh:
         json.dump(look, fh, separators=(",", ":"))
@@ -153,3 +173,4 @@ write("tabby-bar.whiskulook", {"whiskuLook": 1, "name": "Tabby bar", "base": "sh
                                "_note": "An empty look on the Shorthair: its now minus before (before = the black cat) "
                                         "is what the silver tabby itself costs, the bar every look must stay near."})
 print("bench looks written")
+write("belly-spikes-black.whiskulook", belly_spikes())

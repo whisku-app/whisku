@@ -1167,7 +1167,7 @@ private:
             g.SetClip(&ball, CombineModeExclude);
             float shift = physics.headYaw.value * chestTurnDistance;
             if (shift == 0.0f) drawingLook->drawRigid(g, look::Part::Belly, m);
-            else drawingLook->drawShifted(g, look::Part::Belly, m, [&](float y) { return shift * chestTurn(y); });
+            else drawingLook->drawShifted(g, look::Part::Belly, m, shift, [](float y) { return chestTurn(y); });
             g.Restore(bs);
         }
         if (drawingLook->has(look::Part::Head)) {

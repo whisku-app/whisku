@@ -1100,7 +1100,7 @@ enum CatRenderer {
             let m = CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c, tx: seatX, ty: seatY)
             let shift = physics.headYaw.value * chestTurnDistance
             if shift == 0 { look.drawRigid(.belly, in: ctx, transform: m) }
-            else { look.drawShifted(.belly, in: ctx, transform: m) { shift * chestTurn($0) } }
+            else { look.drawShifted(.belly, in: ctx, transform: m, shift: shift, weight: chestTurn) }
             ctx.restoreGState()
         }
         if look.has(.head) {

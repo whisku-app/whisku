@@ -18,7 +18,6 @@ final class LookPaint {
         var color: CGColor
         var path: CGPath?          // belly, back and ears: the whole piece, in the part's rest cat units
         var ball: [[HeadBall.Point]] = []   // the head: every point on the head ball, head-local
-        var fine: [[CGPoint]] = []          // the belly: `rings` with edges cut into pieces at most 3 units long
         var ballEnds: [(own0: Bool, own1: Bool)] = []   // head lines: whether each piece's ends are the line's own
     }
 
@@ -78,7 +77,6 @@ final class LookPaint {
                         if isFill { path.closeSubpath() }
                     }
                     piece.path = path
-                    if part == .belly { piece.fine = piece.rings.map { LookPaint.fineRing($0, closed: isFill, most: 3) } }
                 }
                 list.append(piece)
             }
@@ -192,38 +190,57 @@ final class LookPaint {
         }
     }
 
-    /// The belly under one transform, like drawRigid, with every point first moved `dx(y)` sideways (rest units), so its
-    /// lines keep the widths drawRigid gives them. Its edges are cut into pieces at most 3 units long, so a long straight
-    /// edge bends with the move too.
-    func drawShifted(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform, dx: (CGFloat) -> CGFloat) {
+    /// The belly under one transform, like drawRigid, with every point first moved sideways by `shift` times its
+    /// `weight(y)` (rest units), so its lines keep drawRigid's widths. Edges are cut where the weight changes along them,
+    /// so a long edge bends with the move (see turnCut); the cut points and their weights are worked out once.
+    func drawShifted(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform, shift: CGFloat,
+                     weight: (CGFloat) -> CGFloat) {
         guard let list = pieces[part] else { return }
+        if turned[part] == nil { turned[part] = LookPaint.turnCut(list, weight: weight) }
+        guard let cut = turned[part] else { return }
         ctx.saveGState()
         ctx.concatenate(transform)
-        for piece in list {
+        for (n, piece) in list.enumerated() {
             let path = CGMutablePath()
-            for ring in piece.fine {
-                path.addLines(between: ring.map { CGPoint(x: $0.x + dx($0.y), y: $0.y) })
+            for ring in cut[n] {   // x, y, weight for every point
+                var i = 0
+                while i + 2 < ring.count {
+                    let q = CGPoint(x: ring[i] + shift * ring[i + 2], y: ring[i + 1])
+                    if i == 0 { path.move(to: q) } else { path.addLine(to: q) }
+                    i += 3
+                }
                 if !piece.isStroke { path.closeSubpath() }
             }
             paint(piece, path: path, in: ctx)
         }
         ctx.restoreGState()
     }
+    private var turned: [LookPart: [[[CGFloat]]]] = [:]
 
-    /// A ring (closed) or line with every edge longer than `most` cut into equal pieces no longer than it.
-    static func fineRing(_ ring: [CGPoint], closed: Bool, most: CGFloat) -> [CGPoint] {
-        var out: [CGPoint] = []
-        let n = ring.count, last = closed ? n : n - 1
-        for i in 0..<max(0, last) {
-            let a = ring[i], b = ring[(i + 1) % n]
-            let pieces = max(1, Int((hypot(b.x - a.x, b.y - a.y) / most).rounded(.up)))
-            for k in 0..<pieces {
-                let f = CGFloat(k) / CGFloat(pieces)
-                out.append(CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f))
+    /// Cutting edges for drawShifted: each edge into pieces over which the weight changes at most turnStep; if a part
+    /// would get more than turnBudget extra points that way, every cut is made coarser by the same factor, so its drawing
+    /// stays within the points the checker counted plus turnBudget. The same in lookpaint.js and LookPaint.hpp.
+    static let turnStep: CGFloat = 0.04, turnBudget: CGFloat = 300
+    static func turnCut(_ list: [Piece], weight: (CGFloat) -> CGFloat) -> [[[CGFloat]]] {
+        let rings = list.map { piece in piece.rings.map { ring in (ring: ring, closed: !piece.isStroke, w: ring.map { weight($0.y) }) } }
+        func edges(_ r: (ring: [CGPoint], closed: Bool, w: [CGFloat])) -> Int { r.closed ? r.ring.count : max(0, r.ring.count - 1) }
+        var need: CGFloat = 0
+        for piece in rings { for r in piece { for i in 0..<edges(r) { need += (abs(r.w[(i + 1) % r.ring.count] - r.w[i]) / turnStep).rounded(.up) } } }
+        let step = need > turnBudget ? turnStep * need / turnBudget : turnStep
+        return rings.map { piece in piece.map { r in
+            var out: [CGFloat] = []
+            let n = r.ring.count
+            for i in 0..<edges(r) {
+                let a = r.ring[i], b = r.ring[(i + 1) % n]
+                let k = max(1, Int((abs(r.w[(i + 1) % n] - r.w[i]) / step).rounded(.up)))
+                for j in 0..<k {
+                    let f = CGFloat(j) / CGFloat(k), y = a.y + (b.y - a.y) * f
+                    out += [a.x + (b.x - a.x) * f, y, j == 0 ? r.w[i] : weight(y)]
+                }
             }
-        }
-        if !closed, let end = ring.last { out.append(end) }
-        return out
+            if !r.closed, let end = r.ring.last { out += [end.x, end.y, r.w[n - 1]] }
+            return out
+        } }
     }
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.

@@ -261,7 +261,6 @@ public:
         mutable std::unique_ptr<Gdiplus::Pen> pen;
         std::vector<std::vector<HeadBall::Point>> ball;     // the head: every point on the head ball, head-local
         std::vector<std::pair<bool, bool>> ballEnds;         // head lines: whether each piece's ends are the line's own
-        mutable std::vector<std::vector<Gdiplus::PointF>> fine;   // the belly: `rings` with edges cut to at most 3 units
     };
 
     explicit Paint(const Look& look) : look_(look) {
@@ -406,42 +405,68 @@ public:
         g.Restore(st);
     }
 
-    /// The belly under one transform, like drawRigid, with every point first moved `dx(y)` sideways (rest units), so its
-    /// lines keep the widths drawRigid gives them. Its edges are cut into pieces at most 3 units long (once), so a long
-    /// straight edge bends with the move too.
-    template <class Shift>
-    void drawShifted(Gdiplus::Graphics& g, Part part, const Gdiplus::Matrix& m, Shift dx) const {
+    /// The belly under one transform, like drawRigid, with every point first moved sideways by `shift` times its
+    /// `weight(y)` (rest units), so its lines keep drawRigid's widths. Edges are cut where the weight changes along them,
+    /// so a long edge bends with the move (see turnCut); the cut points and their weights are worked out once.
+    template <class Weight>
+    void drawShifted(Gdiplus::Graphics& g, Part part, const Gdiplus::Matrix& m, float shift, Weight weight) const {
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
+        auto cached = turned_.find(part);
+        if (cached == turned_.end()) cached = turned_.emplace(part, turnCut(it->second, weight)).first;
         Gdiplus::GraphicsState st = g.Save();
         g.MultiplyTransform(&m, Gdiplus::MatrixOrderPrepend);
-        for (const auto& piece : it->second) {
-            if (piece.fine.empty()) for (const auto& ring : piece.rings) piece.fine.push_back(fineRing(ring, !piece.stroke, 3.0f));
+        for (size_t n = 0; n < it->second.size(); ++n) {
             std::vector<std::vector<Gdiplus::PointF>> rings;
-            for (const auto& ring : piece.fine) {
+            for (const auto& ring : cached->second[n]) {   // x, y, weight for every point
                 std::vector<Gdiplus::PointF> pts;
-                pts.reserve(ring.size());
-                for (const auto& q : ring) pts.push_back(Gdiplus::PointF(q.X + dx(q.Y), q.Y));
+                pts.reserve(ring.size() / 3);
+                for (size_t i = 0; i + 2 < ring.size(); i += 3) pts.push_back(Gdiplus::PointF(ring[i] + shift * ring[i + 2], ring[i + 1]));
                 rings.push_back(std::move(pts));
             }
-            paint(g, piece, *makePath(piece, rings));
+            paint(g, it->second[n], *makePath(it->second[n], rings));
         }
         g.Restore(st);
     }
 
-    /// A ring (closed) or line with every edge longer than `most` cut into equal pieces no longer than it.
-    static std::vector<Gdiplus::PointF> fineRing(const std::vector<Gdiplus::PointF>& ring, bool closed, float most) {
-        std::vector<Gdiplus::PointF> out;
-        size_t n = ring.size(), last = closed ? n : (n ? n - 1 : 0);
-        for (size_t i = 0; i < last; ++i) {
-            const auto& a = ring[i]; const auto& b = ring[(i + 1) % n];
-            int pieces = std::max(1, (int)std::ceil(std::hypot(b.X - a.X, b.Y - a.Y) / most));
-            for (int k = 0; k < pieces; ++k) {
-                float f = (float)k / pieces;
-                out.push_back(Gdiplus::PointF(a.X + (b.X - a.X) * f, a.Y + (b.Y - a.Y) * f));
+    /// Cutting edges for drawShifted: each edge into pieces over which the weight changes at most turnStep; if a part
+    /// would get more than turnBudget extra points that way, every cut is made coarser by the same factor, so its drawing
+    /// stays within the points the checker counted plus turnBudget. The same in lookpaint.js and LookPaint.swift.
+    template <class Weight>
+    static std::vector<std::vector<std::vector<float>>> turnCut(const std::vector<Piece>& list, Weight weight) {
+        constexpr float turnStep = 0.04f, turnBudget = 300.0f;
+        std::vector<std::vector<std::vector<float>>> ws;   // each ring's points' weights
+        float need = 0;
+        for (const auto& piece : list) {
+            ws.emplace_back();
+            for (const auto& ring : piece.rings) {
+                std::vector<float> w;
+                for (const auto& q : ring) w.push_back(weight(q.Y));
+                size_t n = ring.size(), edges = piece.stroke ? (n ? n - 1 : 0) : n;
+                for (size_t i = 0; i < edges; ++i) need += std::ceil(std::fabs(w[(i + 1) % n] - w[i]) / turnStep);
+                ws.back().push_back(std::move(w));
             }
         }
-        if (!closed && n) out.push_back(ring[n - 1]);
+        float step = need > turnBudget ? turnStep * need / turnBudget : turnStep;
+        std::vector<std::vector<std::vector<float>>> out;
+        for (size_t p = 0; p < list.size(); ++p) {
+            out.emplace_back();
+            for (size_t r = 0; r < list[p].rings.size(); ++r) {
+                const auto& ring = list[p].rings[r]; const auto& w = ws[p][r];
+                size_t n = ring.size(), edges = list[p].stroke ? (n ? n - 1 : 0) : n;
+                std::vector<float> pts;
+                for (size_t i = 0; i < edges; ++i) {
+                    const auto& a = ring[i]; const auto& b = ring[(i + 1) % n];
+                    int k = std::max(1, (int)std::ceil(std::fabs(w[(i + 1) % n] - w[i]) / step));
+                    for (int j = 0; j < k; ++j) {
+                        float f = (float)j / k, y = a.Y + (b.Y - a.Y) * f;
+                        pts.insert(pts.end(), { a.X + (b.X - a.X) * f, y, j == 0 ? w[i] : (float)weight(y) });
+                    }
+                }
+                if (list[p].stroke && n) pts.insert(pts.end(), { ring[n - 1].X, ring[n - 1].Y, w[n - 1] });
+                out.back().push_back(std::move(pts));
+            }
+        }
         return out;
     }
 
@@ -543,6 +568,7 @@ public:
 private:
     Look look_;
     std::map<Part, std::vector<Piece>> pieces_;
+    mutable std::map<Part, std::vector<std::vector<std::vector<float>>>> turned_;   // drawShifted's cut belly, made once
     std::map<Part, bool> needsClip_;
     std::map<ColorKey, Gdiplus::Color> colors_;
     std::vector<size_t> pawPieces_;   // belly pieces that reach the tucked hind paws
