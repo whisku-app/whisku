@@ -1028,6 +1028,26 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
+    /// The chest turns a little with the head. When the head turns, the outline beside the neck moves with it (the head's
+    /// center 7.5 points all the way round, its cheeks 1.2 more), so the body's colors there move along by the same amount:
+    /// all of it at the cheeks, none at the hips, the way the cat looks. The coat's body marks and a look's belly paint both do.
+    static let chestTurnDistance: CGFloat = 8.7
+    /// The outline from cheek to hip at rest (body-local heights): cheek, its two control points, hip.
+    private static let neckY: [CGFloat] = [-95, -76, -48, -14]
+    /// How much of the cheeks' sideways move a body point at height y (body-local, at rest) makes: the cheek-to-hip curve's
+    /// first two points move with the head and its last two with the body, so at its parameter t it moves 1 − 3t² + 2t³.
+    static func chestTurn(_ y: CGFloat) -> CGFloat {
+        if y <= neckY[0] { return 1 }
+        if y >= neckY[3] { return 0 }
+        var lo: CGFloat = 0, hi: CGFloat = 1
+        for _ in 0..<18 {
+            let t = (lo + hi) / 2, u = 1 - t
+            let yt = u * u * u * neckY[0] + 3 * u * u * t * neckY[1] + 3 * u * t * t * neckY[2] + t * t * t * neckY[3]
+            if yt < y { lo = t } else { hi = t }
+        }
+        let t = (lo + hi) / 2
+        return 1 - 3 * t * t + 2 * t * t * t
+    }
     private static func coatMarkPoint(_ p: CGPoint, headSurface: Bool, skull: Bool, coat: CatCoatTheme, seatX: CGFloat, seatY: CGFloat,
                                       head: CGPoint, physics: CatPhysics) -> CGPoint {
         if headSurface {
@@ -1042,11 +1062,12 @@ enum CatRenderer {
         }
         let sy = physics.bodySquash.value, sx = 1 + (1 - sy) * 0.55
         let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
-        return CGPoint(x: seatX + p.x*sx*c - p.y*sy*s,
-                       y: seatY + p.x*sx*s + p.y*sy*c)
+        let x = p.x + physics.headYaw.value * chestTurnDistance * chestTurn(p.y)
+        return CGPoint(x: seatX + x*sx*c - p.y*sy*s,
+                       y: seatY + x*sx*s + p.y*sy*c)
     }
-    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body (affine)
-    /// and goes round the head; the head paint lies on the head ball (HeadBall), which turns with the head like the eyes,
+    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, its chest
+    /// turns a little with the head (chestTurn), and it goes round the head; the head paint lies on the head ball (HeadBall), which turns with the head like the eyes,
     /// and tilts with it.
     private static func drawLookBody(_ look: LookPaint, in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
                                      head: CGPoint, physics: CatPhysics) {
@@ -1059,8 +1080,16 @@ enum CatRenderer {
             ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000))
             ctx.addPath(LookPaint.headCover(center: head, yaw: yaw, pitch: pitch, tilt: tilt))
             ctx.clip(using: .evenOdd)
-            look.drawRigid(.belly, in: ctx, transform: CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c,
-                                                                         tx: seatX, ty: seatY))
+            let shift = physics.headYaw.value * chestTurnDistance
+            if abs(shift) < 0.01 {
+                look.drawRigid(.belly, in: ctx, transform: CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c,
+                                                                             tx: seatX, ty: seatY))
+            } else {
+                look.drawMapped(.belly, in: ctx) { q in
+                    let x = (q.x + shift * chestTurn(q.y)) * sx, y = q.y * sy
+                    return CGPoint(x: seatX + x * c - y * s, y: seatY + x * s + y * c)
+                }
+            }
             ctx.restoreGState()
         }
         if look.has(.head) {

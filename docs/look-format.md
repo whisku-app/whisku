@@ -71,8 +71,12 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
   belly paint wherever its map can show. The base coat's own colors keep to the same edge: its face colors (stripes,
   patches, the Siamese mask) end there, and the Shorthair's white chest doesn't show inside it. (The Orange & white's
   orange patches lie over the head and are drawn whole.)
-- The belly paint moves with the body, but the cat's outline beside the neck moves with the head: when the cat looks
-  aside (or leans while typing), that edge can stand up to about 14 cat units off where it is at rest. Belly paint
+- The belly paint moves with the body, and its chest turns a little with the head: when the cat looks aside, the
+  outline beside the neck moves with the head, and the paint moves sideways with it by the same amount. That's 8.7 cat
+  units with the head turned all the way, for paint from `v` about −43 up, fading along the outline's curve to none at
+  `v` about 63 (the hips). The base coat's own body colors move the same way.
+- Even so, the outline beside the neck can stand up to about 14 cat units off where it is at rest (the head also tilts,
+  and the cat leans while typing). Belly paint
   that reaches the body's side near the neck should go on past the outline: about 16 `u` at `v` −50, 13 at −20, 9 at
   0, 4 at 22 and none from about `v` 58; otherwise the base fur shows there when the head turns. The
   editor on whisku.app does this by itself.

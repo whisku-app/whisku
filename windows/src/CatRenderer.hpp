@@ -184,6 +184,25 @@ private:
         if (auto p = lookColor(look::ColorKey::Pads)) return withAlpha(blendColor(*p, Gdiplus::Color(255, 0, 0, 0), 0.3f), (int)(a * 0.6f));
         return patterned(c) ? rgb(0xC9788A, (BYTE)(a*0.6f)) : rgb(0x5E3E33, (BYTE)(a*0.6f));
     }
+    // The chest turns a little with the head. When the head turns, the outline beside the neck moves with it (the head's
+    // center 7.5 points all the way round, its cheeks 1.2 more), so the body's colors there move along by the same amount:
+    // all of it at the cheeks, none at the hips, the way the cat looks. The coat's body marks and a look's belly paint both do.
+    static constexpr float chestTurnDistance = 8.7f;
+    // How much of the cheeks' sideways move a body point at height y (body-local, at rest) makes: the cheek-to-hip curve's
+    // first two points move with the head and its last two with the body, so at its parameter t it moves 1 - 3t^2 + 2t^3.
+    static float chestTurn(float y) {
+        constexpr float neckY[4] = {-95.0f, -76.0f, -48.0f, -14.0f};   // cheek, its two control points, hip (at rest)
+        if (y <= neckY[0]) return 1.0f;
+        if (y >= neckY[3]) return 0.0f;
+        float lo = 0.0f, hi = 1.0f;
+        for (int i = 0; i < 18; ++i) {
+            float t = (lo + hi) / 2, u = 1 - t;
+            float yt = u * u * u * neckY[0] + 3 * u * u * t * neckY[1] + 3 * u * t * t * neckY[2] + t * t * t * neckY[3];
+            if (yt < y) lo = t; else hi = t;
+        }
+        float t = (lo + hi) / 2;
+        return 1 - 3 * t * t + 2 * t * t * t;
+    }
     static Gdiplus::PointF coatMarkPoint(CoatPoint p, bool headSurface, bool skull, CatCoatTheme coat, float seatX, float seatY, Pt head, const CatPhysics& physics) {
         if (headSurface) {
             float depth=coat==CatCoatTheme::OrangeWhite ? 29.6f*std::sqrt(std::max(0.0f,1-p.x*p.x/(46*46)-p.y*p.y/(40*40))) : 27.5f;
@@ -193,7 +212,8 @@ private:
         }
         float sy = physics.bodySquash.value, sx = 1.0f+(1.0f-sy)*0.55f;
         float c = std::cos(physics.bodyTilt.value), s = std::sin(physics.bodyTilt.value);
-        return {seatX+p.x*sx*c-p.y*sy*s, seatY+p.x*sx*s+p.y*sy*c};
+        float x = p.x + physics.headYaw.value * chestTurnDistance * chestTurn(p.y);
+        return {seatX+x*sx*c-p.y*sy*s, seatY+x*sx*s+p.y*sy*c};
     }
     static void drawCoatMarks(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics, CatCoatTheme coat) {
         using namespace Gdiplus;
@@ -1103,7 +1123,8 @@ private:
         g.Restore(ps);
     }
 
-    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body (affine);
+    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, and its
+    /// chest turns a little with the head (chestTurn);
     /// the head paint lies on the head ball (look::HeadBall), which turns with the head like the eyes, and tilts with it.
     static void drawLookBody(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics) {
         using namespace Gdiplus;
@@ -1117,7 +1138,12 @@ private:
                                   physics.headTilt.value);
             GraphicsState bs = g.Save();
             g.SetClip(&ball, CombineModeExclude);
-            drawingLook->drawRigid(g, look::Part::Belly, m);
+            float shift = physics.headYaw.value * chestTurnDistance;
+            if (std::fabs(shift) < 0.01f) drawingLook->drawRigid(g, look::Part::Belly, m);
+            else drawingLook->drawMapped(g, look::Part::Belly, [&](float x, float y) {
+                float X = (x + shift * chestTurn(y)) * sx, Y = y * sy;
+                return PointF(seatX + X * c - Y * s, seatY + X * s + Y * c);
+            });
             g.Restore(bs);
         }
         if (drawingLook->has(look::Part::Head)) {
