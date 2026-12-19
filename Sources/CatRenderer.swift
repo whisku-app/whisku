@@ -48,7 +48,7 @@ enum CatRenderer {
         coat == .siamese ? siamesePoint : limbColor(coat)
     }
     private static func creaseColor(_ coat: CatCoatTheme) -> NSColor {
-        lookColor(.outline) ?? (patterned(coat) ? rgb(0x8B8171, 0.60) : contourMint)
+        lookColor(.outline) ?? (patterned(coat) ? rgb(0x8B8171, 0.60) : legLineGray)
     }
     /// Whether the cat may be waving now (the break reminder, or an AI agent waiting). The paw's height says how far.
     private static func mayWave(_ physics: CatPhysics) -> Bool { physics.wantsAttention }
@@ -66,7 +66,8 @@ enum CatRenderer {
     }
 
     static let catBlack = NSColor(calibratedRed: 0.085, green: 0.085, blue: 0.095, alpha: 1.0)
-    static let contourMint = NSColor(calibratedRed: 0.82, green: 0.92, blue: 0.89, alpha: 0.76)
+    /// Classic black's leg lines.
+    static let legLineGray = NSColor(calibratedRed: 154.0 / 255, green: 160.0 / 255, blue: 166.0 / 255, alpha: 1)
     static let whiskerColor = NSColor(calibratedRed: 0.88, green: 0.90, blue: 0.92, alpha: 0.72)
 
     // Siamese Seal-Point Palette (挖煤小暹罗: 暖燕麦奶白躯干 + 浓郁可可焦糖重点色)
@@ -813,6 +814,11 @@ enum CatRenderer {
         let (root, c1, c2, tip) = shown < 1 ? bezierPrefix(full, t: shown) : full
 
         ctx.saveGState()
+        if let edge = lookColor(.bodyOutline) {   // under the tail, a little wider (the body, drawn later, covers its root)
+            ctx.setStrokeColor(edge.cgColor); ctx.setLineWidth(11 + 2 * edgeWidth)
+            ctx.setLineCap(.round); ctx.setLineJoin(.round)
+            ctx.move(to: root); ctx.addCurve(to: tip, control1: c1, control2: c2); ctx.strokePath()
+        }
         let tailColor = earTailColor(coat)
         ctx.setStrokeColor(tailColor.cgColor)
         ctx.setLineWidth(11.0)
@@ -855,10 +861,6 @@ enum CatRenderer {
             }
             look.drawBending(.tail, in: ctx, grid: LimbGrid(inner: upper, outer: lower, tipLength: 5.5))
             ctx.restoreGState()
-        }
-        // The body, drawn later, covers the tail's root and its line.
-        if let edge = lookColor(.bodyOutline), let line = tailLine {
-            strokeEdge(edge, line.copy(strokingWithWidth: 11, lineCap: .round, lineJoin: .round, miterLimit: 10), in: ctx)
         }
         ctx.restoreGState()
     }
@@ -930,6 +932,17 @@ enum CatRenderer {
         path.addCurve(to: crown,  control1: H(leftCheekX - 1.5, -14), control2: H(-26 + cheekShift * 0.3, -30 + crownDrop))
         path.closeSubpath()
 
+        // A look's outline round the tucked paws, drawn first (twice as wide): the body and the paws, drawn over it, leave
+        // only the part outside them.
+        if let edge = lookColor(.bodyOutline) {
+            ctx.saveGState()
+            ctx.translateBy(x: seatX, y: seatY); ctx.rotate(by: bTilt); ctx.scaleBy(x: sx, y: sy)
+            ctx.setStrokeColor(edge.cgColor); ctx.setLineWidth(2 * edgeWidth)
+            for x: CGFloat in physics.hindFootActive.value < 0.35 ? [-35, 18] : [-35] {
+                ctx.addEllipse(in: CGRect(x: x, y: 3, width: 17, height: 11)); ctx.strokePath()
+            }
+            ctx.restoreGState()
+        }
         // A look's head and belly paint goes inside the same clip as the coat's own marks.
         let bodyLook = drawingLook.flatMap { $0.has(.head) || $0.has(.belly) ? $0 : nil }
         ctx.saveGState()
@@ -1033,16 +1046,6 @@ enum CatRenderer {
             ctx.strokePath()
         }
         ctx.restoreGState()
-        // The outline goes round the tucked paws too, where they stand out below the body.
-        if let edge = lookColor(.bodyOutline) {
-            ctx.saveGState()
-            ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000)); ctx.addPath(path); ctx.clip(using: .evenOdd)
-            ctx.translateBy(x: seatX, y: seatY); ctx.rotate(by: bTilt); ctx.scaleBy(x: sx, y: sy)
-            for x: CGFloat in rightPawTucked ? [-35, 18] : [-35] {
-                strokeEdge(edge, CGPath(ellipseIn: CGRect(x: x, y: 3, width: 17, height: 11), transform: nil), in: ctx)
-            }
-            ctx.restoreGState()
-        }
     }
 
     /// The chest turns a little with the head. When the head turns, the outline beside the neck moves with it (the head's

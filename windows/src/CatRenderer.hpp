@@ -143,7 +143,7 @@ private:
     static Gdiplus::Color withAlpha(Gdiplus::Color c, int a) { return Gdiplus::Color((BYTE)std::clamp(a, 0, 255), c.GetR(), c.GetG(), c.GetB()); }
 
     static Gdiplus::Color catBlack(BYTE a = 255)      { return Gdiplus::Color(a, 22, 22, 24); }
-    static Gdiplus::Color contourMint(BYTE a = 194)   { return Gdiplus::Color(a, 209, 235, 227); }
+    static Gdiplus::Color legLineGray(BYTE a = 255)   { return Gdiplus::Color(a, 154, 160, 166); }   // Classic black's leg lines
     static Gdiplus::Color whiskerWhite(BYTE a = 174)  { return Gdiplus::Color(a, 224, 230, 235); }
     // A look's fur color replaces the Siamese cream (and its latte shading), its outline color the outline.
     static Gdiplus::Color siameseCream(BYTE a = 255)  {
@@ -175,8 +175,8 @@ private:
     /// alpha given replaces it (the Mac's withAlphaComponent).
     static Gdiplus::Color creaseColor(CatCoatTheme c, int a = -1) {
         if (auto o = lookColor(look::ColorKey::Outline)) return a < 0 ? *o : withAlpha(*o, a);
-        if (a < 0) return patterned(c) ? rgb(0x8B8171, 153) : contourMint();
-        return patterned(c) ? rgb(0x8B8171, (BYTE)a) : contourMint((BYTE)a);
+        if (a < 0) return patterned(c) ? rgb(0x8B8171, 153) : legLineGray();
+        return patterned(c) ? rgb(0x8B8171, (BYTE)a) : legLineGray((BYTE)a);
     }
     /// Whether the cat may be waving now (the break reminder, or an AI agent waiting). The paw's height says how far.
     static bool mayWave(const CatPhysics& physics) { return physics.wantsAttention; }
@@ -901,6 +901,11 @@ private:
         TailCurve c = shown < 1.0f ? bezierPrefix(full, shown) : full;
         PointF root = c.root, c1 = c.c1, c2 = c.c2, tip = c.tip;
 
+        if (auto edge = lookColor(look::ColorKey::BodyOutline)) {   // under the tail, a little wider (the body, drawn later, covers its root)
+            Pen edgePen(*edge, 11.0f + 2 * edgeWidth);
+            edgePen.SetStartCap(LineCapRound); edgePen.SetEndCap(LineCapRound); edgePen.SetLineJoin(LineJoinRound);
+            g.DrawBezier(&edgePen, root, c1, c2, tip);
+        }
         Pen tailPen(earTailColor(coat), 11.0f);
         tailPen.SetStartCap(LineCapRound);
         tailPen.SetEndCap(LineCapRound);
@@ -941,11 +946,6 @@ private:
             }
             drawingLook->drawBending(g, look::Part::Tail, look::LimbGrid(upper, lower, 5.5f));
             g.Restore(state);
-        }
-        // The body, drawn later, covers the tail's root and its line.
-        if (auto edge = lookColor(look::ColorKey::BodyOutline)) {
-            GraphicsPath outline; outline.AddBezier(root, c1, c2, tip); outline.Widen(&tailPen);
-            strokeEdge(g, *edge, outline);
         }
     }
 
@@ -1046,6 +1046,16 @@ private:
         path.AddBezier(lCheek, H(leftCheekX - 1.5f, -14.0f), H(-26.0f + cheekShift * 0.3f, -30.0f + crownDrop), crown);
         path.CloseFigure();
 
+        // A look's outline round the tucked paws, drawn first (twice as wide): the body and the paws, drawn over it, leave
+        // only the part outside them.
+        if (auto edge = lookColor(look::ColorKey::BodyOutline)) {
+            GraphicsState es = g.Save();
+            g.TranslateTransform(seatX, seatY); g.RotateTransform(bTilt * RadToDeg); g.ScaleTransform(sx, sy);
+            Pen pen(*edge, 2 * edgeWidth);
+            g.DrawEllipse(&pen, -35.0f, 3.0f, 17.0f, 11.0f);
+            if (physics.hindFootActive.value < 0.35f) g.DrawEllipse(&pen, 18.0f, 3.0f, 17.0f, 11.0f);
+            g.Restore(es);
+        }
         // A look's head and belly paint goes inside the same clip as the coat's own marks.
         const bool bodyLook = drawingLook && (drawingLook->has(look::Part::Head) || drawingLook->has(look::Part::Belly));
         if (coat != CatCoatTheme::Siamese) {
@@ -1136,18 +1146,6 @@ private:
             g.DrawArc(&rimPen, 19.0f, 1.0f, 15.0f, 15.0f, 15.0f, 150.0f);
         }
         g.Restore(ps);
-        // The outline goes round the tucked paws too, where they stand out below the body (clipped outside it, set
-        // before the paws' transform, as GDI+ moves a clip path by the transform in force).
-        if (auto edge = lookColor(look::ColorKey::BodyOutline)) {
-            GraphicsState es = g.Save();
-            g.SetClip(&path, CombineModeExclude);
-            g.TranslateTransform(seatX, seatY); g.RotateTransform(bTilt * RadToDeg); g.ScaleTransform(sx, sy);
-            for (float x : rightPawTucked ? std::vector<float>{-35.0f, 18.0f} : std::vector<float>{-35.0f}) {
-                GraphicsPath paw; paw.AddEllipse(x, 3.0f, 17.0f, 11.0f);
-                strokeEdge(g, *edge, paw);
-            }
-            g.Restore(es);
-        }
     }
 
     /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, and its

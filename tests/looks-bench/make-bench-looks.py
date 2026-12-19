@@ -174,3 +174,13 @@ write("tabby-bar.whiskulook", {"whiskuLook": 1, "name": "Tabby bar", "base": "sh
                                         "is what the silver tabby itself costs, the bar every look must stay near."})
 print("bench looks written")
 write("belly-spikes-black.whiskulook", belly_spikes())
+# The outline (bodyOutline): the editor's Blank start with no paint, and the heaviest looks with an outline on.
+BLANK = {"fur": "#FFFFFF", "whiskers": "#8A8F96", "outline": "#B4B9BF", "bodyOutline": "#9AA0A6"}
+write("blank-outline.whiskulook", {"whiskuLook": 1, "name": "Blank", "base": "black", "colors": BLANK})
+def outlined(look):
+    look["colors"] = {**look["colors"], "bodyOutline": "#9AA0A6"}
+    return look
+
+
+write("max-clip-black-outline.whiskulook", outlined(make("Max fills past the grid, outline", {p: fills(p, True) for p in ALL})))
+write("max-stroke-black-outline.whiskulook", outlined(make("Max strokes, outline", {p: strokes(p) for p in ALL})))

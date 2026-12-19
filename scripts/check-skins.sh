@@ -15,6 +15,11 @@ p=re.sub(r'\bCatRenderer\b','CurrentRenderer',(root/'Sources/CatPhysics.swift').
 for name,source in [('LegacyRenderer',subprocess.check_output(['git','-C',str(root),'show','be51bdcd8fd43fb5ac07ab330a5ac98241fad3ef:Sources/CatRenderer.swift'],text=True)),('CurrentRenderer',(root/'Sources/CatRenderer.swift').read_text())]:
  source=re.sub(r'\bCatRenderer\b',name,source).replace('CatSettings.shared','RenderSettings.shared')
  if name=='LegacyRenderer':source=source.replace('CatHitZone','LegacyCatHitZone')
+ # Classic black's leg lines changed color on purpose (mint to gray); the rest of the cat must still match.
+ if name=='LegacyRenderer':
+  mint='NSColor(calibratedRed: 0.82, green: 0.92, blue: 0.89, alpha: 0.76)'
+  assert source.count(mint)==1
+  source=source.replace(mint,'NSColor(calibratedRed: 154.0 / 255, green: 160.0 / 255, blue: 166.0 / 255, alpha: 1)')
  (out/(name+'.swift')).write_text(source)
 PY
 swiftc -module-cache-path "$CHECK_DIR/cache" \
