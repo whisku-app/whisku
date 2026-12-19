@@ -22,6 +22,36 @@ inline Point point(float u, float v) {
     return { side * std::sin(th) * std::cos(ph), (ph < 0 ? up : down) * std::sin(ph), deep * std::cos(th) * std::cos(ph) };
 }
 
+struct LineRun { std::vector<Gdiplus::PointF> points; bool own0, own1; };
+
+/// A line (grid points) cut to the map's square: the pieces inside, each with whether its ends are the line's own.
+inline std::vector<LineRun> cutToMap(const std::vector<Gdiplus::PointF>& line) {
+    std::vector<LineRun> runs;
+    std::vector<Gdiplus::PointF> run;
+    bool own0 = true;
+    for (size_t i = 0; i + 1 < line.size(); ++i) {
+        const Gdiplus::PointF a = line[i], b = line[i + 1];
+        const float dx = b.X - a.X, dy = b.Y - a.Y;
+        float t0 = 0, t1 = 1;
+        bool seen = true;
+        const float ps[4] = { -dx, dx, -dy, dy }, qs[4] = { a.X, 100 - a.X, a.Y, 100 - a.Y };
+        for (int k = 0; k < 4; ++k) {
+            if (ps[k] == 0) { if (qs[k] < 0) seen = false; }
+            else if (ps[k] < 0) t0 = std::max(t0, qs[k] / ps[k]);
+            else t1 = std::min(t1, qs[k] / ps[k]);
+        }
+        if (!seen || t0 > t1) {
+            if (!run.empty()) { runs.push_back({ std::move(run), own0, false }); run.clear(); }
+            continue;
+        }
+        if (run.empty()) { run.emplace_back(a.X + dx * t0, a.Y + dy * t0); own0 = i == 0 && t0 == 0; }
+        run.emplace_back(a.X + dx * t1, a.Y + dy * t1);
+        if (t1 < 1) { runs.push_back({ std::move(run), own0, false }); run.clear(); }
+    }
+    if (!run.empty()) runs.push_back({ std::move(run), own0, true });
+    return runs;
+}
+
 /// The map's own edges on the ball (a point every 2.5 grid units): where the head can show paint.
 inline const std::vector<Point>& mapEdge() {
     static const std::vector<Point> ring = [] {
@@ -230,6 +260,7 @@ public:
         mutable std::unique_ptr<Gdiplus::SolidBrush> brush;
         mutable std::unique_ptr<Gdiplus::Pen> pen;
         std::vector<std::vector<HeadBall::Point>> ball;     // the head: every point on the head ball, head-local
+        std::vector<std::pair<bool, bool>> ballEnds;         // head lines: whether each piece's ends are the line's own
     };
 
     explicit Paint(const Look& look) : look_(look) {
@@ -266,12 +297,19 @@ public:
                     }
                     piece.rings.push_back(std::move(pts));
                 }
-                if (part == Part::Head) {
+                if (part == Part::Head && !piece.stroke) {
                     for (const auto& ring : piece.rings) {
                         std::vector<HeadBall::Point> b;
                         b.reserve(ring.size());
                         for (const auto& g : ring) b.push_back(HeadBall::point(g.X, g.Y));
                         piece.ball.push_back(std::move(b));
+                    }
+                } else if (part == Part::Head && !piece.rings.empty()) {   // a line stops at the map's edges (cut there)
+                    for (auto& run : HeadBall::cutToMap(piece.rings[0])) {
+                        std::vector<HeadBall::Point> b;
+                        for (const auto& g : run.points) b.push_back(HeadBall::point(g.X, g.Y));
+                        piece.ball.push_back(std::move(b));
+                        piece.ballEnds.emplace_back(run.own0, run.own1);
                     }
                 }
                 list.push_back(std::move(piece));
@@ -409,23 +447,27 @@ public:
                 paint(g, piece, *makePath(piece, rings));
                 continue;
             }
-            // A line cut where it goes out of sight ends flat there; its own ends stay round.
+            // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round. Line and
+            // ends are filled as one shape, so a see-through color doesn't get darker where they overlap.
             std::vector<Gdiplus::PointF> dots;
-            for (const auto& ring : piece.ball) {
-                for (auto& run : view.visibleRuns(ring)) {
+            for (size_t k = 0; k < piece.ball.size(); ++k) {
+                const auto ends = piece.ballEnds[k];
+                for (auto& run : view.visibleRuns(piece.ball[k])) {
                     if (run.points.size() < 2) continue;
                     for (auto& q : run.points) q = place(q);
-                    if (run.ownStart) dots.push_back(run.points.front());
-                    if (run.ownEnd) dots.push_back(run.points.back());
+                    if (run.ownStart && ends.first) dots.push_back(run.points.front());
+                    if (run.ownEnd && ends.second) dots.push_back(run.points.back());
                     rings.push_back(std::move(run.points));
                 }
             }
             auto path = makePath(piece, rings);
             Gdiplus::Pen pen(piece.color, piece.width);
             pen.SetLineJoin(Gdiplus::LineJoinRound);
-            g.DrawPath(&pen, path.get());
+            path->Widen(&pen);
+            path->SetFillMode(Gdiplus::FillModeWinding);
+            for (const auto& d : dots) path->AddEllipse(d.X - piece.width / 2, d.Y - piece.width / 2, piece.width, piece.width);
             Gdiplus::SolidBrush brush(piece.color);
-            for (const auto& d : dots) g.FillEllipse(&brush, d.X - piece.width / 2, d.Y - piece.width / 2, piece.width, piece.width);
+            g.FillPath(&brush, path.get());
         }
     }
 

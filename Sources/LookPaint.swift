@@ -18,6 +18,7 @@ final class LookPaint {
         var color: CGColor
         var path: CGPath?          // belly, back and ears: the whole piece, in the part's rest cat units
         var ball: [[HeadBall.Point]] = []   // the head: every point on the head ball, head-local
+        var ballEnds: [(own0: Bool, own1: Bool)] = []   // head lines: whether each piece's ends are the line's own
     }
 
     let look: Look
@@ -61,8 +62,13 @@ final class LookPaint {
                     // round paw begins), so it needs no clip.
                     let uMax: CGFloat = part == .tail ? 90 : 70   // the tail's round tip begins past about 90
                     if piece.rings.joined().contains(where: { $0.x < 0 || $0.x > uMax || $0.y < 0 || $0.y > 100 }) { clip = true }
-                } else if part == .head {
+                } else if part == .head && isFill {
                     piece.ball = piece.rings.map { $0.map { HeadBall.point(u: $0.x, v: $0.y) } }
+                } else if part == .head {   // a line stops at the map's edges (cut there, not moved onto them)
+                    for run in HeadBall.cutToMap(piece.rings[0]) {
+                        piece.ball.append(run.points.map { HeadBall.point(u: $0.x, v: $0.y) })
+                        piece.ballEnds.append((run.own0, run.own1))
+                    }
                 } else {
                     piece.rings = piece.rings.map { $0.map { LookPaint.restPoint(part, $0) } }
                     let path = CGMutablePath()
@@ -211,22 +217,23 @@ final class LookPaint {
                 paint(piece, path: path, in: ctx)
                 continue
             }
-            // A line cut where it goes out of sight ends flat there; its own ends stay round.
+            // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round. Line and
+            // ends are filled as one shape, so a see-through color doesn't get darker where they overlap.
             var dots: [CGPoint] = []
-            for ring in piece.ball {
+            for (k, ring) in piece.ball.enumerated() {
+                let ends = piece.ballEnds[k]
                 for run in view.visibleRuns(ring) where run.points.count >= 2 {
                     path.addLines(between: run.points.map(place))
-                    if run.ownStart { dots.append(place(run.points[0])) }
-                    if run.ownEnd { dots.append(place(run.points[run.points.count - 1])) }
+                    if run.ownStart && ends.own0 { dots.append(place(run.points[0])) }
+                    if run.ownEnd && ends.own1 { dots.append(place(run.points[run.points.count - 1])) }
                 }
             }
-            ctx.saveGState()
-            ctx.addPath(path)
-            ctx.setStrokeColor(piece.color); ctx.setLineWidth(piece.width); ctx.setLineCap(.butt); ctx.setLineJoin(.round)
-            ctx.strokePath()
+            let shape = CGMutablePath()
+            shape.addPath(path.copy(strokingWithWidth: piece.width, lineCap: .butt, lineJoin: .round, miterLimit: 10))
+            for d in dots { shape.addEllipse(in: CGRect(x: d.x - piece.width / 2, y: d.y - piece.width / 2, width: piece.width, height: piece.width)) }
+            ctx.addPath(shape)
             ctx.setFillColor(piece.color)
-            for d in dots { ctx.fillEllipse(in: CGRect(x: d.x - piece.width / 2, y: d.y - piece.width / 2, width: piece.width, height: piece.width)) }
-            ctx.restoreGState()
+            ctx.fillPath(using: .winding)
         }
     }
 
@@ -327,6 +334,28 @@ enum HeadBall {
         let th = (u / 100 - 0.5) * 2 * round * .pi / 180
         let ph = (top + v / 100 * (bottom - top)) * .pi / 180
         return (side * sin(th) * cos(ph), (ph < 0 ? up : down) * sin(ph), deep * cos(th) * cos(ph))
+    }
+
+    /// A line (grid points) cut to the map's square: the pieces inside, each with whether its ends are the line's own.
+    static func cutToMap(_ line: [CGPoint]) -> [(points: [CGPoint], own0: Bool, own1: Bool)] {
+        var runs: [(points: [CGPoint], own0: Bool, own1: Bool)] = [], run: [CGPoint] = [], own0 = true
+        guard line.count >= 2 else { return [] }
+        for i in 0..<(line.count - 1) {
+            let a = line[i], b = line[i + 1], dx = b.x - a.x, dy = b.y - a.y
+            var t0: CGFloat = 0, t1: CGFloat = 1, seen = true
+            for (p, q) in [(-dx, a.x), (dx, 100 - a.x), (-dy, a.y), (dy, 100 - a.y)] {
+                if p == 0 { if q < 0 { seen = false } } else if p < 0 { t0 = max(t0, q / p) } else { t1 = min(t1, q / p) }
+            }
+            if !seen || t0 > t1 {
+                if !run.isEmpty { runs.append((run, own0, false)); run = [] }
+                continue
+            }
+            if run.isEmpty { run = [CGPoint(x: a.x + dx * t0, y: a.y + dy * t0)]; own0 = i == 0 && t0 == 0 }
+            run.append(CGPoint(x: a.x + dx * t1, y: a.y + dy * t1))
+            if t1 < 1 { runs.append((run, own0, false)); run = [] }
+        }
+        if !run.isEmpty { runs.append((run, own0, true)) }
+        return runs
     }
 
     /// The map's own edges on the ball (a point every 2.5 grid units): where the head can show paint.
