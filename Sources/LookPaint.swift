@@ -18,6 +18,7 @@ final class LookPaint {
         var color: CGColor
         var path: CGPath?          // belly, back and ears: the whole piece, in the part's rest cat units
         var ball: [[HeadBall.Point]] = []   // the head: every point on the head ball, head-local
+        var fine: [[CGPoint]] = []          // the belly: `rings` with edges cut into pieces at most 3 units long
         var ballEnds: [(own0: Bool, own1: Bool)] = []   // head lines: whether each piece's ends are the line's own
     }
 
@@ -77,6 +78,7 @@ final class LookPaint {
                         if isFill { path.closeSubpath() }
                     }
                     piece.path = path
+                    if part == .belly { piece.fine = piece.rings.map { LookPaint.fineRing($0, closed: isFill, most: 3) } }
                 }
                 list.append(piece)
             }
@@ -188,6 +190,40 @@ final class LookPaint {
             ctx.setFillColor(piece.color)
             ctx.fillPath(using: .evenOdd)
         }
+    }
+
+    /// The belly under one transform, like drawRigid, with every point first moved `dx(y)` sideways (rest units), so its
+    /// lines keep the widths drawRigid gives them. Its edges are cut into pieces at most 3 units long, so a long straight
+    /// edge bends with the move too.
+    func drawShifted(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform, dx: (CGFloat) -> CGFloat) {
+        guard let list = pieces[part] else { return }
+        ctx.saveGState()
+        ctx.concatenate(transform)
+        for piece in list {
+            let path = CGMutablePath()
+            for ring in piece.fine {
+                path.addLines(between: ring.map { CGPoint(x: $0.x + dx($0.y), y: $0.y) })
+                if !piece.isStroke { path.closeSubpath() }
+            }
+            paint(piece, path: path, in: ctx)
+        }
+        ctx.restoreGState()
+    }
+
+    /// A ring (closed) or line with every edge longer than `most` cut into equal pieces no longer than it.
+    static func fineRing(_ ring: [CGPoint], closed: Bool, most: CGFloat) -> [CGPoint] {
+        var out: [CGPoint] = []
+        let n = ring.count, last = closed ? n : n - 1
+        for i in 0..<max(0, last) {
+            let a = ring[i], b = ring[(i + 1) % n]
+            let pieces = max(1, Int((hypot(b.x - a.x, b.y - a.y) / most).rounded(.up)))
+            for k in 0..<pieces {
+                let f = CGFloat(k) / CGFloat(pieces)
+                out.append(CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f))
+            }
+        }
+        if !closed, let end = ring.last { out.append(end) }
+        return out
     }
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.

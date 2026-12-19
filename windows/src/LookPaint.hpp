@@ -261,6 +261,7 @@ public:
         mutable std::unique_ptr<Gdiplus::Pen> pen;
         std::vector<std::vector<HeadBall::Point>> ball;     // the head: every point on the head ball, head-local
         std::vector<std::pair<bool, bool>> ballEnds;         // head lines: whether each piece's ends are the line's own
+        mutable std::vector<std::vector<Gdiplus::PointF>> fine;   // the belly: `rings` with edges cut to at most 3 units
     };
 
     explicit Paint(const Look& look) : look_(look) {
@@ -403,6 +404,45 @@ public:
             paint(g, piece, *piece.path);
         }
         g.Restore(st);
+    }
+
+    /// The belly under one transform, like drawRigid, with every point first moved `dx(y)` sideways (rest units), so its
+    /// lines keep the widths drawRigid gives them. Its edges are cut into pieces at most 3 units long (once), so a long
+    /// straight edge bends with the move too.
+    template <class Shift>
+    void drawShifted(Gdiplus::Graphics& g, Part part, const Gdiplus::Matrix& m, Shift dx) const {
+        auto it = pieces_.find(part);
+        if (it == pieces_.end()) return;
+        Gdiplus::GraphicsState st = g.Save();
+        g.MultiplyTransform(&m, Gdiplus::MatrixOrderPrepend);
+        for (const auto& piece : it->second) {
+            if (piece.fine.empty()) for (const auto& ring : piece.rings) piece.fine.push_back(fineRing(ring, !piece.stroke, 3.0f));
+            std::vector<std::vector<Gdiplus::PointF>> rings;
+            for (const auto& ring : piece.fine) {
+                std::vector<Gdiplus::PointF> pts;
+                pts.reserve(ring.size());
+                for (const auto& q : ring) pts.push_back(Gdiplus::PointF(q.X + dx(q.Y), q.Y));
+                rings.push_back(std::move(pts));
+            }
+            paint(g, piece, *makePath(piece, rings));
+        }
+        g.Restore(st);
+    }
+
+    /// A ring (closed) or line with every edge longer than `most` cut into equal pieces no longer than it.
+    static std::vector<Gdiplus::PointF> fineRing(const std::vector<Gdiplus::PointF>& ring, bool closed, float most) {
+        std::vector<Gdiplus::PointF> out;
+        size_t n = ring.size(), last = closed ? n : (n ? n - 1 : 0);
+        for (size_t i = 0; i < last; ++i) {
+            const auto& a = ring[i]; const auto& b = ring[(i + 1) % n];
+            int pieces = std::max(1, (int)std::ceil(std::hypot(b.X - a.X, b.Y - a.Y) / most));
+            for (int k = 0; k < pieces; ++k) {
+                float f = (float)k / pieces;
+                out.push_back(Gdiplus::PointF(a.X + (b.X - a.X) * f, a.Y + (b.Y - a.Y) * f));
+            }
+        }
+        if (!closed && n) out.push_back(ring[n - 1]);
+        return out;
     }
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.

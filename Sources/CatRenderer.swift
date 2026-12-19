@@ -1080,16 +1080,10 @@ enum CatRenderer {
             ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000))
             ctx.addPath(LookPaint.headCover(center: head, yaw: yaw, pitch: pitch, tilt: tilt))
             ctx.clip(using: .evenOdd)
+            let m = CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c, tx: seatX, ty: seatY)
             let shift = physics.headYaw.value * chestTurnDistance
-            if abs(shift) < 0.01 {
-                look.drawRigid(.belly, in: ctx, transform: CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c,
-                                                                             tx: seatX, ty: seatY))
-            } else {
-                look.drawMapped(.belly, in: ctx) { q in
-                    let x = (q.x + shift * chestTurn(q.y)) * sx, y = q.y * sy
-                    return CGPoint(x: seatX + x * c - y * s, y: seatY + x * s + y * c)
-                }
-            }
+            if shift == 0 { look.drawRigid(.belly, in: ctx, transform: m) }
+            else { look.drawShifted(.belly, in: ctx, transform: m) { shift * chestTurn($0) } }
             ctx.restoreGState()
         }
         if look.has(.head) {

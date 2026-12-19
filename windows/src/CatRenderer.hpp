@@ -1139,11 +1139,8 @@ private:
             GraphicsState bs = g.Save();
             g.SetClip(&ball, CombineModeExclude);
             float shift = physics.headYaw.value * chestTurnDistance;
-            if (std::fabs(shift) < 0.01f) drawingLook->drawRigid(g, look::Part::Belly, m);
-            else drawingLook->drawMapped(g, look::Part::Belly, [&](float x, float y) {
-                float X = (x + shift * chestTurn(y)) * sx, Y = y * sy;
-                return PointF(seatX + X * c - Y * s, seatY + X * s + Y * c);
-            });
+            if (shift == 0.0f) drawingLook->drawRigid(g, look::Part::Belly, m);
+            else drawingLook->drawShifted(g, look::Part::Belly, m, [&](float y) { return shift * chestTurn(y); });
             g.Restore(bs);
         }
         if (drawingLook->has(look::Part::Head)) {
