@@ -671,7 +671,7 @@ public:
                     for (const auto& sh : shapes) drawn += cost(sh, part);
                     if (drawn > maxDrawnPoints(part)) {
                         error("limit-points", path, "is drawn with " + std::to_string(drawn) + " points (at most " + std::to_string(maxDrawnPoints(part))
-                            + "; smooth curves, strokes, and every edge on legs and the tail take a point per 3 cat units, and a stroke's points count 6 times)");
+                            + "; smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, and a stroke's points count 6 times)");
                     }
                     const int64_t area = doubleArea(shapes);
                     if (area > MaxAreaPerPart * 2 * 10000) {

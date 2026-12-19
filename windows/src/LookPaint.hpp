@@ -130,7 +130,8 @@ public:
                 }
                 const float h = piece.width / 2;
                 for (const Gdiplus::RectF& paw : { tuckedPawLeft(), tuckedPawRight() }) {
-                    if (x1 + h >= paw.X && x0 - h <= paw.X + paw.Width && y1 + h >= paw.Y && y0 - h <= paw.Y + paw.Height) {
+                    // Only touching doesn't count, as with CGRect.intersects on the Mac.
+                    if (x1 + h > paw.X && x0 - h < paw.X + paw.Width && y1 + h > paw.Y && y0 - h < paw.Y + paw.Height) {
                         pawPieces_.push_back(i);
                         break;
                     }

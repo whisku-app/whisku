@@ -636,7 +636,7 @@ enum LookCheck {
                         let drawn = shapes.reduce(0) { $0 + cost($1, in: part) }
                         if drawn > part.maxDrawnPoints {
                             error("limit-points", path, "is drawn with \(drawn) points (at most \(part.maxDrawnPoints); "
-                                  + "smooth curves, strokes, and every edge on legs and the tail take a point per 3 cat units, "
+                                  + "smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, "
                                   + "and a stroke's points count 6 times)")
                         }
                         let area = doubleArea(shapes)
