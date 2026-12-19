@@ -63,7 +63,7 @@ enum LookPart: String, CaseIterable {
     /// must be the same in every checker: legs and the tail run along u and across v.
     var restSize: (u: Int64, v: Int64) {
         switch self {
-        case .head: return (161, 93)       // the head ball laid out flat (LookPaint's HeadBall): 200° round, 165° top to bottom
+        case .head: return (166, 93)       // the head ball laid out flat (LookPaint's HeadBall): 200° round, 165° top to bottom
         case .belly, .back: return (104, 76)
         case .leftEar, .rightEar: return (28, 45)
         case .tail: return (70, 11)

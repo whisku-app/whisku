@@ -203,25 +203,38 @@ final class LookPaint {
         func place(_ p: CGPoint) -> CGPoint { CGPoint(x: center.x + p.x * c - p.y * s, y: center.y + p.x * s + p.y * c) }
         for piece in list {
             let path = CGMutablePath()
+            if !piece.isStroke {
+                for ring in piece.ball {
+                    let seen = view.visibleRing(ring)
+                    if seen.count >= 2 { path.addLines(between: seen.map(place)); path.closeSubpath() }
+                }
+                paint(piece, path: path, in: ctx)
+                continue
+            }
+            // A line cut where it goes out of sight ends flat there; its own ends stay round.
+            var dots: [CGPoint] = []
             for ring in piece.ball {
-                for run in piece.isStroke ? view.visibleRuns(ring) : [view.visibleRing(ring)] where run.count >= 2 {
-                    path.addLines(between: run.map(place))
-                    if !piece.isStroke { path.closeSubpath() }
+                for run in view.visibleRuns(ring) where run.points.count >= 2 {
+                    path.addLines(between: run.points.map(place))
+                    if run.ownStart { dots.append(place(run.points[0])) }
+                    if run.ownEnd { dots.append(place(run.points[run.points.count - 1])) }
                 }
             }
-            paint(piece, path: path, in: ctx)
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.setStrokeColor(piece.color); ctx.setLineWidth(piece.width); ctx.setLineCap(.butt); ctx.setLineJoin(.round)
+            ctx.strokePath()
+            ctx.setFillColor(piece.color)
+            for d in dots { ctx.fillEllipse(in: CGRect(x: d.x - piece.width / 2, y: d.y - piece.width / 2, width: piece.width, height: piece.width)) }
+            ctx.restoreGState()
         }
     }
 
-    /// The head ball's edge as seen this frame (canvas points): belly paint goes round it, as the head covers the body.
-    static func headEdge(center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat) -> CGPath {
-        let view = HeadBall.View(yaw: yaw, pitch: pitch), c = cos(tilt), s = sin(tilt)
-        let path = CGMutablePath()
-        for i in 0..<72 {
-            let e = view.edge(CGFloat(i) / 72 * 2 * .pi)
-            let p = CGPoint(x: center.x + e.x * c - e.y * s, y: center.y + e.x * s + e.y * c)
-            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-        }
+    /// Where the head can show paint this frame (canvas points): belly paint goes round it, as the head covers the body.
+    static func headCover(center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat) -> CGPath {
+        let c = cos(tilt), s = sin(tilt), path = CGMutablePath()
+        let ring = HeadBall.View(yaw: yaw, pitch: pitch).covered()
+        path.addLines(between: ring.map { CGPoint(x: center.x + $0.x * c - $0.y * s, y: center.y + $0.x * s + $0.y * c) })
         path.closeSubpath()
         return path
     }
@@ -298,90 +311,139 @@ struct LimbGrid {
     }
 }
 
-/// The head paint's ball: an egg shape round the head center, 46 to each side, 40 up to the top of the head, 30 down to
-/// under the chin and 29.6 deep (the eyes sit on it, as the renderer draws them). Laid out flat, the head grid runs
-/// round it: u from 100° left of the middle of the face (0) to 100° right (100), v from 75° up (0) to straight down
-/// under the chin (100). Part of the look format (docs/look-format.md).
+/// The head paint's ball: an egg shape round the head center, 47.5 to each side, 40 up to the top of the head, 30 down
+/// to under the chin and 29.6 deep (the eyes sit on it, as the renderer draws them; at the cat's biggest turn its outline
+/// still reaches the drawn face's edge). Laid out flat, the head grid runs round it: u from 100° left of the middle of
+/// the face (0) to 100° right (100), v from 75° up (0) to straight down under the chin (100). Paint past the map's edges
+/// stops at them. Part of the look format (docs/look-format.md).
 enum HeadBall {
     typealias Point = (x: CGFloat, y: CGFloat, z: CGFloat)
-    static let side: CGFloat = 46, up: CGFloat = 40, down: CGFloat = 30, deep: CGFloat = 29.6
+    static let side: CGFloat = 47.5, up: CGFloat = 40, down: CGFloat = 30, deep: CGFloat = 29.6
     static let round: CGFloat = 100, top: CGFloat = -75, bottom: CGFloat = 90   // degrees
 
     /// A head grid point on the ball, head-local (z toward the viewer).
     static func point(u: CGFloat, v: CGFloat) -> Point {
+        let u = min(100, max(0, u)), v = min(100, max(0, v))
         let th = (u / 100 - 0.5) * 2 * round * .pi / 180
         let ph = (top + v / 100 * (bottom - top)) * .pi / 180
         return (side * sin(th) * cos(ph), (ph < 0 ? up : down) * sin(ph), deep * cos(th) * cos(ph))
     }
 
+    /// The map's own edges on the ball (a point every 2.5 grid units): where the head can show paint.
+    static let mapEdge: [Point] = {
+        var ring: [Point] = []
+        for i in 0..<40 { ring.append(point(u: CGFloat(i) * 2.5, v: 0)) }
+        for i in 0..<40 { ring.append(point(u: 100, v: CGFloat(i) * 2.5)) }
+        for i in 0..<40 { ring.append(point(u: 100 - CGFloat(i) * 2.5, v: 100)) }
+        for i in 0..<40 { ring.append(point(u: 0, v: 100 - CGFloat(i) * 2.5)) }
+        return ring
+    }()
+
     /// The ball turned as the head is (the same turn as projectHead3D).
     struct View {
-        let cy: CGFloat, sy: CGFloat, cp: CGFloat, sp: CGFloat
-        init(yaw: CGFloat, pitch: CGFloat) { cy = cos(yaw); sy = sin(yaw); cp = cos(pitch); sp = sin(pitch) }
+        // The turn's rows: x' = r0 · p, y' = r1 · p, z' = r2 · p.
+        let r0: (CGFloat, CGFloat, CGFloat), r1: (CGFloat, CGFloat, CGFloat), r2: (CGFloat, CGFloat, CGFloat)
+        // Each half of the egg (top: 40 up, bottom: 30 down) as seen: B = R·diag(side², b², deep²)·Rᵀ, and the
+        // inverse of its top-left 2 × 2, whose ellipse is that half's outline on the screen.
+        private let halves: [(b: CGFloat, b20: CGFloat, b21: CGFloat, s00: CGFloat, s01: CGFloat, s11: CGFloat)]
+
+        init(yaw: CGFloat, pitch: CGFloat) {
+            let cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch)
+            r0 = (cy, 0, sy); r1 = (-sy * sp, cp, cy * sp); r2 = (-sy * cp, -sp, cy * cp)
+            var h: [(b: CGFloat, b20: CGFloat, b21: CGFloat, s00: CGFloat, s01: CGFloat, s11: CGFloat)] = []
+            for b in [HeadBall.up, HeadBall.down] {
+                let d = (HeadBall.side * HeadBall.side, b * b, HeadBall.deep * HeadBall.deep)
+                func dot(_ p: (CGFloat, CGFloat, CGFloat), _ q: (CGFloat, CGFloat, CGFloat)) -> CGFloat {
+                    p.0 * q.0 * d.0 + p.1 * q.1 * d.1 + p.2 * q.2 * d.2
+                }
+                let b00 = dot(r0, r0), b01 = dot(r0, r1), b11 = dot(r1, r1), det = b00 * b11 - b01 * b01
+                h.append((b, dot(r2, r0), dot(r2, r1), b11 / det, -b01 / det, b00 / det))
+            }
+            halves = h
+        }
 
         func turn(_ p: Point) -> Point {
-            let x1 = p.x * cy + p.z * sy, z1 = -p.x * sy + p.z * cy
-            return (x1, p.y * cp + z1 * sp, -p.y * sp + z1 * cp)
+            (r0.0 * p.x + r0.1 * p.y + r0.2 * p.z, r1.0 * p.x + r1.1 * p.y + r1.2 * p.z, r2.0 * p.x + r2.1 * p.y + r2.2 * p.z)
         }
 
-        /// The ball's edge as seen now (where it meets the plane through its center, facing the viewer), in the
-        /// direction `angle` from the center.
+        /// How much a point of the ball faces the viewer now (its surface's turned normal, toward the viewer): seen
+        /// when it's 0 or more.
+        func facing(_ p: Point) -> CGFloat {
+            let b = p.y < 0 ? HeadBall.up : HeadBall.down
+            let n = (p.x / (HeadBall.side * HeadBall.side), p.y / (b * b), p.z / (HeadBall.deep * HeadBall.deep))
+            return r2.0 * n.0 + r2.1 * n.1 + r2.2 * n.2
+        }
+
+        /// The ball's outline as seen now, in the direction `angle` from its center: the outline of the half of the egg
+        /// that the outline point belongs to.
         func edge(_ angle: CGFloat) -> CGPoint {
-            let ca = cos(angle), sa = sin(angle)
-            let x = ca * cy - sa * sp * sy, y = sa * cp, z = ca * sy + sa * sp * cy   // that direction, head-local
-            let b = y < 0 ? HeadBall.up : HeadBall.down
-            let r = 1 / sqrt(pow(x / HeadBall.side, 2) + pow(y / b, 2) + pow(z / HeadBall.deep, 2))
-            return CGPoint(x: r * ca, y: r * sa)
+            let dx = cos(angle), dy = sin(angle)
+            var best: (r: CGFloat, own: Bool) = (0, false)
+            for h in halves {
+                let r = 1 / sqrt(h.s00 * dx * dx + 2 * h.s01 * dx * dy + h.s11 * dy * dy)
+                let sx = r * (h.s00 * dx + h.s01 * dy), sy = r * (h.s01 * dx + h.s11 * dy)
+                let pz = h.b20 * sx + h.b21 * sy
+                let y = r0.1 * r * dx + r1.1 * r * dy + r2.1 * pz   // that outline point, head-local y
+                let own = h.b == HeadBall.up ? y <= 0 : y >= 0
+                if (own && !best.own) || (own == best.own && r > best.r) { best = (r, own) }
+            }
+            return CGPoint(x: best.r * dx, y: best.r * dy)
         }
 
-        /// A closed ring as seen: the part in front, and where it goes behind, the ball's edge from where it went
-        /// behind to where it comes back (going the way the hidden part goes round).
+        /// A closed ring as seen: the part facing the viewer, and where it goes round the back, the ball's outline from
+        /// where it went out of sight to where it comes back (going the way the hidden part goes round).
         func visibleRing(_ ring: [Point]) -> [CGPoint] {
-            let p = ring.map(turn), n = p.count
-            guard let start = p.firstIndex(where: { $0.z >= 0 }) else { return [] }
-            if !p.contains(where: { $0.z < 0 }) { return p.map { CGPoint(x: $0.x, y: $0.y) } }
+            let p = ring.map(turn), f = ring.map(facing), n = p.count
+            guard let start = f.firstIndex(where: { $0 >= 0 }) else { return [] }
+            if !f.contains(where: { $0 < 0 }) { return p.map { CGPoint(x: $0.x, y: $0.y) } }
             var out: [CGPoint] = []
             var exitAngle: CGFloat = 0, sweep: CGFloat = 0, last: CGFloat = 0
             func wrap(_ a: CGFloat) -> CGFloat { var d = a.truncatingRemainder(dividingBy: 2 * .pi); if d > .pi { d -= 2 * .pi }; if d < -.pi { d += 2 * .pi }; return d }
             for k in 0..<n {
-                let a = p[(start + k) % n], b = p[(start + k + 1) % n]
-                if a.z >= 0 { out.append(CGPoint(x: a.x, y: a.y)) }
-                if (a.z >= 0) == (b.z >= 0) {
-                    if b.z < 0 { let ang = atan2(b.y, b.x); sweep += wrap(ang - last); last = ang }
+                let i = (start + k) % n, j = (start + k + 1) % n
+                let a = p[i], b = p[j]
+                if f[i] >= 0 { out.append(CGPoint(x: a.x, y: a.y)) }
+                if (f[i] >= 0) == (f[j] >= 0) {
+                    if f[j] < 0 { let ang = atan2(b.y, b.x); sweep += wrap(ang - last); last = ang }
                     continue
                 }
-                let t = a.z / (a.z - b.z), c = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-                if a.z >= 0 {   // goes behind
+                let t = f[i] / (f[i] - f[j]), c = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                if f[i] >= 0 {   // goes out of sight
                     out.append(c)
                     exitAngle = atan2(c.y, c.x); last = exitAngle; sweep = 0
                     let ang = atan2(b.y, b.x); sweep += wrap(ang - last); last = ang
-                } else {        // comes back
-                    let entry = atan2(c.y, c.x); sweep += wrap(entry - last)
+                } else {         // comes back
+                    sweep += wrap(atan2(c.y, c.x) - last)
                     let steps = max(1, Int(abs(sweep) / (5 * .pi / 180)))
-                    for j in 1..<steps { out.append(edge(exitAngle + sweep * CGFloat(j) / CGFloat(steps))) }
+                    for s in 1..<steps { out.append(edge(exitAngle + sweep * CGFloat(s) / CGFloat(steps))) }
                     out.append(c)
                 }
             }
             return out
         }
 
-        /// A line as seen: its pieces in front of the ball.
-        func visibleRuns(_ line: [Point]) -> [[CGPoint]] {
-            let p = line.map(turn)
-            var runs: [[CGPoint]] = [], run: [CGPoint] = []
+        /// A line as seen: its pieces facing the viewer, each with whether its ends are the line's own (not cut).
+        func visibleRuns(_ line: [Point]) -> [(points: [CGPoint], ownStart: Bool, ownEnd: Bool)] {
+            let p = line.map(turn), f = line.map(facing)
+            var runs: [(points: [CGPoint], ownStart: Bool, ownEnd: Bool)] = []
+            var run: [CGPoint] = [], ownStart = true
             for i in 0..<p.count {
-                let a = p[i]
-                if a.z >= 0 { run.append(CGPoint(x: a.x, y: a.y)) }
+                if f[i] >= 0 { run.append(CGPoint(x: p[i].x, y: p[i].y)) }
                 guard i + 1 < p.count else { break }
-                let b = p[i + 1]
-                if (a.z >= 0) != (b.z >= 0) {
-                    let t = a.z / (a.z - b.z)
-                    run.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
-                    if a.z >= 0 { runs.append(run); run = [] }
+                if (f[i] >= 0) != (f[i + 1] >= 0) {
+                    let t = f[i] / (f[i] - f[i + 1])
+                    run.append(CGPoint(x: p[i].x + (p[i + 1].x - p[i].x) * t, y: p[i].y + (p[i + 1].y - p[i].y) * t))
+                    if f[i] >= 0 { runs.append((run, ownStart, false)); run = [] } else { ownStart = false }
                 }
             }
-            if !run.isEmpty { runs.append(run) }
+            if !run.isEmpty { runs.append((run, ownStart, true)) }
             return runs
+        }
+
+        /// Where the head can show paint now: the map's edges as seen, pulled in a little, so belly paint goes under the
+        /// head paint's rim instead of leaving a hairline between them.
+        func covered() -> [CGPoint] {
+            visibleRing(HeadBall.mapEdge).map { CGPoint(x: $0.x * 0.985, y: $0.y * 0.985) }
         }
     }
 }

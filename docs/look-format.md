@@ -63,11 +63,12 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 | arms and hind legs | along the leg, from the shoulder or hip to the tip of the paw | across, from the inner edge (toward the cat's middle) to the outer edge |
 | `tail` | along the tail, from its base to the very tip | across, from its upper edge to its lower edge (as it rests) |
 
-- The head is a ball laid out flat: an egg shape round the head center, 46 cat units to each side, 40 up, 30 down to
-  under the chin and 29.6 deep (the eyes sit on it). The grid is in degrees round it, like a map of the world. When
-  the cat turns its head, the paint turns with it: paint at the sides (about `u` 0–16 and 84–100) and over the top of
-  the head (`v` 0–16) comes into view only when the head turns or tilts that way, and paint that turns behind the
-  ball is hidden. Head paint is drawn over the belly paint.
+- The head is a ball laid out flat: an egg shape round the head center, 47.5 cat units to each side, 40 up, 30 down to
+  under the chin and 29.6 deep (the eyes sit on it). The grid is in degrees round it, like a map of the world; paint
+  past its edges (`u` or `v` below 0 or above 100) stops at them. When the cat turns its head, the paint turns with
+  it: paint at the sides (about `u` 0–16 and 84–100) and over the top of the head (`v` 0–16) comes into view only when
+  the head turns or tilts that way, and paint that turns round the back of the ball is hidden. The head covers the
+  belly paint wherever its map can show.
 - The ear grid is a slanted square that moves with the ear (base along the bottom, the tip at the top middle); paint
   outside the ear is cut off.
 - Leg and tail grids bend with them, measured by length along the middle, so a white sock from `u` 74 to 100 covers
@@ -111,7 +112,7 @@ Each part may have only so much paint, so a look costs about as much to draw as 
 Every checker counts the same way, with whole numbers:
 
 1. Round each coordinate to hundredths of a grid unit, half away from zero: `c = round(x × 100)`.
-2. Each part has a size at rest, in cat units for its whole grid (u, v): head 161 × 93, belly and back 104 × 76,
+2. Each part has a size at rest, in cat units for its whole grid (u, v): head 166 × 93, belly and back 104 × 76,
    ears 28 × 45, legs 60 × 16 (u runs along the leg), tail 70 × 11 (u runs along the tail).
 3. A segment from point p to point q with `du = c(q.u) − c(p.u)` and `dv = c(q.v) − c(p.v)` is drawn with `k`
    pieces: the smallest `k ≥ 1` with `(30000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.

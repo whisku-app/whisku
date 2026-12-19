@@ -1055,7 +1055,7 @@ enum CatRenderer {
             // The head covers the body: belly paint goes round the head ball, not over it.
             ctx.saveGState()
             ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000))
-            ctx.addPath(LookPaint.headEdge(center: head, yaw: yaw, pitch: pitch, tilt: tilt))
+            ctx.addPath(LookPaint.headCover(center: head, yaw: yaw, pitch: pitch, tilt: tilt))
             ctx.clip(using: .evenOdd)
             look.drawRigid(.belly, in: ctx, transform: CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c,
                                                                          tx: seatX, ty: seatY))

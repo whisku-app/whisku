@@ -11,96 +11,150 @@ namespace look {
 /// The head paint's ball (see Sources/LookPaint.swift HeadBall: part of the look format).
 namespace HeadBall {
 struct Point { float x, y, z; };
-constexpr float side = 46, up = 40, down = 30, deep = 29.6f;
+constexpr float side = 47.5f, up = 40, down = 30, deep = 29.6f;
 constexpr float round = 100, top = -75, bottom = 90;   // degrees
+constexpr float pi = 3.14159265f;
 
 inline Point point(float u, float v) {
-    const float th = (u / 100 - 0.5f) * 2 * round * 3.14159265f / 180;
-    const float ph = (top + v / 100 * (bottom - top)) * 3.14159265f / 180;
+    u = std::min(100.0f, std::max(0.0f, u)); v = std::min(100.0f, std::max(0.0f, v));   // paint stops at the map's edges
+    const float th = (u / 100 - 0.5f) * 2 * round * pi / 180;
+    const float ph = (top + v / 100 * (bottom - top)) * pi / 180;
     return { side * std::sin(th) * std::cos(ph), (ph < 0 ? up : down) * std::sin(ph), deep * std::cos(th) * std::cos(ph) };
+}
+
+/// The map's own edges on the ball (a point every 2.5 grid units): where the head can show paint.
+inline const std::vector<Point>& mapEdge() {
+    static const std::vector<Point> ring = [] {
+        std::vector<Point> r;
+        for (int i = 0; i < 40; ++i) r.push_back(point(i * 2.5f, 0));
+        for (int i = 0; i < 40; ++i) r.push_back(point(100, i * 2.5f));
+        for (int i = 0; i < 40; ++i) r.push_back(point(100 - i * 2.5f, 100));
+        for (int i = 0; i < 40; ++i) r.push_back(point(0, 100 - i * 2.5f));
+        return r;
+    }();
+    return ring;
 }
 
 /// The ball turned as the head is (the same turn as projectHead3D).
 struct View {
-    float cy, sy, cp, sp;
-    View(float yaw, float pitch) : cy(std::cos(yaw)), sy(std::sin(yaw)), cp(std::cos(pitch)), sp(std::sin(pitch)) {}
+    float r0[3], r1[3], r2[3];   // the turn's rows
+    struct Half { float b, b20, b21, s00, s01, s11; } halves[2];   // each half of the egg as seen (see the Swift)
 
-    Point turn(const Point& p) const {
-        const float x1 = p.x * cy + p.z * sy, z1 = -p.x * sy + p.z * cy;
-        return { x1, p.y * cp + z1 * sp, -p.y * sp + z1 * cp };
+    View(float yaw, float pitch) {
+        const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+        r0[0] = cy; r0[1] = 0; r0[2] = sy;
+        r1[0] = -sy * sp; r1[1] = cp; r1[2] = cy * sp;
+        r2[0] = -sy * cp; r2[1] = -sp; r2[2] = cy * cp;
+        const float bs[2] = { up, down };
+        for (int k = 0; k < 2; ++k) {
+            const float d[3] = { side * side, bs[k] * bs[k], deep * deep };
+            auto dot = [&](const float* p, const float* q) { return p[0] * q[0] * d[0] + p[1] * q[1] * d[1] + p[2] * q[2] * d[2]; };
+            const float b00 = dot(r0, r0), b01 = dot(r0, r1), b11 = dot(r1, r1), det = b00 * b11 - b01 * b01;
+            halves[k] = { bs[k], dot(r2, r0), dot(r2, r1), b11 / det, -b01 / det, b00 / det };
+        }
     }
 
-    /// The ball's edge as seen now, in the direction `angle` from the center.
+    Point turn(const Point& p) const {
+        return { r0[0] * p.x + r0[1] * p.y + r0[2] * p.z, r1[0] * p.x + r1[1] * p.y + r1[2] * p.z,
+                 r2[0] * p.x + r2[1] * p.y + r2[2] * p.z };
+    }
+
+    /// How much a point of the ball faces the viewer now (its turned normal toward the viewer): seen when 0 or more.
+    float facing(const Point& p) const {
+        const float b = p.y < 0 ? up : down;
+        return r2[0] * p.x / (side * side) + r2[1] * p.y / (b * b) + r2[2] * p.z / (deep * deep);
+    }
+
+    /// The ball's outline as seen now, in the direction `angle` from its center.
     Gdiplus::PointF edge(float angle) const {
-        const float ca = std::cos(angle), sa = std::sin(angle);
-        const float x = ca * cy - sa * sp * sy, y = sa * cp, z = ca * sy + sa * sp * cy;
-        const float b = y < 0 ? up : down;
-        const float r = 1 / std::sqrt((x / side) * (x / side) + (y / b) * (y / b) + (z / deep) * (z / deep));
-        return Gdiplus::PointF(r * ca, r * sa);
+        const float dx = std::cos(angle), dy = std::sin(angle);
+        float bestR = 0;
+        bool bestOwn = false;
+        for (const Half& h : halves) {
+            const float r = 1 / std::sqrt(h.s00 * dx * dx + 2 * h.s01 * dx * dy + h.s11 * dy * dy);
+            const float sx = r * (h.s00 * dx + h.s01 * dy), sy = r * (h.s01 * dx + h.s11 * dy), pz = h.b20 * sx + h.b21 * sy;
+            const float y = r0[1] * r * dx + r1[1] * r * dy + r2[1] * pz;   // that outline point, head-local y
+            const bool own = h.b == up ? y <= 0 : y >= 0;
+            if ((own && !bestOwn) || (own == bestOwn && r > bestR)) { bestR = r; bestOwn = own; }
+        }
+        return Gdiplus::PointF(bestR * dx, bestR * dy);
     }
 
     static float wrap(float a) {
-        float d = std::fmod(a, 2 * 3.14159265f);
-        if (d > 3.14159265f) d -= 2 * 3.14159265f;
-        if (d < -3.14159265f) d += 2 * 3.14159265f;
+        float d = std::fmod(a, 2 * pi);
+        if (d > pi) d -= 2 * pi;
+        if (d < -pi) d += 2 * pi;
         return d;
     }
 
-    /// A closed ring as seen: the part in front, and the ball's edge where it goes behind.
+    /// A closed ring as seen: the part facing the viewer, and the ball's outline where it goes round the back.
     std::vector<Gdiplus::PointF> visibleRing(const std::vector<Point>& ring) const {
+        const size_t n = ring.size();
         std::vector<Point> p;
-        p.reserve(ring.size());
-        for (const auto& q : ring) p.push_back(turn(q));
-        const size_t n = p.size();
+        std::vector<float> f;
+        p.reserve(n); f.reserve(n);
+        for (const auto& q : ring) { p.push_back(turn(q)); f.push_back(facing(q)); }
         std::vector<Gdiplus::PointF> out;
         size_t start = n;
         bool anyHidden = false;
-        for (size_t i = 0; i < n; ++i) { if (p[i].z >= 0 && start == n) start = i; if (p[i].z < 0) anyHidden = true; }
+        for (size_t i = 0; i < n; ++i) { if (f[i] >= 0 && start == n) start = i; if (f[i] < 0) anyHidden = true; }
         if (start == n) return out;
         if (!anyHidden) { for (const auto& q : p) out.emplace_back(q.x, q.y); return out; }
         float exitAngle = 0, sweep = 0, last = 0;
         for (size_t k = 0; k < n; ++k) {
-            const Point& a = p[(start + k) % n];
-            const Point& b = p[(start + k + 1) % n];
-            if (a.z >= 0) out.emplace_back(a.x, a.y);
-            if ((a.z >= 0) == (b.z >= 0)) {
-                if (b.z < 0) { const float ang = std::atan2(b.y, b.x); sweep += wrap(ang - last); last = ang; }
+            const size_t i = (start + k) % n, j = (start + k + 1) % n;
+            const Point& a = p[i];
+            const Point& b = p[j];
+            if (f[i] >= 0) out.emplace_back(a.x, a.y);
+            if ((f[i] >= 0) == (f[j] >= 0)) {
+                if (f[j] < 0) { const float ang = std::atan2(b.y, b.x); sweep += wrap(ang - last); last = ang; }
                 continue;
             }
-            const float t = a.z / (a.z - b.z);
+            const float t = f[i] / (f[i] - f[j]);
             const Gdiplus::PointF c(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-            if (a.z >= 0) {
+            if (f[i] >= 0) {
                 out.push_back(c);
                 exitAngle = std::atan2(c.Y, c.X); last = exitAngle; sweep = 0;
                 const float ang = std::atan2(b.y, b.x); sweep += wrap(ang - last); last = ang;
             } else {
-                const float entry = std::atan2(c.Y, c.X);
-                sweep += wrap(entry - last);
-                const int steps = std::max(1, (int)(std::fabs(sweep) / (5 * 3.14159265f / 180)));
-                for (int j = 1; j < steps; ++j) out.push_back(edge(exitAngle + sweep * (float)j / (float)steps));
+                sweep += wrap(std::atan2(c.Y, c.X) - last);
+                const int steps = std::max(1, (int)(std::fabs(sweep) / (5 * pi / 180)));
+                for (int s = 1; s < steps; ++s) out.push_back(edge(exitAngle + sweep * (float)s / (float)steps));
                 out.push_back(c);
             }
         }
         return out;
     }
 
-    /// A line as seen: its pieces in front of the ball.
-    std::vector<std::vector<Gdiplus::PointF>> visibleRuns(const std::vector<Point>& line) const {
-        std::vector<std::vector<Gdiplus::PointF>> runs;
+    struct Run { std::vector<Gdiplus::PointF> points; bool ownStart, ownEnd; };
+
+    /// A line as seen: its pieces facing the viewer, each with whether its ends are the line's own (not cut).
+    std::vector<Run> visibleRuns(const std::vector<Point>& line) const {
+        std::vector<Run> runs;
         std::vector<Gdiplus::PointF> run;
+        bool ownStart = true;
         for (size_t i = 0; i < line.size(); ++i) {
             const Point a = turn(line[i]);
-            if (a.z >= 0) run.emplace_back(a.x, a.y);
+            const float fa = facing(line[i]);
+            if (fa >= 0) run.emplace_back(a.x, a.y);
             if (i + 1 >= line.size()) break;
             const Point b = turn(line[i + 1]);
-            if ((a.z >= 0) != (b.z >= 0)) {
-                const float t = a.z / (a.z - b.z);
+            const float fb = facing(line[i + 1]);
+            if ((fa >= 0) != (fb >= 0)) {
+                const float t = fa / (fa - fb);
                 run.emplace_back(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-                if (a.z >= 0) { runs.push_back(std::move(run)); run.clear(); }
+                if (fa >= 0) { runs.push_back({ std::move(run), ownStart, false }); run.clear(); } else ownStart = false;
             }
         }
-        if (!run.empty()) runs.push_back(std::move(run));
+        if (!run.empty()) runs.push_back({ std::move(run), ownStart, true });
         return runs;
+    }
+
+    /// Where the head can show paint now (the map's edges as seen), pulled in a little so belly paint goes under its rim.
+    std::vector<Gdiplus::PointF> covered() const {
+        auto ring = visibleRing(mapEdge());
+        for (auto& q : ring) q = Gdiplus::PointF(q.X * 0.985f, q.Y * 0.985f);
+        return ring;
     }
 };
 }  // namespace HeadBall
@@ -342,30 +396,46 @@ public:
         if (it == pieces_.end()) return;
         const HeadBall::View view(yaw, pitch);
         const float c = std::cos(tilt), s = std::sin(tilt);
+        auto place = [&](Gdiplus::PointF q) { return Gdiplus::PointF(center.X + q.X * c - q.Y * s, center.Y + q.X * s + q.Y * c); };
         for (const auto& piece : it->second) {
             std::vector<std::vector<Gdiplus::PointF>> rings;
+            if (!piece.stroke) {
+                for (const auto& ring : piece.ball) {
+                    auto seen = view.visibleRing(ring);
+                    if (seen.size() < 2) continue;
+                    for (auto& q : seen) q = place(q);
+                    rings.push_back(std::move(seen));
+                }
+                paint(g, piece, *makePath(piece, rings));
+                continue;
+            }
+            // A line cut where it goes out of sight ends flat there; its own ends stay round.
+            std::vector<Gdiplus::PointF> dots;
             for (const auto& ring : piece.ball) {
-                auto runs = piece.stroke ? view.visibleRuns(ring) : std::vector<std::vector<Gdiplus::PointF>>{ view.visibleRing(ring) };
-                for (auto& run : runs) {
-                    if (run.size() < 2) continue;
-                    for (auto& q : run) q = Gdiplus::PointF(center.X + q.X * c - q.Y * s, center.Y + q.X * s + q.Y * c);
-                    rings.push_back(std::move(run));
+                for (auto& run : view.visibleRuns(ring)) {
+                    if (run.points.size() < 2) continue;
+                    for (auto& q : run.points) q = place(q);
+                    if (run.ownStart) dots.push_back(run.points.front());
+                    if (run.ownEnd) dots.push_back(run.points.back());
+                    rings.push_back(std::move(run.points));
                 }
             }
-            paint(g, piece, *makePath(piece, rings));
+            auto path = makePath(piece, rings);
+            Gdiplus::Pen pen(piece.color, piece.width);
+            pen.SetLineJoin(Gdiplus::LineJoinRound);
+            g.DrawPath(&pen, path.get());
+            Gdiplus::SolidBrush brush(piece.color);
+            for (const auto& d : dots) g.FillEllipse(&brush, d.X - piece.width / 2, d.Y - piece.width / 2, piece.width, piece.width);
         }
     }
 
-    /// The head ball's edge as seen this frame (canvas points): belly paint goes round it, as the head covers the body.
-    static void headEdge(Gdiplus::GraphicsPath& out, Gdiplus::PointF center, float yaw, float pitch, float tilt) {
-        const HeadBall::View view(yaw, pitch);
+    /// Where the head can show paint this frame (canvas points): belly paint goes round it, as the head covers the body.
+    static void headCover(Gdiplus::GraphicsPath& out, Gdiplus::PointF center, float yaw, float pitch, float tilt) {
         const float c = std::cos(tilt), s = std::sin(tilt);
-        Gdiplus::PointF pts[72];
-        for (int i = 0; i < 72; ++i) {
-            const Gdiplus::PointF e = view.edge((float)i / 72 * 2 * 3.14159265f);
-            pts[i] = Gdiplus::PointF(center.X + e.X * c - e.Y * s, center.Y + e.X * s + e.Y * c);
-        }
-        out.AddPolygon(pts, 72);
+        auto ring = HeadBall::View(yaw, pitch).covered();
+        if (ring.size() < 3) return;
+        for (auto& q : ring) q = Gdiplus::PointF(center.X + q.X * c - q.Y * s, center.Y + q.X * s + q.Y * c);
+        out.AddPolygon(ring.data(), (INT)ring.size());
     }
 
     /// The belly's paint on the tucked hind paws (the caller has moved to body-local space and clipped to the paws).

@@ -1093,7 +1093,7 @@ private:
             Matrix m(sx * c, sx * s, -sy * s, sy * c, seatX, seatY);
             // The head covers the body: belly paint goes round the head ball, not over it.
             GraphicsPath ball;
-            look::Paint::headEdge(ball, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
+            look::Paint::headCover(ball, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
                                   physics.headTilt.value);
             GraphicsState bs = g.Save();
             g.SetClip(&ball, CombineModeExclude);
