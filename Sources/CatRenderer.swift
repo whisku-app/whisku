@@ -1043,26 +1043,26 @@ enum CatRenderer {
         return CGPoint(x: seatX + p.x*sx*c - p.y*sy*s,
                        y: seatY + p.x*sx*s + p.y*sy*c)
     }
-    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body (affine);
-    /// the head paint turns with the head like the eyes in the middle of the face and stays with the outline at its
-    /// edge (LookPaint.headTurn), and tilts with it.
+    /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body (affine)
+    /// and goes round the head; the head paint lies on the head ball (HeadBall), which turns with the head like the eyes,
+    /// and tilts with it.
     private static func drawLookBody(_ look: LookPaint, in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
                                      head: CGPoint, physics: CatPhysics) {
+        let yaw = physics.headYaw.value * 0.50, pitch = physics.headPitch.value * 0.36, tilt = physics.headTilt.value
         if look.has(.belly) {
             let sy = physics.bodySquash.value, sx = 1 + (1 - sy) * 0.55
             let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
+            // The head covers the body: belly paint goes round the head ball, not over it.
+            ctx.saveGState()
+            ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000))
+            ctx.addPath(LookPaint.headEdge(center: head, yaw: yaw, pitch: pitch, tilt: tilt))
+            ctx.clip(using: .evenOdd)
             look.drawRigid(.belly, in: ctx, transform: CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c,
                                                                          tx: seatX, ty: seatY))
+            ctx.restoreGState()
         }
         if look.has(.head) {
-            let yaw = physics.headYaw.value * 0.50, pitch = physics.headPitch.value * 0.36
-            let c = cos(physics.headTilt.value), s = sin(physics.headTilt.value)
-            look.drawMapped(.head, in: ctx) { g in
-                let x = -52 + g.x * 1.04, y = -46 + g.y * 0.86
-                let q = projectHead3D(x: x, y: y, z: 27.5, yawRad: yaw, pitchRad: pitch).pt, w = LookPaint.headTurn(x, y)
-                let p = CGPoint(x: x + (q.x - x) * w, y: y + (q.y - y) * w)
-                return CGPoint(x: head.x + p.x * c - p.y * s, y: head.y + p.x * s + p.y * c)
-            }
+            look.drawHead(in: ctx, center: head, yaw: yaw, pitch: pitch, tilt: tilt)
         }
     }
 

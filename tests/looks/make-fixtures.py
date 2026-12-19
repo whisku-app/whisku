@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 cases = []   # (file name, kind, codes, bytes)
 
 # ---------------------------------------------------------------- the apps' counting rules (docs/look-format.md)
-REST = {"head": (104, 86), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
+REST = {"head": (161, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}          # every other part (legs): (60, 16)
 SURFACE, EAR = {"head", "belly", "back"}, {"leftEar", "rightEar"}
 
@@ -388,9 +388,9 @@ sh = [stroke_drawn("rightEar", 6), TINY_PENTA]  # 36 + 5
 check_part("rightEar", sh, 41)
 add("bad-limit-points-stroke-ear.whiskulook", "bad", "limit-points", js(look(parts={"rightEar": sh})))
 # A straight stroke on the head counts by its length too (strokes cost by length x width): corner to corner
-# is 91 drawn points, 546 with the stroke weight.
+# is 125 drawn points, 750 with the stroke weight.
 long_line = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[-50, -50], [150, 150]]}
-assert cost(long_line, "head") == 546, cost(long_line, "head")
+assert cost(long_line, "head") == 750, cost(long_line, "head")
 add("bad-limit-points-stroke-straight-head.whiskulook", "bad", "limit-points", js(head(long_line)))
 sh = [{"stroke": "#000000", "width": 2, "points": [[20, 20], [40, 30], [60, 20]]}]   # smooth stroke on the tail
 add("ok-stroke-smooth-tail.whiskulook", "ok" if cost(sh[0], "tail") <= 100 else "bad", "-", js(look(parts={"tail": sh})))
@@ -400,9 +400,9 @@ add("ok-area-15000.whiskulook", "ok", "-", js(head({"fill": "#000000", "smooth":
                                                       "points": [[0, -25], [100, -25], [100, 125], [0, 125]]})))
 add("bad-limit-area.whiskulook", "bad", "limit-area", js(head({"fill": "#000000", "smooth": False,
                                                                 "points": [[0, -25], [100, -25], [100, 125.01], [0, 125.01]]})))
-add("bad-limit-area-holes-count.whiskulook", "bad", "limit-area", js(head({
+add("bad-limit-area-holes-count.whiskulook", "bad", "limit-area", js(look(parts={"belly": [{   # belly: few points
     "fill": "#000000", "smooth": False, "points": [[0, 0], [100, 0], [100, 100], [0, 100]],
-    "holes": [[[10, 10], [90, 10], [90, 90], [10, 90]]]})))   # 10000 + 6400
+    "holes": [[[10, 10], [90, 10], [90, 90], [10, 90]]]}]})))   # 10000 + 6400
 add("ok-holes-outside.whiskulook", "ok", "-", js(head({
     "fill": "#000000", "points": [[10, 10], [30, 10], [20, 30]],
     "holes": [[[60, 60], [80, 60], [70, 80]], [[40, 40], [45, 40], [42, 45]]]})))   # islands: rings outside the first

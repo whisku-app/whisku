@@ -57,14 +57,17 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 
 | Part | u (0 → 100) | v (0 → 100) |
 |---|---|---|
-| `head` | across the face, left to right (as you look) | from above the top of the head to just below the chin |
-| `belly` | across the body, left to right | from the chest to the bottom |
+| `head` | round the head, left to right (as you look): 100° left of the middle of the face (0), the middle (50), 100° right (100) | from 75° up, over the top of the head (0), to under the chin (100); the eyes are at about `v` 44 |
+| `belly` | across the body, left to right | from the chest (0) to the bottom (100); `v` below 0 goes on up behind the head (−50: level with its middle), showing wherever the head doesn't cover it |
 | `leftEar`, `rightEar` | from the inner edge of the ear's base to its outer edge | from the base up past the tip |
 | arms and hind legs | along the leg, from the shoulder or hip to the tip of the paw | across, from the inner edge (toward the cat's middle) to the outer edge |
 | `tail` | along the tail, from its base to the very tip | across, from its upper edge to its lower edge (as it rests) |
 
-- The head paint lies on the head's rounded front: it reaches the edge of the face however the head turns, and paint
-  near the eyes moves with them. It's drawn over the belly paint where they meet under the chin.
+- The head is a ball laid out flat: an egg shape round the head center, 46 cat units to each side, 40 up, 30 down to
+  under the chin and 29.6 deep (the eyes sit on it). The grid is in degrees round it, like a map of the world. When
+  the cat turns its head, the paint turns with it: paint at the sides (about `u` 0–16 and 84–100) and over the top of
+  the head (`v` 0–16) comes into view only when the head turns or tilts that way, and paint that turns behind the
+  ball is hidden. Head paint is drawn over the belly paint.
 - The ear grid is a slanted square that moves with the ear (base along the bottom, the tip at the top middle); paint
   outside the ear is cut off.
 - Leg and tail grids bend with them, measured by length along the middle, so a white sock from `u` 74 to 100 covers
@@ -108,7 +111,7 @@ Each part may have only so much paint, so a look costs about as much to draw as 
 Every checker counts the same way, with whole numbers:
 
 1. Round each coordinate to hundredths of a grid unit, half away from zero: `c = round(x × 100)`.
-2. Each part has a size at rest, in cat units for its whole grid (u, v): head 104 × 86, belly and back 104 × 76,
+2. Each part has a size at rest, in cat units for its whole grid (u, v): head 161 × 93, belly and back 104 × 76,
    ears 28 × 45, legs 60 × 16 (u runs along the leg), tail 70 × 11 (u runs along the tail).
 3. A segment from point p to point q with `du = c(q.u) − c(p.u)` and `dv = c(q.v) − c(p.v)` is drawn with `k`
    pieces: the smallest `k ≥ 1` with `(30000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.

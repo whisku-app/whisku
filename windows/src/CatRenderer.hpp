@@ -1084,25 +1084,25 @@ private:
     }
 
     /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body (affine);
-    /// the head paint turns like the eyes in the middle of the face and stays with the outline at its edge
-    /// (look::Paint::headTurn), and tilts with the head.
+    /// the head paint lies on the head ball (look::HeadBall), which turns with the head like the eyes, and tilts with it.
     static void drawLookBody(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics) {
         using namespace Gdiplus;
         if (drawingLook->has(look::Part::Belly)) {
             float sy = physics.bodySquash.value, sx = 1.0f + (1.0f - sy) * 0.55f;
             float c = std::cos(physics.bodyTilt.value), s = std::sin(physics.bodyTilt.value);
             Matrix m(sx * c, sx * s, -sy * s, sy * c, seatX, seatY);
+            // The head covers the body: belly paint goes round the head ball, not over it.
+            GraphicsPath ball;
+            look::Paint::headEdge(ball, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
+                                  physics.headTilt.value);
+            GraphicsState bs = g.Save();
+            g.SetClip(&ball, CombineModeExclude);
             drawingLook->drawRigid(g, look::Part::Belly, m);
+            g.Restore(bs);
         }
         if (drawingLook->has(look::Part::Head)) {
-            float yaw = physics.headYaw.value * 0.50f, pitch = physics.headPitch.value * 0.36f;
-            float c = std::cos(physics.headTilt.value), s = std::sin(physics.headTilt.value);
-            drawingLook->drawMapped(g, look::Part::Head, [&](float gu, float gv) {
-                const float x = -52 + gu * 1.04f, y = -46 + gv * 0.86f;
-                const Pt q = projectHead3D(x, y, 27.5f, yaw, pitch);
-                const float w = look::Paint::headTurn(x, y), px = x + (q.x - x) * w, py = y + (q.y - y) * w;
-                return PointF(head.x + px * c - py * s, head.y + px * s + py * c);
-            });
+            drawingLook->drawHead(g, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
+                                  physics.headTilt.value);
         }
     }
 

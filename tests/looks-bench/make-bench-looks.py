@@ -14,7 +14,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # Sources/LookFile.swift LookPart.maxShapes
 POINTS = {"surface": 300, "ear": 40, "bending": 100}   # LookPart.maxDrawnPoints
-SIZE = {"head": (104, 86), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
+SIZE = {"head": (161, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}
 LEGS = ["leftArmFront", "leftArmBack", "rightArmFront", "rightArmBack", "leftHindFront", "leftHindBack",
         "rightHindFront", "rightHindBack"]
@@ -95,7 +95,10 @@ def fills(part, past_grid):
             rx, ry = umax / count / 2 - 0.5, 49
     out, left = [], budget
     for i, (cx, cy) in enumerate(centers):
-        ring = fit(part, cx, cy, rx, ry, left // (count - i))
+        ring, sx, sy = None, rx, ry
+        while ring is None:   # where every edge is cut (the head too), a shape must be small enough for its share
+            ring = fit(part, cx, cy, sx, sy, left // (count - i))
+            sx, sy = sx * 0.95, sy * 0.95
         left -= drawn(ring, True, cuts(part), part)
         out.append({"fill": COLORS[i], "smooth": False, "points": ring})
     return out

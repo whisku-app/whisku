@@ -1,12 +1,109 @@
 // A look, ready to draw (Windows). Every shape is cut into points once (look::flattenShape, exactly as the limits
 // count them); drawing then only moves points: the belly and ears under one transform each, the head point by point
-// around its rounded front, legs and the tail point by point along their bent shape. Sources/LookPaint.swift does the same on the Mac; the rules are in
+// as a ball that turns (HeadBall), legs and the tail point by point along their bent shape. Sources/LookPaint.swift does the same on the Mac; the rules are in
 // docs/look-format.md.
 #pragma once
 
 #include "LookFile.hpp"
 
 namespace look {
+
+/// The head paint's ball (see Sources/LookPaint.swift HeadBall: part of the look format).
+namespace HeadBall {
+struct Point { float x, y, z; };
+constexpr float side = 46, up = 40, down = 30, deep = 29.6f;
+constexpr float round = 100, top = -75, bottom = 90;   // degrees
+
+inline Point point(float u, float v) {
+    const float th = (u / 100 - 0.5f) * 2 * round * 3.14159265f / 180;
+    const float ph = (top + v / 100 * (bottom - top)) * 3.14159265f / 180;
+    return { side * std::sin(th) * std::cos(ph), (ph < 0 ? up : down) * std::sin(ph), deep * std::cos(th) * std::cos(ph) };
+}
+
+/// The ball turned as the head is (the same turn as projectHead3D).
+struct View {
+    float cy, sy, cp, sp;
+    View(float yaw, float pitch) : cy(std::cos(yaw)), sy(std::sin(yaw)), cp(std::cos(pitch)), sp(std::sin(pitch)) {}
+
+    Point turn(const Point& p) const {
+        const float x1 = p.x * cy + p.z * sy, z1 = -p.x * sy + p.z * cy;
+        return { x1, p.y * cp + z1 * sp, -p.y * sp + z1 * cp };
+    }
+
+    /// The ball's edge as seen now, in the direction `angle` from the center.
+    Gdiplus::PointF edge(float angle) const {
+        const float ca = std::cos(angle), sa = std::sin(angle);
+        const float x = ca * cy - sa * sp * sy, y = sa * cp, z = ca * sy + sa * sp * cy;
+        const float b = y < 0 ? up : down;
+        const float r = 1 / std::sqrt((x / side) * (x / side) + (y / b) * (y / b) + (z / deep) * (z / deep));
+        return Gdiplus::PointF(r * ca, r * sa);
+    }
+
+    static float wrap(float a) {
+        float d = std::fmod(a, 2 * 3.14159265f);
+        if (d > 3.14159265f) d -= 2 * 3.14159265f;
+        if (d < -3.14159265f) d += 2 * 3.14159265f;
+        return d;
+    }
+
+    /// A closed ring as seen: the part in front, and the ball's edge where it goes behind.
+    std::vector<Gdiplus::PointF> visibleRing(const std::vector<Point>& ring) const {
+        std::vector<Point> p;
+        p.reserve(ring.size());
+        for (const auto& q : ring) p.push_back(turn(q));
+        const size_t n = p.size();
+        std::vector<Gdiplus::PointF> out;
+        size_t start = n;
+        bool anyHidden = false;
+        for (size_t i = 0; i < n; ++i) { if (p[i].z >= 0 && start == n) start = i; if (p[i].z < 0) anyHidden = true; }
+        if (start == n) return out;
+        if (!anyHidden) { for (const auto& q : p) out.emplace_back(q.x, q.y); return out; }
+        float exitAngle = 0, sweep = 0, last = 0;
+        for (size_t k = 0; k < n; ++k) {
+            const Point& a = p[(start + k) % n];
+            const Point& b = p[(start + k + 1) % n];
+            if (a.z >= 0) out.emplace_back(a.x, a.y);
+            if ((a.z >= 0) == (b.z >= 0)) {
+                if (b.z < 0) { const float ang = std::atan2(b.y, b.x); sweep += wrap(ang - last); last = ang; }
+                continue;
+            }
+            const float t = a.z / (a.z - b.z);
+            const Gdiplus::PointF c(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            if (a.z >= 0) {
+                out.push_back(c);
+                exitAngle = std::atan2(c.Y, c.X); last = exitAngle; sweep = 0;
+                const float ang = std::atan2(b.y, b.x); sweep += wrap(ang - last); last = ang;
+            } else {
+                const float entry = std::atan2(c.Y, c.X);
+                sweep += wrap(entry - last);
+                const int steps = std::max(1, (int)(std::fabs(sweep) / (5 * 3.14159265f / 180)));
+                for (int j = 1; j < steps; ++j) out.push_back(edge(exitAngle + sweep * (float)j / (float)steps));
+                out.push_back(c);
+            }
+        }
+        return out;
+    }
+
+    /// A line as seen: its pieces in front of the ball.
+    std::vector<std::vector<Gdiplus::PointF>> visibleRuns(const std::vector<Point>& line) const {
+        std::vector<std::vector<Gdiplus::PointF>> runs;
+        std::vector<Gdiplus::PointF> run;
+        for (size_t i = 0; i < line.size(); ++i) {
+            const Point a = turn(line[i]);
+            if (a.z >= 0) run.emplace_back(a.x, a.y);
+            if (i + 1 >= line.size()) break;
+            const Point b = turn(line[i + 1]);
+            if ((a.z >= 0) != (b.z >= 0)) {
+                const float t = a.z / (a.z - b.z);
+                run.emplace_back(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                if (a.z >= 0) { runs.push_back(std::move(run)); run.clear(); }
+            }
+        }
+        if (!run.empty()) runs.push_back(std::move(run));
+        return runs;
+    }
+};
+}  // namespace HeadBall
 
 /// Where a leg's or the tail's grid sits this frame. u runs along the center line by length, from the shoulder, hip
 /// or tail base (0) to the very tip of the paw or tail (100); v runs across, from the inner edge (0) to the outer edge
@@ -78,6 +175,7 @@ public:
         mutable std::unique_ptr<Gdiplus::GraphicsPath> path;
         mutable std::unique_ptr<Gdiplus::SolidBrush> brush;
         mutable std::unique_ptr<Gdiplus::Pen> pen;
+        std::vector<std::vector<HeadBall::Point>> ball;     // the head: every point on the head ball, head-local
     };
 
     explicit Paint(const Look& look) : look_(look) {
@@ -106,13 +204,21 @@ public:
                         if (kind(part) == Kind::Bending) {
                             if (p.u < 0 || p.u > uMax || p.v < 0 || p.v > 100) clip = true;
                             pts.emplace_back((float)p.u, (float)p.v);
-                        } else if (part == Part::Head) {   // moved one by one each frame (drawMapped)
+                        } else if (part == Part::Head) {   // on the head ball, turned each frame (drawHead)
                             pts.emplace_back((float)p.u, (float)p.v);
                         } else {
                             pts.push_back(restPoint(part, p.u, p.v));
                         }
                     }
                     piece.rings.push_back(std::move(pts));
+                }
+                if (part == Part::Head) {
+                    for (const auto& ring : piece.rings) {
+                        std::vector<HeadBall::Point> b;
+                        b.reserve(ring.size());
+                        for (const auto& g : ring) b.push_back(HeadBall::point(g.X, g.Y));
+                        piece.ball.push_back(std::move(b));
+                    }
                 }
                 list.push_back(std::move(piece));
             }
@@ -148,11 +254,6 @@ public:
     static Gdiplus::RectF tuckedPawRight() { return Gdiplus::RectF(18.0f, 3.0f, 17.0f, 11.0f); }
     bool hasPawPaint() const { return !pawPieces_.empty(); }
 
-    /// How much a head-local point of the head paint turns with the head (see Sources/LookPaint.swift headTurn).
-    static float headTurn(float x, float y) {
-        const float t = std::min(1.0f, std::max(0.0f, (1 - std::sqrt((x / 46) * (x / 46) + (y / 40) * (y / 40))) / 0.45f));
-        return t * t * (3 - 2 * t);
-    }
 
     const Look& look() const { return look_; }
     bool has(Part p) const { return pieces_.count(p) > 0; }
@@ -233,6 +334,38 @@ public:
             }
             paint(g, piece, *makePath(piece, rings));
         }
+    }
+
+    /// The head paint on the head ball, turned as the head is this frame, tilted and moved to the head center.
+    void drawHead(Gdiplus::Graphics& g, Gdiplus::PointF center, float yaw, float pitch, float tilt) const {
+        auto it = pieces_.find(Part::Head);
+        if (it == pieces_.end()) return;
+        const HeadBall::View view(yaw, pitch);
+        const float c = std::cos(tilt), s = std::sin(tilt);
+        for (const auto& piece : it->second) {
+            std::vector<std::vector<Gdiplus::PointF>> rings;
+            for (const auto& ring : piece.ball) {
+                auto runs = piece.stroke ? view.visibleRuns(ring) : std::vector<std::vector<Gdiplus::PointF>>{ view.visibleRing(ring) };
+                for (auto& run : runs) {
+                    if (run.size() < 2) continue;
+                    for (auto& q : run) q = Gdiplus::PointF(center.X + q.X * c - q.Y * s, center.Y + q.X * s + q.Y * c);
+                    rings.push_back(std::move(run));
+                }
+            }
+            paint(g, piece, *makePath(piece, rings));
+        }
+    }
+
+    /// The head ball's edge as seen this frame (canvas points): belly paint goes round it, as the head covers the body.
+    static void headEdge(Gdiplus::GraphicsPath& out, Gdiplus::PointF center, float yaw, float pitch, float tilt) {
+        const HeadBall::View view(yaw, pitch);
+        const float c = std::cos(tilt), s = std::sin(tilt);
+        Gdiplus::PointF pts[72];
+        for (int i = 0; i < 72; ++i) {
+            const Gdiplus::PointF e = view.edge((float)i / 72 * 2 * 3.14159265f);
+            pts[i] = Gdiplus::PointF(center.X + e.X * c - e.Y * s, center.Y + e.X * s + e.Y * c);
+        }
+        out.AddPolygon(pts, 72);
     }
 
     /// The belly's paint on the tucked hind paws (the caller has moved to body-local space and clipped to the paws).

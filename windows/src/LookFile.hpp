@@ -61,7 +61,7 @@ inline size_t maxDrawnPoints(Part p) { return kind(p) == Kind::Surface ? 300 : k
 struct RestSize { int64_t u, v; };
 inline RestSize restSize(Part p) {
     switch (p) {
-        case Part::Head: return { 104, 86 };
+        case Part::Head: return { 161, 93 };   // the head ball laid out flat (see Sources/LookPaint.swift HeadBall)
         case Part::Belly: case Part::Back: return { 104, 76 };
         case Part::LeftEar: case Part::RightEar: return { 28, 45 };
         case Part::Tail: return { 70, 11 };

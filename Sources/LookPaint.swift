@@ -5,8 +5,8 @@ import CoreGraphics
 //
 // Every shape is cut into points once, when the look is loaded, exactly as `LookCheck.drawnPoints` counts them
 // (pieces of at most 3 cat units for smooth curves, and for every edge on the head, legs and the tail). Drawing then
-// only moves points: the belly and ears with one affine transform each, the head point by point around its rounded
-// front, legs and the tail point by point along their bent shape. No pictures are cached (the architecture agent
+// only moves points: the belly and ears with one affine transform each, the head point by point as a ball that turns
+// (HeadBall), legs and the tail point by point along their bent shape. No pictures are cached (the architecture agent
 // measured vectors as cheaper on the Mac).
 // windows/src/LookPaint.hpp does the same for the Windows app; docs/look-format.md has the rules.
 
@@ -17,6 +17,7 @@ final class LookPaint {
         var width: CGFloat         // strokes: cat units
         var color: CGColor
         var path: CGPath?          // belly, back and ears: the whole piece, in the part's rest cat units
+        var ball: [[HeadBall.Point]] = []   // the head: every point on the head ball, head-local
     }
 
     let look: Look
@@ -60,7 +61,9 @@ final class LookPaint {
                     // round paw begins), so it needs no clip.
                     let uMax: CGFloat = part == .tail ? 90 : 70   // the tail's round tip begins past about 90
                     if piece.rings.joined().contains(where: { $0.x < 0 || $0.x > uMax || $0.y < 0 || $0.y > 100 }) { clip = true }
-                } else if part != .head {   // the head's points move one by one (drawMapped)
+                } else if part == .head {
+                    piece.ball = piece.rings.map { $0.map { HeadBall.point(u: $0.x, v: $0.y) } }
+                } else {
                     piece.rings = piece.rings.map { $0.map { LookPaint.restPoint(part, $0) } }
                     let path = CGMutablePath()
                     for ring in piece.rings {
@@ -84,15 +87,6 @@ final class LookPaint {
     /// The tucked hind paws, body-local (CatRenderer draws them here). Part of the look format: they show the belly's
     /// paint.
     static let tuckedPaws = (left: CGRect(x: -35, y: 3, width: 17, height: 11), right: CGRect(x: 18, y: 3, width: 17, height: 11))
-
-    /// How much a head-local point of the head paint turns with the head: 1 in the middle of the face (it moves
-    /// exactly like the eyes), easing to 0 at the edge, where the face's outline hardly moves as the head turns. So
-    /// paint reaches the outline at every turn and follows the eyes, and nothing folds over itself (checked for every
-    /// turn the cat makes).
-    static func headTurn(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
-        let t = min(1, max(0, (1 - sqrt(pow(x / 46, 2) + pow(y / 40, 2))) / 0.45))
-        return t * t * (3 - 2 * t)
-    }
 
     func has(_ part: LookPart) -> Bool { pieces[part] != nil }
 
@@ -200,7 +194,39 @@ final class LookPaint {
         for piece in pawPieces { if let path = piece.path { paint(piece, path: path, in: ctx) } }
     }
 
-    /// The head, a leg or the tail: every grid point moved by `map` (canvas points), this frame.
+    /// The head paint on the head ball, turned as the head is this frame (yaw and pitch as for the eyes), tilted and
+    /// moved to the head center. Paint turned behind the ball is cut off along its edge.
+    func drawHead(in ctx: CGContext, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat) {
+        guard let list = pieces[.head] else { return }
+        let view = HeadBall.View(yaw: yaw, pitch: pitch)
+        let c = cos(tilt), s = sin(tilt)
+        func place(_ p: CGPoint) -> CGPoint { CGPoint(x: center.x + p.x * c - p.y * s, y: center.y + p.x * s + p.y * c) }
+        for piece in list {
+            let path = CGMutablePath()
+            for ring in piece.ball {
+                for run in piece.isStroke ? view.visibleRuns(ring) : [view.visibleRing(ring)] where run.count >= 2 {
+                    path.addLines(between: run.map(place))
+                    if !piece.isStroke { path.closeSubpath() }
+                }
+            }
+            paint(piece, path: path, in: ctx)
+        }
+    }
+
+    /// The head ball's edge as seen this frame (canvas points): belly paint goes round it, as the head covers the body.
+    static func headEdge(center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat) -> CGPath {
+        let view = HeadBall.View(yaw: yaw, pitch: pitch), c = cos(tilt), s = sin(tilt)
+        let path = CGMutablePath()
+        for i in 0..<72 {
+            let e = view.edge(CGFloat(i) / 72 * 2 * .pi)
+            let p = CGPoint(x: center.x + e.x * c - e.y * s, y: center.y + e.x * s + e.y * c)
+            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// A leg or the tail: every grid point moved by `map` (canvas points), this frame.
     func drawMapped(_ part: LookPart, in ctx: CGContext, map: (CGPoint) -> CGPoint) {
         guard let list = pieces[part] else { return }
         for piece in list {
@@ -269,5 +295,93 @@ struct LimbGrid {
         let f = (s - lengths[lo]) / max(0.001, lengths[hi] - lengths[lo])
         let a = across(lo), b = across(hi)
         return CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f)
+    }
+}
+
+/// The head paint's ball: an egg shape round the head center, 46 to each side, 40 up to the top of the head, 30 down to
+/// under the chin and 29.6 deep (the eyes sit on it, as the renderer draws them). Laid out flat, the head grid runs
+/// round it: u from 100° left of the middle of the face (0) to 100° right (100), v from 75° up (0) to straight down
+/// under the chin (100). Part of the look format (docs/look-format.md).
+enum HeadBall {
+    typealias Point = (x: CGFloat, y: CGFloat, z: CGFloat)
+    static let side: CGFloat = 46, up: CGFloat = 40, down: CGFloat = 30, deep: CGFloat = 29.6
+    static let round: CGFloat = 100, top: CGFloat = -75, bottom: CGFloat = 90   // degrees
+
+    /// A head grid point on the ball, head-local (z toward the viewer).
+    static func point(u: CGFloat, v: CGFloat) -> Point {
+        let th = (u / 100 - 0.5) * 2 * round * .pi / 180
+        let ph = (top + v / 100 * (bottom - top)) * .pi / 180
+        return (side * sin(th) * cos(ph), (ph < 0 ? up : down) * sin(ph), deep * cos(th) * cos(ph))
+    }
+
+    /// The ball turned as the head is (the same turn as projectHead3D).
+    struct View {
+        let cy: CGFloat, sy: CGFloat, cp: CGFloat, sp: CGFloat
+        init(yaw: CGFloat, pitch: CGFloat) { cy = cos(yaw); sy = sin(yaw); cp = cos(pitch); sp = sin(pitch) }
+
+        func turn(_ p: Point) -> Point {
+            let x1 = p.x * cy + p.z * sy, z1 = -p.x * sy + p.z * cy
+            return (x1, p.y * cp + z1 * sp, -p.y * sp + z1 * cp)
+        }
+
+        /// The ball's edge as seen now (where it meets the plane through its center, facing the viewer), in the
+        /// direction `angle` from the center.
+        func edge(_ angle: CGFloat) -> CGPoint {
+            let ca = cos(angle), sa = sin(angle)
+            let x = ca * cy - sa * sp * sy, y = sa * cp, z = ca * sy + sa * sp * cy   // that direction, head-local
+            let b = y < 0 ? HeadBall.up : HeadBall.down
+            let r = 1 / sqrt(pow(x / HeadBall.side, 2) + pow(y / b, 2) + pow(z / HeadBall.deep, 2))
+            return CGPoint(x: r * ca, y: r * sa)
+        }
+
+        /// A closed ring as seen: the part in front, and where it goes behind, the ball's edge from where it went
+        /// behind to where it comes back (going the way the hidden part goes round).
+        func visibleRing(_ ring: [Point]) -> [CGPoint] {
+            let p = ring.map(turn), n = p.count
+            guard let start = p.firstIndex(where: { $0.z >= 0 }) else { return [] }
+            if !p.contains(where: { $0.z < 0 }) { return p.map { CGPoint(x: $0.x, y: $0.y) } }
+            var out: [CGPoint] = []
+            var exitAngle: CGFloat = 0, sweep: CGFloat = 0, last: CGFloat = 0
+            func wrap(_ a: CGFloat) -> CGFloat { var d = a.truncatingRemainder(dividingBy: 2 * .pi); if d > .pi { d -= 2 * .pi }; if d < -.pi { d += 2 * .pi }; return d }
+            for k in 0..<n {
+                let a = p[(start + k) % n], b = p[(start + k + 1) % n]
+                if a.z >= 0 { out.append(CGPoint(x: a.x, y: a.y)) }
+                if (a.z >= 0) == (b.z >= 0) {
+                    if b.z < 0 { let ang = atan2(b.y, b.x); sweep += wrap(ang - last); last = ang }
+                    continue
+                }
+                let t = a.z / (a.z - b.z), c = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                if a.z >= 0 {   // goes behind
+                    out.append(c)
+                    exitAngle = atan2(c.y, c.x); last = exitAngle; sweep = 0
+                    let ang = atan2(b.y, b.x); sweep += wrap(ang - last); last = ang
+                } else {        // comes back
+                    let entry = atan2(c.y, c.x); sweep += wrap(entry - last)
+                    let steps = max(1, Int(abs(sweep) / (5 * .pi / 180)))
+                    for j in 1..<steps { out.append(edge(exitAngle + sweep * CGFloat(j) / CGFloat(steps))) }
+                    out.append(c)
+                }
+            }
+            return out
+        }
+
+        /// A line as seen: its pieces in front of the ball.
+        func visibleRuns(_ line: [Point]) -> [[CGPoint]] {
+            let p = line.map(turn)
+            var runs: [[CGPoint]] = [], run: [CGPoint] = []
+            for i in 0..<p.count {
+                let a = p[i]
+                if a.z >= 0 { run.append(CGPoint(x: a.x, y: a.y)) }
+                guard i + 1 < p.count else { break }
+                let b = p[i + 1]
+                if (a.z >= 0) != (b.z >= 0) {
+                    let t = a.z / (a.z - b.z)
+                    run.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+                    if a.z >= 0 { runs.append(run); run = [] }
+                }
+            }
+            if !run.isEmpty { runs.append(run) }
+            return runs
+        }
     }
 }
