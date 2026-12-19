@@ -68,7 +68,8 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 - The ear grid is a slanted square that moves with the ear (base along the bottom, the tip at the top middle); paint
   outside the ear is cut off.
 - Leg and tail grids bend with them, measured by length along the middle, so a white sock from `u` 74 to 100 covers
-  the paw at any pose. Paint past either end goes on straight and is cut off at the outline.
+  the paw at any pose. The paw is about a quarter wider than the leg, so let a sock reach past the leg's edges too
+  (for example `v` −15 to 115). Paint past the ends or edges goes on straight and is cut off at the outline.
 - The tucked hind paws (while sitting) belong to the belly: its paint shows on them, at about `u` 16–33 (left) and
   67–84 (right), `v` 86–100.
 
