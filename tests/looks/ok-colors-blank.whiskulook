@@ -1,0 +1,11 @@
+{
+  "whiskuLook": 1,
+  "name": "Blank",
+  "base": "black",
+  "colors": {
+    "fur": "#FFFFFF",
+    "whiskers": "#8A8F96",
+    "outline": "#B4B9BF",
+    "bodyOutline": "#9AA0A6"
+  }
+}

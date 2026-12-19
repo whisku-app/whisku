@@ -9,6 +9,7 @@
     "mouth": "#000000",
     "whiskers": "#FFFFFF",
     "outline": "#123456",
+    "bodyOutline": "#65432180",
     "pads": "#FFC0CB",
     "eyes": "#33AA33",
     "_note": "ignored"

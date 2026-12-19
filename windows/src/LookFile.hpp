@@ -74,10 +74,10 @@ inline const char* baseName(Base b) {
     return names[(int)b];
 }
 
-enum class ColorKey { Fur, Nose, Mouth, Whiskers, Outline, Pads, Eyes, Count };
+enum class ColorKey { Fur, Nose, Mouth, Whiskers, Outline, BodyOutline, Pads, Eyes, Count };
 
 inline const char* colorKeyName(ColorKey k) {
-    static const char* names[] = { "fur", "nose", "mouth", "whiskers", "outline", "pads", "eyes" };
+    static const char* names[] = { "fur", "nose", "mouth", "whiskers", "outline", "bodyOutline", "pads", "eyes" };
     return names[(int)k];
 }
 
@@ -630,7 +630,7 @@ public:
                     int found = -1;
                     for (int k = 0; k < (int)ColorKey::Count; ++k) if (key == colorKeyName((ColorKey)k)) found = k;
                     if (found < 0) {
-                        warning("unknown-key", path, "not a color, ignored (colors are fur, nose, mouth, whiskers, outline, pads, eyes)");
+                        warning("unknown-key", path, "not a color, ignored (colors are fur, nose, mouth, whiskers, outline, bodyOutline, pads, eyes)");
                         continue;
                     }
                     if (auto col = color(v->items[i], path)) look.colors[(ColorKey)found] = *col;

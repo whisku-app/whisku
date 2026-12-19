@@ -133,6 +133,13 @@ private:
     static inline const look::Paint* drawingLook = nullptr;
     /// A look's color for this part of the cat, if it sets one (only while drawing the user's own cat).
     static std::optional<Gdiplus::Color> lookColor(look::ColorKey k) { return drawingLook ? drawingLook->color(k) : std::nullopt; }
+    // A look's outline: a line round the head and body, the ears, the tail and the tucked hind paws (the legs have their
+    // own lines), as wide as the Siamese's line round its body, which the outline replaces on a Siamese.
+    static constexpr float edgeWidth = 1.5f;
+    static void strokeEdge(Gdiplus::Graphics& g, Gdiplus::Color c, const Gdiplus::GraphicsPath& path) {
+        Gdiplus::Pen pen(c, edgeWidth);
+        g.DrawPath(&pen, &path);
+    }
     static Gdiplus::Color withAlpha(Gdiplus::Color c, int a) { return Gdiplus::Color((BYTE)std::clamp(a, 0, 255), c.GetR(), c.GetG(), c.GetB()); }
 
     static Gdiplus::Color catBlack(BYTE a = 255)      { return Gdiplus::Color(a, 22, 22, 24); }
@@ -935,6 +942,11 @@ private:
             drawingLook->drawBending(g, look::Part::Tail, look::LimbGrid(upper, lower, 5.5f));
             g.Restore(state);
         }
+        // The body, drawn later, covers the tail's root and its line.
+        if (auto edge = lookColor(look::ColorKey::BodyOutline)) {
+            GraphicsPath outline; outline.AddBezier(root, c1, c2, tip); outline.Widen(&tailPen);
+            strokeEdge(g, *edge, outline);
+        }
     }
 
     // MARK: - 3D-Projected Ears
@@ -986,6 +998,7 @@ private:
             drawingLook->drawRigid(g, part, m);
             g.Restore(st);
         }
+        if (auto edge = lookColor(look::ColorKey::BodyOutline)) strokeEdge(g, *edge, ear);   // the head, drawn next, covers its base
     }
 
     // MARK: - Unified C1-Continuous Cat Silhouette (+ Siamese 2.5D Face Mask)
@@ -1088,10 +1101,11 @@ private:
             if (bodyLook) drawLookBody(g, seatX, seatY, headCenter, physics);
             g.Restore(cs);
 
-            // Clean subtle warm-cocoa outline so Siamese pops on white & dark wallpapers
-            Pen outPen(siameseOutline(), 1.5f);
-            g.DrawPath(&outPen, &path);
         }
+        // The line round the head and body: a look's outline, or the Siamese's own warm-cocoa line, so it pops on white
+        // and dark wallpapers.
+        if (auto edge = lookColor(look::ColorKey::BodyOutline)) strokeEdge(g, *edge, path);
+        else if (coat == CatCoatTheme::Siamese) { Pen outPen(siameseOutline(), 1.5f); g.DrawPath(&outPen, &path); }
 
         // Tucked hind paws at bottom
         GraphicsState ps = g.Save();
@@ -1122,6 +1136,18 @@ private:
             g.DrawArc(&rimPen, 19.0f, 1.0f, 15.0f, 15.0f, 15.0f, 150.0f);
         }
         g.Restore(ps);
+        // The outline goes round the tucked paws too, where they stand out below the body (clipped outside it, set
+        // before the paws' transform, as GDI+ moves a clip path by the transform in force).
+        if (auto edge = lookColor(look::ColorKey::BodyOutline)) {
+            GraphicsState es = g.Save();
+            g.SetClip(&path, CombineModeExclude);
+            g.TranslateTransform(seatX, seatY); g.RotateTransform(bTilt * RadToDeg); g.ScaleTransform(sx, sy);
+            for (float x : rightPawTucked ? std::vector<float>{-35.0f, 18.0f} : std::vector<float>{-35.0f}) {
+                GraphicsPath paw; paw.AddEllipse(x, 3.0f, 17.0f, 11.0f);
+                strokeEdge(g, *edge, paw);
+            }
+            g.Restore(es);
+        }
     }
 
     /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, and its

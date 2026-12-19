@@ -19,6 +19,15 @@ enum CatRenderer {
     }
     /// A look's color for this part of the cat, if it sets one (only while drawing the user's own cat).
     private static func lookColor(_ key: LookColorKey) -> NSColor? { drawingLook?.colors[key] }
+    /// A look's outline: a line round the head and body, the ears, the tail and the tucked hind paws (the legs have
+    /// their own lines), as wide as the Siamese's line round its body, which the outline replaces on a Siamese.
+    private static let edgeWidth: CGFloat = 1.5
+    private static func strokeEdge(_ color: NSColor, _ path: CGPath, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(edgeWidth)
+        ctx.addPath(path); ctx.strokePath()
+        ctx.restoreGState()
+    }
     private static func bodyColor(_ coat: CatCoatTheme) -> NSColor {
         lookColor(.fur) ?? (coat == .shorthair ? rgb(0xC2C5C1) : (coat == .orangeWhite ? rgb(0xF2EEE4) : catBlack))
     }
@@ -847,6 +856,10 @@ enum CatRenderer {
             look.drawBending(.tail, in: ctx, grid: LimbGrid(inner: upper, outer: lower, tipLength: 5.5))
             ctx.restoreGState()
         }
+        // The body, drawn later, covers the tail's root and its line.
+        if let edge = lookColor(.bodyOutline), let line = tailLine {
+            strokeEdge(edge, line.copy(strokingWithWidth: 11, lineCap: .round, lineJoin: .round, miterLimit: 10), in: ctx)
+        }
         ctx.restoreGState()
     }
 
@@ -985,15 +998,9 @@ enum CatRenderer {
         }
         ctx.restoreGState()
 
-        // Crisp subtle warm-cocoa outline around Siamese cream body so it pops on light & dark wallpapers!
-        if coat == .siamese {
-            ctx.saveGState()
-            ctx.setStrokeColor(siameseLine().cgColor)
-            ctx.setLineWidth(1.5)
-            ctx.addPath(path)
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
+        // The line round the head and body: a look's outline, or the Siamese's own warm-cocoa line, so the cream body
+        // pops on light and dark wallpapers.
+        if let edge = lookColor(.bodyOutline) ?? (coat == .siamese ? siameseLine() : nil) { strokeEdge(edge, path, in: ctx) }
 
         // Tucked hind paws peeking softly along bottom edge
         ctx.saveGState()
@@ -1026,6 +1033,16 @@ enum CatRenderer {
             ctx.strokePath()
         }
         ctx.restoreGState()
+        // The outline goes round the tucked paws too, where they stand out below the body.
+        if let edge = lookColor(.bodyOutline) {
+            ctx.saveGState()
+            ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000)); ctx.addPath(path); ctx.clip(using: .evenOdd)
+            ctx.translateBy(x: seatX, y: seatY); ctx.rotate(by: bTilt); ctx.scaleBy(x: sx, y: sy)
+            for x: CGFloat in rightPawTucked ? [-35, 18] : [-35] {
+                strokeEdge(edge, CGPath(ellipseIn: CGRect(x: x, y: 3, width: 17, height: 11), transform: nil), in: ctx)
+            }
+            ctx.restoreGState()
+        }
     }
 
     /// The chest turns a little with the head. When the head turns, the outline beside the neck moves with it (the head's
@@ -1391,6 +1408,7 @@ enum CatRenderer {
                                                                          to: (innerBase3D, outerBase3D, tip3D)))
         }
         ctx.restoreGState()
+        if let edge = lookColor(.bodyOutline) { strokeEdge(edge, ear, in: ctx) }   // the head, drawn next, covers its base
     }
 
     private static func drawEye3D(

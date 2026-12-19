@@ -29,7 +29,7 @@ enum LookBase: String, CaseIterable {
 }
 
 enum LookColorKey: String, CaseIterable {
-    case fur, nose, mouth, whiskers, outline, pads, eyes
+    case fur, nose, mouth, whiskers, outline, bodyOutline, pads, eyes
 }
 
 /// Left and right as you look at the cat; Front = fur side, Back = pad side.
@@ -601,7 +601,7 @@ enum LookCheck {
                     for (key, value) in items where !isComment(key) {
                         let path = "colors." + shown(key)
                         guard let k = LookColorKey(rawValue: key) else {
-                            warning("unknown-key", path, "not a color, ignored (colors are fur, nose, mouth, whiskers, outline, pads, eyes)")
+                            warning("unknown-key", path, "not a color, ignored (colors are fur, nose, mouth, whiskers, outline, bodyOutline, pads, eyes)")
                             continue
                         }
                         if let col = color(value, path) { colors[k] = col }

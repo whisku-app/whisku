@@ -30,7 +30,7 @@ Whisku 1.6.0; the limits may still change).
 | `whiskuLook` | Required: `1`. A higher number means the look needs a newer Whisku. |
 | `name` | Required: 1–40 characters after control and bidi-override characters are removed and the ends trimmed. |
 | `base` | Required: `black`, `siamese`, `shorthair` or `orangeWhite`. Anything the look doesn't paint stays as on this cat. |
-| `colors` | Optional: `fur`, `nose`, `mouth`, `whiskers`, `outline`, `pads`, `eyes` (see below). |
+| `colors` | Optional: `fur`, `nose`, `mouth`, `whiskers`, `outline`, `bodyOutline`, `pads`, `eyes` (see below). |
 | `parts` | Optional: part name → list of shapes. |
 | `shape` | Reserved for later (body shape); ignored. |
 
@@ -40,7 +40,12 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
   keeps its dark points and the orange-and-white cat its orange patches.
 - `nose`, `mouth`: the cats have neither by default; setting a color adds a small nose, or an "ω" mouth under it.
 - `whiskers`, `pads` (the pad on the back of a paw), `eyes` (the iris).
-- `outline`: the lines on the legs and paws (and the Siamese's body outline).
+- `outline`: the lines on the legs and paws (and the Siamese's line round its body, unless `bodyOutline` is set). The
+  editor calls it "Leg lines".
+- `bodyOutline`: the cats have none by default; setting a color adds a 1.5-unit line round the head and body, the
+  ears, the tail and the tucked hind paws (the legs keep their `outline` lines), so a light cat shows on a light
+  window. The editor calls it "Outline"; its "Blank" start is `black` with `fur` `#FFFFFF`, `whiskers` `#8A8F96`,
+  `outline` `#B4B9BF` and `bodyOutline` `#9AA0A6`.
 
 ## Parts
 

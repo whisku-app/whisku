@@ -142,6 +142,11 @@ add("ok-colors-siamese.whiskulook", "ok", "-", js({
               "rightArmBack": [{"fill": "#F4F1EA", "smooth": False, "points": [[74, -20], [120, -20], [120, 120], [74, 120]]}],
               "tail": [{"fill": "#F4F1EA", "smooth": False, "points": [[84, -20], [120, -20], [120, 120], [84, 120]]}]},
 }, pretty=True))
+# The editor's Blank cat: Classic black in white, with gray whiskers, leg lines and body outline.
+add("ok-colors-blank.whiskulook", "ok", "-", js({
+    "whiskuLook": 1, "name": "Blank", "base": "black",
+    "colors": {"fur": "#FFFFFF", "whiskers": "#8A8F96", "outline": "#B4B9BF", "bodyOutline": "#9AA0A6"},
+}, pretty=True))
 parts_all = ["head", "leftEar", "rightEar", "belly", "back", "leftArmFront", "leftArmBack", "rightArmFront",
              "rightArmBack", "leftHindFront", "leftHindBack", "rightHindFront", "rightHindBack", "tail"]
 add("ok-everything.whiskulook", "ok", "-", js({
@@ -150,7 +155,7 @@ add("ok-everything.whiskulook", "ok", "-", js({
     "name": "Evéry 猫 \U0001F431",
     "base": "orangeWhite",
     "colors": {"fur": "#aabbcc", "nose": "#AABBCC80", "mouth": "#000000", "whiskers": "#FFFFFF",
-               "outline": "#123456", "pads": "#FFC0CB", "eyes": "#33AA33", "_note": "ignored"},
+               "outline": "#123456", "bodyOutline": "#65432180", "pads": "#FFC0CB", "eyes": "#33AA33", "_note": "ignored"},
     "parts": {p: [{"fill": "#80808080", "points": [[150, 150], [140, 150], [150, 140]], "smooth": False, "_why": "test"},
                   {"stroke": "#000000", "width": 12, "points": [[-50, -50], [-48, -48]], "smooth": True}]
               for p in parts_all},
