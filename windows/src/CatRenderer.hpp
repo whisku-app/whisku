@@ -202,17 +202,22 @@ private:
         GraphicsPath face;
         look::Paint::headCover(face, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
                                physics.headTilt.value);
+        GraphicsState fs = 0;
+        bool inFace = false;   // the head's marks come in one run: clipped once
         for (const auto& mark : marks) {
+            if (mark.head != inFace) {
+                if (inFace) g.Restore(fs);
+                else { fs = g.Save(); g.SetClip(&face, CombineModeIntersect); }
+                inFace = mark.head;
+            }
             std::vector<PointF> points;
             for (const auto& p : mark.points) points.push_back(coatMarkPoint(p, mark.head, mark.skull, coat, seatX, seatY, head, physics));
-            GraphicsState fs = g.Save();
-            if (mark.head) g.SetClip(&face, CombineModeIntersect);
             GraphicsPath path;
             Color color = rgb(mark.rgb, (BYTE)(mark.alpha*255));
             if (mark.width == 0) { path.AddPolygon(points.data(), (INT)points.size()); SolidBrush brush(color); g.FillPath(&brush, &path); }
             else { path.AddLines(points.data(), (INT)points.size()); Pen pen(color, mark.width); pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound); g.DrawPath(&pen, &path); }
-            g.Restore(fs);
         }
+        if (inFace) g.Restore(fs);
     }
 
     static Gdiplus::Color eyePrimary(EyeColorTheme t, BYTE a = 255) {
