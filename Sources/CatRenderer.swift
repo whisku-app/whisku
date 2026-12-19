@@ -1137,8 +1137,10 @@ enum CatRenderer {
         }
         // The coat's own face colors end where the head ball ends, like a look's head paint. The head's marks are cut as one
         // group, so their soft edges along the cut don't leave a hairline of the color underneath.
-        // Body colors listed before the face lie under the head, so they go round it like belly paint (the Shorthair's
-        // white chest); the ones listed after it lie over it and are drawn whole (the Orange & white's orange patches).
+        // Body colors listed before the face lie under the head, so they don't show inside it (the Shorthair's white
+        // chest): the head's fur is filled over them there, source-atop (cheaper than cutting them round it, which is kept for a
+        // see-through fur, where a second coat of it would show). The ones listed after the face lie over it and are drawn
+        // whole (the Orange & white's orange patches).
         let face = LookPaint.headCover(center: head, yaw: physics.headYaw.value * 0.50, pitch: physics.headPitch.value * 0.36,
                                        tilt: physics.headTilt.value)
         func endRun(_ run: Bool?) {
@@ -1146,17 +1148,30 @@ enum CatRenderer {
             if run { ctx.endTransparencyLayer() }
             ctx.restoreGState()
         }
+        let fur = bodyColor(coat), refill = fur.alphaComponent >= 1
         var run: Bool?   // the kind of marks being drawn: the head's (true) or the body's
-        var afterFace = false
+        var afterFace = false, under = false
+        // Source-atop: the fill only recolors what's there, so the outline's soft edge keeps its coverage (a plain fill
+        // would give it a second coat where the head's edge meets the outline).
+        func coverUnder() {
+            guard under && refill else { return }
+            ctx.saveGState(); ctx.setBlendMode(.sourceAtop)
+            ctx.setFillColor(fur.cgColor); ctx.addPath(face); ctx.fillPath()
+            ctx.restoreGState()
+        }
         for mark in marks {
             if mark.head != run {
                 endRun(run)
+                if mark.head && !afterFace { coverUnder() }
                 ctx.saveGState()
                 if mark.head {
                     ctx.addPath(face); ctx.clip(); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
                     afterFace = true
                 } else if !afterFace {
-                    ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000)); ctx.addPath(face); ctx.clip(using: .evenOdd)
+                    under = true
+                    if !refill {
+                        ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000)); ctx.addPath(face); ctx.clip(using: .evenOdd)
+                    }
                 }
                 run = mark.head
             }
@@ -1172,6 +1187,7 @@ enum CatRenderer {
             ctx.restoreGState()
         }
         endRun(run)
+        if !afterFace { coverUnder() }   // a coat with no face marks after its body marks
     }
 
     // MARK: - 3rd Key Hind Foot Easter Egg

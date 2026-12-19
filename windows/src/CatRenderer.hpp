@@ -219,7 +219,8 @@ private:
         using namespace Gdiplus;
         const auto& marks = coat == CatCoatTheme::Shorthair ? shorthairMarks() : orangeWhiteMarks();
         // The coat's own face colors end where the head ball ends, like a look's head paint. Body colors listed before the
-        // face lie under the head, so they go round it like belly paint (the Shorthair's white chest); the ones listed
+        // face lie under the head, so they don't show inside it (the Shorthair's white chest; cut round the head here, as
+        // GDI+ has no source-atop to fill the head's fur over them the way the Mac does); the ones listed
         // after it lie over it and are drawn whole (the Orange & white's orange patches).
         GraphicsPath face;
         look::Paint::headCover(face, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
