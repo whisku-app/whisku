@@ -1112,9 +1112,10 @@ enum CatRenderer {
             if mark.width == 0 { path.closeSubpath() }
             return path
         }
-        // The coat's own face colors end where the head ball ends, like a look's head paint, and its body colors go round
-        // the head, like belly paint. The head's marks are cut as one group, so their soft edges along the cut don't leave
-        // a hairline of the color underneath.
+        // The coat's own face colors end where the head ball ends, like a look's head paint. The head's marks are cut as one
+        // group, so their soft edges along the cut don't leave a hairline of the color underneath.
+        // Body colors listed before the face lie under the head, so they go round it like belly paint (the Shorthair's
+        // white chest); the ones listed after it lie over it and are drawn whole (the Orange & white's orange patches).
         let face = LookPaint.headCover(center: head, yaw: physics.headYaw.value * 0.50, pitch: physics.headPitch.value * 0.36,
                                        tilt: physics.headTilt.value)
         func endRun(_ run: Bool?) {
@@ -1123,13 +1124,15 @@ enum CatRenderer {
             ctx.restoreGState()
         }
         var run: Bool?   // the kind of marks being drawn: the head's (true) or the body's
+        var afterFace = false
         for mark in marks {
             if mark.head != run {
                 endRun(run)
                 ctx.saveGState()
                 if mark.head {
                     ctx.addPath(face); ctx.clip(); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-                } else {
+                    afterFace = true
+                } else if !afterFace {
                     ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000)); ctx.addPath(face); ctx.clip(using: .evenOdd)
                 }
                 run = mark.head

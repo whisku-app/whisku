@@ -198,18 +198,21 @@ private:
     static void drawCoatMarks(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics, CatCoatTheme coat) {
         using namespace Gdiplus;
         const auto& marks = coat == CatCoatTheme::Shorthair ? shorthairMarks() : orangeWhiteMarks();
-        // The coat's own face colors end where the head ball ends, like a look's head paint, and its body colors go round
-        // the head, like belly paint.
+        // The coat's own face colors end where the head ball ends, like a look's head paint. Body colors listed before the
+        // face lie under the head, so they go round it like belly paint (the Shorthair's white chest); the ones listed
+        // after it lie over it and are drawn whole (the Orange & white's orange patches).
         GraphicsPath face;
         look::Paint::headCover(face, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
                                physics.headTilt.value);
         GraphicsState fs = 0;
         int run = -1;   // the kind of marks being drawn (1 the head's, 0 the body's), each run clipped once
+        bool afterFace = false;
         for (const auto& mark : marks) {
             if (run != (mark.head ? 1 : 0)) {
                 if (run >= 0) g.Restore(fs);
                 fs = g.Save();
-                g.SetClip(&face, mark.head ? CombineModeIntersect : CombineModeExclude);
+                if (mark.head || !afterFace) g.SetClip(&face, mark.head ? CombineModeIntersect : CombineModeExclude);
+                afterFace = afterFace || mark.head;
                 run = mark.head ? 1 : 0;
             }
             std::vector<PointF> points;

@@ -69,7 +69,8 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
   it: paint at the sides (about `u` 0–16 and 84–100) and over the top of the head (`v` 0–16) comes into view only when
   the head turns or tilts that way, and paint that turns round the back of the ball is hidden. The head covers the
   belly paint wherever its map can show. The base coat's own colors keep to the same edge: its face colors (stripes,
-  patches, the Siamese mask) end there, and its body colors (such as the Shorthair's white chest) don't show inside it.
+  patches, the Siamese mask) end there, and the Shorthair's white chest doesn't show inside it. (The Orange & white's
+  orange patches lie over the head and are drawn whole.)
 - The belly paint moves with the body, but the cat's outline beside the neck moves with the head: when the cat looks
   aside (or leans while typing), that edge can stand up to about 14 cat units off where it is at rest. Belly paint
   that reaches the body's side near the neck should go on past the outline: about 16 `u` at `v` −50, 13 at −20, 9 at

@@ -61,6 +61,8 @@ def artwork(silver):
             ((70,48),(-30,70),(30,70)),((33,30),(58,38),(37,35)),
             ((29,20),(32,26),(34,23)),((9,7),(25,14),(15,13)),
             ((0,-24),(4,0),(5,-16))],MILK)
+    # Body marks listed before the face marks lie under the head and don't show inside it (the Shorthair's white chest);
+    # the ones listed after them lie over the head (the Orange & white's orange patches).
     return m if silver else [mark for mark in m if mark[0]] + [mark for mark in m if not mark[0]]
 
 def n(v):
