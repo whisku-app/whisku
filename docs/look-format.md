@@ -69,6 +69,11 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
   it: paint at the sides (about `u` 0–16 and 84–100) and over the top of the head (`v` 0–16) comes into view only when
   the head turns or tilts that way, and paint that turns round the back of the ball is hidden. The head covers the
   belly paint wherever its map can show.
+- The belly paint moves with the body, but the cat's outline beside the neck moves with the head: when the cat looks
+  aside (or leans while typing), that edge can stand up to about 14 cat units off where it is at rest. Belly paint
+  that reaches the body's side near the neck should go on past the outline, about 13 `u` from `v` −50 to −20, less
+  and less below that, and none from about `v` 60; otherwise the base fur shows there when the head turns. The
+  editor on whisku.app does this by itself.
 - The ear grid is a slanted square that moves with the ear (base along the bottom, the tip at the top middle); paint
   outside the ear is cut off.
 - Leg and tail grids bend with them, measured by length along the middle, so a white sock from `u` 74 to 100 covers
