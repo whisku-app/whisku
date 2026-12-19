@@ -1000,8 +1000,8 @@ enum CatRenderer {
         ctx.scaleBy(x: sx, y: sy)
         let paws = LookPaint.tuckedPaws, rightPawTucked = physics.hindFootActive.value < 0.35
         ctx.setFillColor(pawColor(coat).cgColor)
-        ctx.fillEllipse(in: paws.left)
-        if rightPawTucked { ctx.fillEllipse(in: paws.right) }
+        ctx.fillEllipse(in: CGRect(x: -35, y: 3, width: 17, height: 11))
+        if rightPawTucked { ctx.fillEllipse(in: CGRect(x: 18, y: 3, width: 17, height: 11)) }
         // A look's belly paint goes on over the toes too (this space is the belly's own).
         if let look = drawingLook, !look.pawPieces.isEmpty {
             ctx.saveGState()

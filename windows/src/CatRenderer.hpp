@@ -1061,8 +1061,8 @@ private:
         const RectF pawL = look::Paint::tuckedPawLeft(), pawR = look::Paint::tuckedPawRight();
         const bool rightPawTucked = physics.hindFootActive.value < 0.35f;
         SolidBrush pawBrush(pawColor(coat));
-        g.FillEllipse(&pawBrush, pawL);
-        if (rightPawTucked) g.FillEllipse(&pawBrush, pawR);
+        g.FillEllipse(&pawBrush, -35.0f, 3.0f, 17.0f, 11.0f);
+        if (rightPawTucked) g.FillEllipse(&pawBrush, 18.0f, 3.0f, 17.0f, 11.0f);
         // A look's belly paint goes on over the toes too (this space is the belly's own).
         if (drawingLook && drawingLook->hasPawPaint()) {
             GraphicsPath toes;

@@ -90,9 +90,9 @@ final class LookPaint {
         }
     }
 
-    /// The tucked hind paws, body-local (CatRenderer draws them here). Part of the look format: they show the belly's
-    /// paint.
-    static let tuckedPaws = (left: CGRect(x: -35, y: 3, width: 17, height: 11), right: CGRect(x: 18, y: 3, width: 17, height: 11))
+    /// The tucked hind paws' paint, body-local: the paw (CatRenderer draws it at y 3–14) down to the curved line under
+    /// it (at y 16), so painted toes have no gap above that line. Part of the look format: they show the belly's paint.
+    static let tuckedPaws = (left: CGRect(x: -35, y: 1, width: 17, height: 15), right: CGRect(x: 18, y: 1, width: 17, height: 15))
 
     func has(_ part: LookPart) -> Bool { pieces[part] != nil }
 

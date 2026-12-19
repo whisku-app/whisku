@@ -340,10 +340,9 @@ public:
 
     CatCoatTheme coat = CatCoatTheme::ClassicBlack;
 
-    /// The tucked hind paws, body-local (the renderer draws them here). Part of the look format: they show the belly's
-    /// paint.
-    static Gdiplus::RectF tuckedPawLeft() { return Gdiplus::RectF(-35.0f, 3.0f, 17.0f, 11.0f); }
-    static Gdiplus::RectF tuckedPawRight() { return Gdiplus::RectF(18.0f, 3.0f, 17.0f, 11.0f); }
+    /// The tucked hind paws' paint, body-local: the paw down to the curved line under it (see Sources/LookPaint.swift).
+    static Gdiplus::RectF tuckedPawLeft() { return Gdiplus::RectF(-35.0f, 1.0f, 17.0f, 15.0f); }
+    static Gdiplus::RectF tuckedPawRight() { return Gdiplus::RectF(18.0f, 1.0f, 17.0f, 15.0f); }
     bool hasPawPaint() const { return !pawPieces_.empty(); }
 
 
