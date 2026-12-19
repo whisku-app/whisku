@@ -198,17 +198,19 @@ private:
     static void drawCoatMarks(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics, CatCoatTheme coat) {
         using namespace Gdiplus;
         const auto& marks = coat == CatCoatTheme::Shorthair ? shorthairMarks() : orangeWhiteMarks();
-        // The coat's own face colors end where the head ball ends, like a look's head paint.
+        // The coat's own face colors end where the head ball ends, like a look's head paint, and its body colors go round
+        // the head, like belly paint.
         GraphicsPath face;
         look::Paint::headCover(face, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
                                physics.headTilt.value);
         GraphicsState fs = 0;
-        bool inFace = false;   // the head's marks come in one run: clipped once
+        int run = -1;   // the kind of marks being drawn (1 the head's, 0 the body's), each run clipped once
         for (const auto& mark : marks) {
-            if (mark.head != inFace) {
-                if (inFace) g.Restore(fs);
-                else { fs = g.Save(); g.SetClip(&face, CombineModeIntersect); }
-                inFace = mark.head;
+            if (run != (mark.head ? 1 : 0)) {
+                if (run >= 0) g.Restore(fs);
+                fs = g.Save();
+                g.SetClip(&face, mark.head ? CombineModeIntersect : CombineModeExclude);
+                run = mark.head ? 1 : 0;
             }
             std::vector<PointF> points;
             for (const auto& p : mark.points) points.push_back(coatMarkPoint(p, mark.head, mark.skull, coat, seatX, seatY, head, physics));
@@ -217,7 +219,7 @@ private:
             if (mark.width == 0) { path.AddPolygon(points.data(), (INT)points.size()); SolidBrush brush(color); g.FillPath(&brush, &path); }
             else { path.AddLines(points.data(), (INT)points.size()); Pen pen(color, mark.width); pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound); g.DrawPath(&pen, &path); }
         }
-        if (inFace) g.Restore(fs);
+        if (run >= 0) g.Restore(fs);
     }
 
     static Gdiplus::Color eyePrimary(EyeColorTheme t, BYTE a = 255) {

@@ -1112,16 +1112,27 @@ enum CatRenderer {
             if mark.width == 0 { path.closeSubpath() }
             return path
         }
-        // The coat's own face colors end where the head ball ends, like a look's head paint. The head's marks are cut as
-        // one group, so their soft edges along the cut don't leave a hairline of the color underneath.
+        // The coat's own face colors end where the head ball ends, like a look's head paint, and its body colors go round
+        // the head, like belly paint. The head's marks are cut as one group, so their soft edges along the cut don't leave
+        // a hairline of the color underneath.
         let face = LookPaint.headCover(center: head, yaw: physics.headYaw.value * 0.50, pitch: physics.headPitch.value * 0.36,
                                        tilt: physics.headTilt.value)
-        var inFace = false
+        func endRun(_ run: Bool?) {
+            guard let run else { return }
+            if run { ctx.endTransparencyLayer() }
+            ctx.restoreGState()
+        }
+        var run: Bool?   // the kind of marks being drawn: the head's (true) or the body's
         for mark in marks {
-            if mark.head != inFace {
-                if inFace { ctx.endTransparencyLayer(); ctx.restoreGState() }
-                else { ctx.saveGState(); ctx.addPath(face); ctx.clip(); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
-                inFace = mark.head
+            if mark.head != run {
+                endRun(run)
+                ctx.saveGState()
+                if mark.head {
+                    ctx.addPath(face); ctx.clip(); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+                } else {
+                    ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000)); ctx.addPath(face); ctx.clip(using: .evenOdd)
+                }
+                run = mark.head
             }
             ctx.saveGState()
             let path = markPath(mark)
@@ -1134,7 +1145,7 @@ enum CatRenderer {
             }
             ctx.restoreGState()
         }
-        if inFace { ctx.endTransparencyLayer(); ctx.restoreGState() }
+        endRun(run)
     }
 
     // MARK: - 3rd Key Hind Foot Easter Egg
