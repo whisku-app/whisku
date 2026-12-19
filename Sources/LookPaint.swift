@@ -217,8 +217,7 @@ final class LookPaint {
                 paint(piece, path: path, in: ctx)
                 continue
             }
-            // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round. Line and
-            // ends are filled as one shape, so a see-through color doesn't get darker where they overlap.
+            // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round.
             var dots: [CGPoint] = []
             for (k, ring) in piece.ball.enumerated() {
                 let ends = piece.ballEnds[k]
@@ -228,12 +227,17 @@ final class LookPaint {
                     if run.ownEnd && ends.own1 { dots.append(place(run.points[run.points.count - 1])) }
                 }
             }
-            let shape = CGMutablePath()
-            shape.addPath(path.copy(strokingWithWidth: piece.width, lineCap: .butt, lineJoin: .round, miterLimit: 10))
-            for d in dots { shape.addEllipse(in: CGRect(x: d.x - piece.width / 2, y: d.y - piece.width / 2, width: piece.width, height: piece.width)) }
-            ctx.addPath(shape)
-            ctx.setFillColor(piece.color)
-            ctx.fillPath(using: .winding)
+            // A see-through line is drawn solid in a layer that's laid on at its alpha.
+            let alpha = piece.color.alpha, solid = alpha < 1 ? (piece.color.copy(alpha: 1) ?? piece.color) : piece.color
+            ctx.saveGState()
+            if alpha < 1 { ctx.setAlpha(alpha); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+            ctx.addPath(path)
+            ctx.setStrokeColor(solid); ctx.setLineWidth(piece.width); ctx.setLineCap(.butt); ctx.setLineJoin(.round)
+            ctx.strokePath()
+            ctx.setFillColor(solid)
+            for d in dots { ctx.fillEllipse(in: CGRect(x: d.x - piece.width / 2, y: d.y - piece.width / 2, width: piece.width, height: piece.width)) }
+            if alpha < 1 { ctx.endTransparencyLayer() }
+            ctx.restoreGState()
         }
     }
 

@@ -446,8 +446,7 @@ public:
                 paint(g, piece, *makePath(piece, rings));
                 continue;
             }
-            // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round. Line and
-            // ends are filled as one shape, so a see-through color doesn't get darker where they overlap.
+            // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round.
             std::vector<Gdiplus::PointF> dots;
             for (size_t k = 0; k < piece.ball.size(); ++k) {
                 const auto ends = piece.ballEnds[k];
@@ -460,13 +459,24 @@ public:
                 }
             }
             auto path = makePath(piece, rings);
-            Gdiplus::Pen pen(piece.color, piece.width);
-            pen.SetLineJoin(Gdiplus::LineJoinRound);
-            path->Widen(&pen);
-            path->SetFillMode(Gdiplus::FillModeWinding);
-            for (const auto& d : dots) path->AddEllipse(d.X - piece.width / 2, d.Y - piece.width / 2, piece.width, piece.width);
             Gdiplus::SolidBrush brush(piece.color);
-            g.FillPath(&brush, path.get());
+            if (piece.color.GetA() == 255) {   // solid: the line and its round ends, drawn one after the other
+                Gdiplus::Pen pen(piece.color, piece.width);
+                pen.SetLineJoin(Gdiplus::LineJoinRound);
+                g.DrawPath(&pen, path.get());
+                for (const auto& d : dots) g.FillEllipse(&brush, d.X - piece.width / 2, d.Y - piece.width / 2, piece.width, piece.width);
+            } else {                           // see-through: one region (line and ends united), so overlaps aren't darker
+                Gdiplus::Pen pen(piece.color, piece.width);
+                pen.SetLineJoin(Gdiplus::LineJoinRound);
+                path->Widen(&pen);
+                Gdiplus::Region area(path.get());
+                for (const auto& d : dots) {
+                    Gdiplus::GraphicsPath dot;
+                    dot.AddEllipse(d.X - piece.width / 2, d.Y - piece.width / 2, piece.width, piece.width);
+                    area.Union(&dot);
+                }
+                g.FillRegion(&brush, &area);
+            }
         }
     }
 
