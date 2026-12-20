@@ -1154,13 +1154,6 @@ private:
             if (rightPawTucked) toes.AddEllipse(pawR);
             GraphicsState ts = g.Save();
             g.SetClip(&toes, CombineModeIntersect);
-            // The sitting front legs are in front of the toes too (in body units here: the transform is on).
-            const float bc = std::cos(bTilt), bs = std::sin(bTilt);
-            GraphicsPath legs;
-            if (addSittingLegOutlines(legs, physics, seatX, seatY, [&](PointF q) {
-                    const float dx = q.X - seatX, dy = q.Y - seatY;
-                    return PointF((dx * bc + dy * bs) / sx, (dy * bc - dx * bs) / sy); }))
-                g.SetClip(&legs, CombineModeExclude);
             drawingLook->drawPawPaint(g);
             g.Restore(ts);
         }
@@ -1203,14 +1196,12 @@ private:
             float sy = physics.bodySquash.value, sx = 1.0f + (1.0f - sy) * 0.55f;
             float c = std::cos(physics.bodyTilt.value), s = std::sin(physics.bodyTilt.value);
             Matrix m(sx * c, sx * s, -sy * s, sy * c, seatX, seatY);
-            // The head and the sitting front legs cover the body: belly paint goes round them, not over them.
+            // The head covers the body: belly paint goes round the head ball, not over it.
             GraphicsPath ball;
             look::Paint::headCover(ball, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
                                   physics.headTilt.value);
             GraphicsState bs = g.Save();
             g.SetClip(&ball, CombineModeExclude);
-            GraphicsPath legs;
-            if (addSittingLegOutlines(legs, physics, seatX, seatY, [](PointF q) { return q; })) g.SetClip(&legs, CombineModeExclude);
             float shift = physics.headYaw.value * chestTurnDistance;
             if (shift == 0.0f) drawingLook->drawRigid(g, look::Part::Belly, m);
             else drawingLook->drawShifted(g, look::Part::Belly, m, shift, [](float y) { return chestTurn(y); });
@@ -1483,7 +1474,7 @@ private:
         };
         Pt leftRoot = coverRoot(leftShoulder, lPos, -1.0f), rightRoot = coverRoot(rightShoulder, rPos, 1.0f);
 
-        const auto sits = frontLegsSitting(physics);   // the belly paint's holes use the same test
+        const auto sits = frontLegsSitting(physics);
         if (sits.first) {
             drawIdleFrontLeg(g, idleLegTop(seatX, seatY, -1.0f), idleLegBottom(seatX, seatY, -1.0f), true, coat);
         } else {
@@ -1493,7 +1484,7 @@ private:
                       (leftShoulder.y + lPos.y) * 0.5f - 6.0f };
             drawLimb(g, leftRoot, coverElbow(mid, leftRoot, lPos, -1.0f), lPos, armWidth, pawWidth, false, 0.78f, coat, cover,
                      physics.swattingPaw() == 1 ? CatPhysics::smoothstep(8.0f, 30.0f, lDist) : 0.0f,
-                     LimbLook{ look::Part::LeftArmFront, look::Part::LeftArmBack, false });
+                     LimbLook{ look::Part::LeftArmFront, look::Part::LeftArmBack, false }, true);
         }
 
         if (sits.second) {
@@ -1510,22 +1501,22 @@ private:
             float palm = std::max(CatPhysics::smoothstep(0.35f, 0.85f, raised),
                                   physics.swattingPaw() == 0 ? CatPhysics::smoothstep(8.0f, 30.0f, rDist) : 0.0f);
             drawLimb(g, rightRoot, coverElbow(mid, rightRoot, rPos, 1.0f), rPos, armWidth, pawWidth, true, 0.78f, coat, cover, palm,
-                     LimbLook{ look::Part::RightArmFront, look::Part::RightArmBack, true });
+                     LimbLook{ look::Part::RightArmFront, look::Part::RightArmBack, true }, true);
         }
     }
 
     // ---- Sitting front legs (as on the Mac) ----
     /// drawFrontPaws draws a front leg sitting (drawIdleFrontLeg) while its paw rests and isn't typing or on the mouse;
-    /// otherwise it's a moving arm (drawLimb), filled over the body.
+    /// otherwise it's a moving arm (drawLimb).
     static std::pair<bool, bool> frontLegsSitting(const CatPhysics& physics) {
         const Pt l = physics.leftPaw.point(), r = physics.rightPaw.point();
         return { std::hypot(l.x - CatPhysics::LeftPawRest.x, l.y - CatPhysics::LeftPawRest.y) < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping,
                  std::hypot(r.x - CatPhysics::RightPawRest.x, r.y - CatPhysics::RightPawRest.y) < 6.0f && !physics.rightPawTyping };
     }
-    static Pt idleLegTop(float seatX, float seatY, float sign) { return { seatX + sign * 18.0f, seatY - 30.0f }; }
+    static Pt idleLegTop(float seatX, float seatY, float sign) { return { seatX + sign * 18.0f, seatY - 33.5f }; }
     static Pt idleLegBottom(float seatX, float seatY, float sign) { return { seatX + sign * 16.0f, seatY + 12.0f }; }
     /// A sitting leg's two lines (drawIdleFrontLeg strokes them) lean from the shoulder to the paw and aren't centered
-    /// on it: sampled, they bound the leg's own colors, a look's paint on the leg, and the hole the belly paint leaves.
+    /// on it: sampled, they bound the leg's own colors and a look's paint on the leg.
     struct IdleLegEdges { std::vector<Gdiplus::PointF> inner, outer; };
     static IdleLegEdges idleLegEdges(Pt top, Pt bottom, float sign) {
         IdleLegEdges e;
@@ -1538,28 +1529,83 @@ private:
         }
         return e;
     }
-    /// The space between a sitting leg's lines, running on straight down to `downTo` (points mapped by `map`).
-    template <typename Map>
-    static void addIdleLegOutline(Gdiplus::GraphicsPath& path, const IdleLegEdges& e, float downTo, Map map) {
+    /// The space between a sitting leg's lines, running on straight down to `downTo`.
+    static void addIdleLegOutline(Gdiplus::GraphicsPath& path, const IdleLegEdges& e, float downTo) {
         std::vector<Gdiplus::PointF> pts(e.outer);
         pts.emplace_back(e.outer[8].X, downTo); pts.emplace_back(e.inner[8].X, downTo);
         pts.insert(pts.end(), e.inner.rbegin(), e.inner.rend());
-        for (auto& q : pts) q = map(q);
         path.AddPolygon(pts.data(), (INT)pts.size());
     }
-    static void addIdleLegOutline(Gdiplus::GraphicsPath& path, const IdleLegEdges& e, float downTo) {
-        addIdleLegOutline(path, e, downTo, [](Gdiplus::PointF q) { return q; });
+    /// A sitting leg fades at right angles to its slanted top edge (the inner line starts lower), so the whole edge
+    /// starts see-through; from the edge's middle, over the leg's length.
+    static std::pair<Pt, Pt> sittingFadeLine(Pt top, Pt bottom, const IdleLegEdges& e) {
+        const Gdiplus::PointF o = e.outer[0], i = e.inner[0];
+        const float ex = i.X - o.X, ey = i.Y - o.Y, l = std::hypot(ex, ey);
+        float nx = -ey / l, ny = ex / l;
+        if (ny < 0) { nx = -nx; ny = -ny; }
+        const float len = bottom.y + 2.0f - top.y;
+        const Pt m{ (o.X + i.X) * 0.5f, (o.Y + i.Y) * 0.5f };
+        return { m, Pt{ m.x + nx * len, m.y + ny * len } };
     }
-    /// The sitting legs' outlines, down into their paws: they're in front of the belly, so its paint goes round them.
-    /// Canvas points, mapped by `map`; false if no leg sits.
-    template <typename Map>
-    static bool addSittingLegOutlines(Gdiplus::GraphicsPath& path, const CatPhysics& physics, float seatX, float seatY, Map map) {
-        const auto sits = frontLegsSitting(physics);
-        for (float sign : { -1.0f, 1.0f }) {
-            if (!(sign < 0 ? sits.first : sits.second)) continue;
-            addIdleLegOutline(path, idleLegEdges(idleLegTop(seatX, seatY, sign), idleLegBottom(seatX, seatY, sign), sign), seatY + 12.0f + 6.0f, map);
+    /// A sitting leg's line from p0 to p2 (control p1), its first `trim` units left out: the rest is the same curve.
+    static void addTrimmedQuad(Gdiplus::GraphicsPath& path, Pt p0, Pt p1, Pt p2, float trim) {
+        float t0 = 0.0f, len = 0.0f;
+        Pt prev = p0;
+        for (int i = 1; i <= 128; ++i) {
+            const float t = i / 128.0f;
+            const Pt q = quadPoint(p0, p1, p2, t);
+            len += std::hypot(q.x - prev.x, q.y - prev.y); prev = q;
+            if (len >= trim) { t0 = t; break; }
         }
-        return sits.first || sits.second;
+        addQuadBezier(path, quadPoint(p0, p1, p2, t0), { (1 - t0) * p1.x + t0 * p2.x, (1 - t0) * p1.y + t0 * p2.y }, p2);
+    }
+
+    // ---- The front arms' colors (as on the Mac) ----
+    /// One layer's fade from see-through, as shares of the arm from the chest down; a soft fade is 0.9 of the way at
+    /// 57% of it.
+    struct ArmFade { float start, end; bool soft; };
+    struct ArmFades { ArmFade chest, coat; float siameseStart, siameseEnd; };
+    /// An arm grows out of the chest in two layers, each fading in from see-through over its own share of the arm:
+    /// first the chest's own color (it covers a look's belly paint behind the arm), then the coat's arm color (the
+    /// Shorthair's gray, the Orange & white's orange, the Siamese's mocha, darkening to its point by the paw). Moving
+    /// arms fade sooner, so an arm reaching for the mouse is solid where it leaves the chest. (Tuned by the user on a
+    /// test page, 2026-12-20.)
+    static constexpr ArmFades sittingArmFades{ { 0.0f, 0.40f, true }, { 0.06f, 0.47f, true }, 0.05f, 0.52f };
+    static constexpr ArmFades movingArmFades{ { 0.0f, 0.20f, false }, { 0.0f, 0.35f, false }, 0.16f, 0.49f };
+    /// The chest's color behind the arms: the Shorthair's white chest, the Siamese body's latte, the others' fur.
+    static Gdiplus::Color chestColor(CatCoatTheme c) {
+        if (c == CatCoatTheme::Shorthair) return rgb(0xF2EEE4);
+        if (c == CatCoatTheme::Siamese) return siameseLatte();
+        return bodyColor(c);
+    }
+    /// An arm's two layers, filling `path` and fading from `from` to `to`. GDI+ repeats a gradient past its ends, so
+    /// the gradient's line runs `pad` further each way in its end colors.
+    static void fillArm(Gdiplus::Graphics& g, Gdiplus::GraphicsPath& path, CatCoatTheme coat, const ArmFades& f, Pt from, Pt to) {
+        using namespace Gdiplus;
+        const float d = std::hypot(to.x - from.x, to.y - from.y);
+        const float ux = d > 1.0f ? (to.x - from.x) / d : 0.0f, uy = d > 1.0f ? (to.y - from.y) / d : 1.0f;
+        const float len = std::max(1.0f, d), pad = 30.0f, total = len + 2.0f * pad;
+        auto at = [&](float share) { return (REAL)((pad + share * len) / total); };
+        auto layer = [&](std::vector<Color> cols, std::vector<REAL> pos) {
+            const Color last = cols.back();
+            cols.push_back(last); pos.push_back(1.0f);
+            LinearGradientBrush brush(PointF(from.x - ux * pad, from.y - uy * pad), PointF(from.x + ux * (len + pad), from.y + uy * (len + pad)),
+                                      cols.front(), cols.back());
+            brush.SetWrapMode(WrapModeTileFlipXY);
+            brush.SetInterpolationColors(cols.data(), pos.data(), (INT)cols.size());
+            g.FillPath(&brush, &path);
+        };
+        auto fadeIn = [&](Color c, const ArmFade& a) {
+            std::vector<Color> cols{ withAlpha(c, 0), withAlpha(c, 0) };
+            std::vector<REAL> pos{ 0.0f, at(a.start) };
+            if (a.soft) { cols.push_back(withAlpha(c, 230)); pos.push_back(at(a.start + (a.end - a.start) * (0.37f / 0.65f))); }
+            cols.push_back(c); pos.push_back(at(a.end));
+            layer(cols, pos);
+        };
+        fadeIn(chestColor(coat), f.chest);
+        if (patterned(coat)) fadeIn(limbColor(coat), f.coat);
+        else if (coat == CatCoatTheme::Siamese)
+            layer({ siameseMocha(0), siameseMocha(0), siameseMocha(), siamesePoint() }, { 0.0f, at(f.siameseStart), at(f.siameseEnd), at(1.0f) });
     }
 
     static void drawIdleFrontLeg(Gdiplus::Graphics& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {
@@ -1571,50 +1617,29 @@ private:
         const std::vector<PointF>& outer = edges.outer;
         auto between = [&](GraphicsPath& path, float downTo) { addIdleLegOutline(path, edges, downTo); };
 
-        if (coat == CatCoatTheme::Siamese) {
+        {   // The leg's colors fading in from the chest (see fillArm), then a patterned coat's white sock.
             GraphicsPath lp;
             between(lp, bottom.y + 6.0f);
-            float pad = 10.0f;
-            float span = std::max(1.0f, (bottom.y + 2.0f) - top.y);
-            float total = span + pad * 2.0f;
-            LinearGradientBrush grad(PointF(bottom.x, top.y - pad), PointF(bottom.x, bottom.y + 2.0f + pad), siameseCream(0), siamesePoint(255));
-            grad.SetWrapMode(WrapModeTileFlipXY);
-            Color cols[5] = { siameseCream(0), siameseCream(0), siameseMocha(190), siamesePoint(255), siamesePoint(255) };
-            REAL pos[5] = { 0.0f, pad / total, (pad + span * 0.52f) / total, (pad + span * 0.85f) / total, 1.0f };
-            grad.SetInterpolationColors(cols, pos, 5);
-            g.FillPath(&grad, &lp);
-        }
-
-        if (patterned(coat)) {
-            // The arm color (gray or orange) fading in from the chest, then the white sock.
-            GraphicsPath lp;
-            between(lp, bottom.y + 6.0f);
-            float pad = 10.0f;
-            float span = std::max(1.0f, (bottom.y + 2.0f) - top.y);
-            float total = span + pad * 2.0f;
-            Color lc = limbColor(coat), clear(0, lc.GetR(), lc.GetG(), lc.GetB()), mostly(230, lc.GetR(), lc.GetG(), lc.GetB());
-            LinearGradientBrush grad(PointF(bottom.x, top.y - pad), PointF(bottom.x, bottom.y + 2.0f + pad), clear, lc);
-            grad.SetWrapMode(WrapModeTileFlipXY);
-            Color cols[5] = { clear, clear, mostly, lc, lc };
-            REAL pos[5] = { 0.0f, (pad + span * 0.05f) / total, (pad + span * 0.42f) / total, (pad + span * 0.7f) / total, 1.0f };
-            grad.SetInterpolationColors(cols, pos, 5);
-            g.FillPath(&grad, &lp);
-            GraphicsState cs = g.Save();
-            g.SetClip(&lp, CombineModeIntersect);
-            SolidBrush cuff(pawColor(coat));
-            g.FillRectangle(&cuff, bottom.x-7.5f, bottom.y-13.0f, 15.0f, 13.0f);
-            g.FillEllipse(&cuff, bottom.x-7.5f, bottom.y-5.0f, 15.0f, 10.0f);
-            g.Restore(cs);
+            const auto fade = sittingFadeLine(top, bottom, edges);
+            fillArm(g, lp, coat, sittingArmFades, fade.first, fade.second);
+            if (patterned(coat)) {
+                GraphicsState cs = g.Save();
+                g.SetClip(&lp, CombineModeIntersect);
+                SolidBrush cuff(pawColor(coat));
+                g.FillRectangle(&cuff, bottom.x-7.5f, bottom.y-13.0f, 15.0f, 13.0f);
+                g.FillEllipse(&cuff, bottom.x-7.5f, bottom.y-5.0f, 15.0f, 10.0f);
+                g.Restore(cs);
+            }
         }
         Pen p(coat == CatCoatTheme::Siamese ? siameseOutline(158) : creaseColor(coat), 1.45f);
         p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound);
-        auto creases = [&] {
+        auto creases = [&] {   // they start 8 units down, where the leg has faded in
             GraphicsPath p1;
-            addQuadBezier(p1, { top.x + sign * 8.5f, top.y }, { top.x + sign * 9.5f, (top.y + bottom.y) * 0.5f }, { bottom.x + sign * 7.5f, bottom.y - 1.0f });
+            addTrimmedQuad(p1, { top.x + sign * 8.5f, top.y }, { top.x + sign * 9.5f, (top.y + bottom.y) * 0.5f }, { bottom.x + sign * 7.5f, bottom.y - 1.0f }, 8.0f);
             g.DrawPath(&p, &p1);
 
             GraphicsPath p2;
-            addQuadBezier(p2, { top.x - sign * 7.0f, top.y + 4.0f }, { top.x - sign * 6.5f, (top.y + bottom.y) * 0.5f }, { bottom.x - sign * 6.0f, bottom.y - 1.0f });
+            addTrimmedQuad(p2, { top.x - sign * 7.0f, top.y + 4.0f }, { top.x - sign * 6.5f, (top.y + bottom.y) * 0.5f }, { bottom.x - sign * 6.0f, bottom.y - 1.0f }, 8.0f);
             g.DrawPath(&p, &p2);
         };
         // A look's paint on the sitting leg (its fur side) goes over the paw and under the lines, as on the Mac.
@@ -1675,8 +1700,9 @@ private:
         g.Restore(s);
     }
 
+    /// `frontArm`: a front arm (fillArm's two layers, the sitting legs' lines); otherwise the hind leg, as it was.
     static void drawLimb(Gdiplus::Graphics& g, Pt start, Pt ctrl, Pt end, float startW, float endW, bool outlineOnLeft, float outlineAlpha, CatCoatTheme coat, float coverOutline = 0.0f, float palm = 0.0f,
-                         std::optional<LimbLook> limbLook = std::nullopt) {
+                         std::optional<LimbLook> limbLook = std::nullopt, bool frontArm = false) {
         using namespace Gdiplus;
         constexpr int steps = 14;
         std::vector<PointF> leftEdge, rightEdge;
@@ -1721,11 +1747,14 @@ private:
             g.Restore(st);
         };
 
+        // A front arm's colors fade in from the chest (see fillArm).
+        if (frontArm) fillArm(g, limbPath, coat, movingArmFades, start, end);
         if (coat != CatCoatTheme::Siamese) {
             SolidBrush b(limbColor(coat));
-            if (patterned(coat)) {
-                // Fade in from the body (like the Siamese arm), so the arm grows out of whatever fur is
-                // behind its shoulder (the white chest, or the gray/orange side).
+            if (frontArm) {
+                // filled above
+            } else if (patterned(coat)) {
+                // Fade in from the body, so the leg grows out of whatever fur is behind it.
                 Color lc = limbColor(coat), clear(0, lc.GetR(), lc.GetG(), lc.GetB());
                 LinearGradientBrush gradient(PointF(start.x,start.y),PointF(end.x,end.y),clear,lc);
                 gradient.SetWrapMode(WrapModeTileFlipXY);
@@ -1743,48 +1772,50 @@ private:
             }
             paintLook();
         } else {
-            // Pad gradient endpoints beyond limb geometry + use WrapModeTileFlipXY so GDI+
-            // NEVER wraps t < 0 shoulder corners around to t = 1.0 dark espresso!
-            float dx = end.x - start.x;
-            float dy = end.y - start.y;
-            float dist = std::hypot(dx, dy);
-            float ux = (dist > 1.0f) ? (dx / dist) : 0.0f;
-            float uy = (dist > 1.0f) ? (dy / dist) : 1.0f;
-            dist = std::max(1.0f, dist);
-            float padStart = startW + 18.0f;
-            float padEnd = endW + 18.0f;
-            float totalLen = padStart + dist + padEnd;
+            if (!frontArm) {
+                // Pad gradient endpoints beyond limb geometry + use WrapModeTileFlipXY so GDI+
+                // NEVER wraps t < 0 shoulder corners around to t = 1.0 dark espresso!
+                float dx = end.x - start.x;
+                float dy = end.y - start.y;
+                float dist = std::hypot(dx, dy);
+                float ux = (dist > 1.0f) ? (dx / dist) : 0.0f;
+                float uy = (dist > 1.0f) ? (dy / dist) : 1.0f;
+                dist = std::max(1.0f, dist);
+                float padStart = startW + 18.0f;
+                float padEnd = endW + 18.0f;
+                float totalLen = padStart + dist + padEnd;
 
-            PointF gStart(start.x - ux * padStart, start.y - uy * padStart);
-            PointF gEnd(end.x + ux * padEnd, end.y + uy * padEnd);
+                PointF gStart(start.x - ux * padStart, start.y - uy * padStart);
+                PointF gEnd(end.x + ux * padEnd, end.y + uy * padEnd);
 
-            LinearGradientBrush grad(gStart, gEnd, siameseCream(0), siamesePoint(255));
-            grad.SetWrapMode(WrapModeTileFlipXY);
-            Color cols[6] = {
-                siameseCream(0),
-                siameseCream(0),
-                siameseCream(255),
-                siameseMocha(255),
-                siamesePoint(255),
-                siamesePoint(255)
-            };
-            REAL pos[6] = {
-                0.0f,
-                padStart / totalLen,
-                (padStart + dist * 0.16f) / totalLen,
-                (padStart + dist * 0.48f) / totalLen,
-                (padStart + dist * 0.78f) / totalLen,
-                1.0f
-            };
-            grad.SetInterpolationColors(cols, pos, 6);
-            g.FillPath(&grad, &limbPath);
+                LinearGradientBrush grad(gStart, gEnd, siameseCream(0), siamesePoint(255));
+                grad.SetWrapMode(WrapModeTileFlipXY);
+                Color cols[6] = {
+                    siameseCream(0),
+                    siameseCream(0),
+                    siameseCream(255),
+                    siameseMocha(255),
+                    siamesePoint(255),
+                    siamesePoint(255)
+                };
+                REAL pos[6] = {
+                    0.0f,
+                    padStart / totalLen,
+                    (padStart + dist * 0.16f) / totalLen,
+                    (padStart + dist * 0.48f) / totalLen,
+                    (padStart + dist * 0.78f) / totalLen,
+                    1.0f
+                };
+                grad.SetInterpolationColors(cols, pos, 6);
+                g.FillPath(&grad, &limbPath);
+            }
 
             SolidBrush pawBrush(siamesePoint());
             g.FillEllipse(&pawBrush, pawRect);
             paintLook();
 
             const auto& outerEdge = outlineOnLeft ? rightEdge : leftEdge;
-            Pen op(siameseOutline(184), 1.25f);
+            Pen op(siameseOutline(frontArm ? 158 : 184), frontArm ? 1.45f : 1.25f);   // a front arm's lines are the sitting legs'
             op.SetStartCap(LineCapRound); op.SetEndCap(LineCapRound); op.SetLineJoin(LineJoinRound);
             g.DrawLines(&op, outerEdge.data() + 3, (INT)outerEdge.size() - 4);
         }
@@ -1792,7 +1823,7 @@ private:
         // The arm's outer edge, as on the Siamese: the second line along the arm, like the first one.
         if (coat != CatCoatTheme::Siamese) {
             const auto& outerEdge = outlineOnLeft ? rightEdge : leftEdge;
-            Pen op(creaseColor(coat, (BYTE)(outlineAlpha * 229)), 1.35f);
+            Pen op(frontArm ? creaseColor(coat) : creaseColor(coat, (BYTE)(outlineAlpha * 229)), frontArm ? 1.45f : 1.35f);
             op.SetStartCap(LineCapRound); op.SetEndCap(LineCapRound); op.SetLineJoin(LineJoinRound);
             g.DrawLines(&op, outerEdge.data() + 3, (INT)outerEdge.size() - 4);
         }
@@ -1842,10 +1873,9 @@ private:
         int startIdx = 2;
         int endIdx = (int)((hiEdge.size() - 1) * 0.68f);
         if (endIdx > startIdx) {
-            Color sc = (coat == CatCoatTheme::Siamese)
-                ? siameseOutline((BYTE)(outlineAlpha * 199))
-                : creaseColor(coat, (BYTE)(outlineAlpha * 229));
-            Pen hp(sc, 1.35f);
+            Color sc = frontArm ? (coat == CatCoatTheme::Siamese ? siameseOutline(158) : creaseColor(coat))
+                : (coat == CatCoatTheme::Siamese ? siameseOutline((BYTE)(outlineAlpha * 199)) : creaseColor(coat, (BYTE)(outlineAlpha * 229)));
+            Pen hp(sc, frontArm ? 1.45f : 1.35f);
             hp.SetStartCap(LineCapRound); hp.SetEndCap(LineCapRound); hp.SetLineJoin(LineJoinRound);
             g.DrawLines(&hp, hiEdge.data() + startIdx, endIdx - startIdx + 1);
         }

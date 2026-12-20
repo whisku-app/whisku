@@ -81,9 +81,10 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
   outline beside the neck moves with the head, and the paint moves sideways with it by the same amount. That's 8.7 cat
   units with the head turned all the way, for paint from `v` about −43 up, fading along the outline's curve to none at
   `v` about 63 (the hips). The base coat's own body colors move the same way.
-- The front legs cover the belly while they sit: belly paint (and its part on the tucked hind paws) isn't drawn
-  between a sitting leg's two lines. When a paw lifts (typing, the mouse, waving, covering the eyes), that part of the
-  belly shows again, and the moving arm is drawn over the paint.
+- The front legs are drawn over the belly paint. A leg grows out of the chest: its colors fade in from see-through
+  near the shoulder, first the chest's own color and then the coat's leg color, so belly paint behind the top of a leg
+  shows through softly and is covered lower down. A moving arm (typing, the mouse, waving, covering the eyes) fades in
+  over a shorter stretch than a sitting leg, so it's solid where it leaves the body.
 - Even so, the outline beside the neck can stand up to about 14 cat units off where it is at rest (the head also tilts,
   and the cat leans while typing). Belly paint
   that reaches the body's side near the neck should go on past the outline: about 16 `u` at `v` −50, 13 at −20, 9 at

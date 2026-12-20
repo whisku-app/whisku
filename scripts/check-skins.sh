@@ -26,16 +26,18 @@ for name,source in [('LegacyRenderer',subprocess.check_output(['git','-C',str(ro
   start=current.index(arc_end)+len(arc_end); toes=current[start:current.index('        ctx.strokePath()\n',start)+len('        ctx.strokePath()\n')]
   assert 'toe lines' in toes and source.count(arc_end)==1
   source=source.replace(arc_end,arc_end+toes)
-  # The resting front legs' own colors lie between their two lines on purpose, as in the current renderer.
-  fn='private static func drawIdleFrontLeg'; sign_line='        let sign: CGFloat = isLeft ? -1.0 : 1.0\n'
-  cur_fn=current[current.index(fn):]; prelude=cur_fn[cur_fn.index(sign_line)+len(sign_line):cur_fn.index('        ctx.saveGState()\n')]
-  at=source.index(sign_line,source.index(fn))+len(sign_line); source=source[:at]+prelude+source[at:]
-  box='            let legRect = CGRect(x: bottom.x - 7.5, y: top.y, width: 15.0, height: bottom.y - top.y + 1.0)\n            let legPath = CGPath(roundedRect: legRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)\n            ctx.saveGState()\n            ctx.addPath(legPath)\n'
-  doc='    /// Signature tucked sitting front legs'
-  helpers=current[current.index('    // MARK: - Sitting front legs'):current.index(doc)]
-  assert 'func between' in prelude and source.count(box)==1 and source.count(doc)==1 and 'func idleLegEdges' in helpers
-  source=source.replace(doc,helpers+doc)
-  source=source.replace(box,'            ctx.saveGState()\n            ctx.addPath(between(downTo: bottom.y + 6))\n')
+  # The resting front legs changed on purpose (their colors fade in from the chest between their two lines, which
+  # start lower): the legacy renderer draws them with the current code, so the rest of the cat must still match.
+  fn='private static func drawIdleFrontLeg'; fn_end='\n    }\n'; doc='    /// Signature tucked sitting front legs'
+  legs=current[current.index('    // MARK: - Sitting front legs'):]; legs=legs[:legs.index(fn_end,legs.index(fn))+len(fn_end)]
+  at=source.index(doc); end=source.index(fn_end,source.index(fn))+len(fn_end)
+  assert source.count(doc)==1 and at<source.index(fn) and source.count('y: seatY - 30)')==2
+  stubs=('    private static let drawingLook: LookPaint? = nil\n'
+         '    private static func lookColor(_ key: LookColorKey) -> NSColor? { nil }\n'
+         '    private static func siameseLine(_ alpha: CGFloat = 0.88) -> NSColor { siameseOutline.withAlphaComponent(alpha) }\n'
+         '    private static func clipToLimb(_ ctx: CGContext, outline: CGPath, paw: CGRect) {}\n')
+  source=source[:at]+stubs+legs+source[end:]
+  source=source.replace('y: seatY - 30)','y: seatY - 33.5)')
  (out/(name+'.swift')).write_text(source)
 PY
 swiftc -module-cache-path "$CHECK_DIR/cache" \
