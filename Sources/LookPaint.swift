@@ -289,7 +289,14 @@ final class LookPaint {
             // A see-through line is drawn solid in a layer that's laid on at its alpha.
             let alpha = piece.color.alpha, solid = alpha < 1 ? (piece.color.copy(alpha: 1) ?? piece.color) : piece.color
             ctx.saveGState()
-            if alpha < 1 { ctx.setAlpha(alpha); ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+            if alpha < 1 {
+                // The layer only as big as the line: with no clip it's the whole canvas (about 0.3 ms each).
+                var box = path.boundingBoxOfPath
+                for d in dots { box = box.union(CGRect(x: d.x, y: d.y, width: 0, height: 0)) }
+                if box.isNull { ctx.restoreGState(); continue }
+                ctx.clip(to: box.insetBy(dx: -(piece.width / 2 + 2), dy: -(piece.width / 2 + 2)))
+                ctx.setAlpha(alpha); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
             ctx.addPath(path)
             ctx.setStrokeColor(solid); ctx.setLineWidth(piece.width); ctx.setLineCap(.butt); ctx.setLineJoin(.round)
             ctx.strokePath()
