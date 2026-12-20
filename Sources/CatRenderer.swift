@@ -1760,14 +1760,29 @@ enum CatRenderer {
     /// Signature tucked sitting front legs (black with mint lines OR Siamese cream-to-chocolate socks!)
     private static func drawIdleFrontLeg(in ctx: CGContext, top: CGPoint, bottom: CGPoint, isLeft: Bool, coat: CatCoatTheme) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
+        // The leg's two lines (drawn last) lean from the shoulder to the paw and aren't centered on it: the leg's own
+        // colors and a look's paint lie between them, with the lines running on straight down into the paw.
+        let midY = (top.y + bottom.y) / 2
+        var inner: [CGPoint] = [], outer: [CGPoint] = []
+        for i in 0...8 {
+            let t = CGFloat(i) / 8
+            outer.append(quadPoint(CGPoint(x: top.x + sign * 8.5, y: top.y), CGPoint(x: top.x + sign * 9.5, y: midY),
+                                   CGPoint(x: bottom.x + sign * 7.5, y: bottom.y - 1), t: t))
+            inner.append(quadPoint(CGPoint(x: top.x - sign * 7.0, y: top.y + 4), CGPoint(x: top.x - sign * 6.5, y: midY),
+                                   CGPoint(x: bottom.x - sign * 6.0, y: bottom.y - 1), t: t))
+        }
+        func between(downTo y: CGFloat) -> CGPath {
+            let path = CGMutablePath()
+            path.addLines(between: outer + [CGPoint(x: outer[8].x, y: y), CGPoint(x: inner[8].x, y: y)] + inner.reversed())
+            path.closeSubpath()
+            return path
+        }
         ctx.saveGState()
 
         if coat == .siamese {
             // Creamy upper leg dipping smoothly into adorable seal-point chocolate socks at the bottom!
-            let legRect = CGRect(x: bottom.x - 7.5, y: top.y, width: 15.0, height: bottom.y - top.y + 1.0)
-            let legPath = CGPath(roundedRect: legRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
             ctx.saveGState()
-            ctx.addPath(legPath)
+            ctx.addPath(between(downTo: bottom.y + 6))
             ctx.clip()
             let cs = CGColorSpaceCreateDeviceRGB()
             let colors = [
@@ -1788,20 +1803,19 @@ enum CatRenderer {
 
         if patterned(coat) {
             // The arm color (gray or orange) fading in from the chest, then the white sock.
-            let legRect = CGRect(x: bottom.x - 7.5, y: top.y, width: 15.0, height: bottom.y - top.y + 1.0)
             ctx.saveGState()
-            ctx.addPath(CGPath(roundedRect: legRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
+            ctx.addPath(between(downTo: bottom.y + 6))
             ctx.clip()
             let colors = [limbColor(coat).withAlphaComponent(0).cgColor, limbColor(coat).withAlphaComponent(0.9).cgColor,
                           limbColor(coat).cgColor] as CFArray
             if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.05, 0.42, 0.7]) {
                 ctx.drawLinearGradient(grad, start: top, end: CGPoint(x: bottom.x, y: bottom.y + 2), options: [])
             }
-            ctx.restoreGState()
             ctx.setFillColor(pawColor(coat).cgColor)
             let cuff = CGRect(x: bottom.x - 7.5, y: bottom.y - 13, width: 15, height: 18)
             ctx.addPath(CGPath(roundedRect: cuff, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
             ctx.fillPath()
+            ctx.restoreGState()
         }
 
         // Plump paw resting on the keyboard's top edge, so the idle cat visibly has front paws.
@@ -1810,26 +1824,14 @@ enum CatRenderer {
         ctx.setFillColor(pawFill.cgColor)
         ctx.fillEllipse(in: pawRect)
 
-        // A look's paint on the sitting leg (its fur side) lies between the leg's two lines (drawn next): the grid
-        // runs from the top of the leg to the bottom of the paw, across from the inner line (toward the cat's middle)
-        // to the outer one, which run on straight down into the paw.
+        // A look's paint on the sitting leg (its fur side): the grid runs from the top of the leg to the bottom of
+        // the paw, across from the inner line (toward the cat's middle) to the outer one.
         let part: LookPart = isLeft ? .leftArmFront : .rightArmFront
         if let look = drawingLook, look.has(part) {
-            let midY = (top.y + bottom.y) / 2
-            var inner: [CGPoint] = [], outer: [CGPoint] = []
-            for i in 0...8 {
-                let t = CGFloat(i) / 8
-                outer.append(quadPoint(CGPoint(x: top.x + sign * 8.5, y: top.y), CGPoint(x: top.x + sign * 9.5, y: midY),
-                                       CGPoint(x: bottom.x + sign * 7.5, y: bottom.y - 1), t: t))
-                inner.append(quadPoint(CGPoint(x: top.x - sign * 7.0, y: top.y + 4), CGPoint(x: top.x - sign * 6.5, y: midY),
-                                       CGPoint(x: bottom.x - sign * 6.0, y: bottom.y - 1), t: t))
-            }
-            inner.append(CGPoint(x: inner[8].x, y: pawRect.maxY)); outer.append(CGPoint(x: outer[8].x, y: pawRect.maxY))
-            let grid = LimbGrid(inner: inner, outer: outer, tipLength: 0)
-            let edge = CGMutablePath()
-            edge.addLines(between: outer + inner.reversed()); edge.closeSubpath()
+            let grid = LimbGrid(inner: inner + [CGPoint(x: inner[8].x, y: pawRect.maxY)],
+                                outer: outer + [CGPoint(x: outer[8].x, y: pawRect.maxY)], tipLength: 0)
             ctx.saveGState()
-            clipToLimb(ctx, outline: edge, paw: pawRect)
+            clipToLimb(ctx, outline: between(downTo: pawRect.maxY), paw: pawRect)
             look.drawBending(part, in: ctx, grid: grid)
             ctx.restoreGState()
         }

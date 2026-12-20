@@ -26,6 +26,13 @@ for name,source in [('LegacyRenderer',subprocess.check_output(['git','-C',str(ro
   start=current.index(arc_end)+len(arc_end); toes=current[start:current.index('        ctx.strokePath()\n',start)+len('        ctx.strokePath()\n')]
   assert 'toe lines' in toes and source.count(arc_end)==1
   source=source.replace(arc_end,arc_end+toes)
+  # The resting front legs' own colors lie between their two lines on purpose, as in the current renderer.
+  fn='private static func drawIdleFrontLeg'; sign_line='        let sign: CGFloat = isLeft ? -1.0 : 1.0\n'
+  cur_fn=current[current.index(fn):]; prelude=cur_fn[cur_fn.index(sign_line)+len(sign_line):cur_fn.index('        ctx.saveGState()\n')]
+  at=source.index(sign_line,source.index(fn))+len(sign_line); source=source[:at]+prelude+source[at:]
+  box='            let legRect = CGRect(x: bottom.x - 7.5, y: top.y, width: 15.0, height: bottom.y - top.y + 1.0)\n            let legPath = CGPath(roundedRect: legRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)\n            ctx.saveGState()\n            ctx.addPath(legPath)\n'
+  assert 'func between' in prelude and source.count(box)==1
+  source=source.replace(box,'            ctx.saveGState()\n            ctx.addPath(between(downTo: bottom.y + 6))\n')
  (out/(name+'.swift')).write_text(source)
 PY
 swiftc -module-cache-path "$CHECK_DIR/cache" \

@@ -1507,10 +1507,26 @@ private:
     static void drawIdleFrontLeg(Gdiplus::Graphics& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {
         using namespace Gdiplus;
         float sign = isLeft ? -1.0f : 1.0f;
+        // The leg's two lines (drawn last) lean from the shoulder to the paw and aren't centered on it: the leg's own
+        // colors and a look's paint lie between them, with the lines running on straight down into the paw.
+        const float midY = (top.y + bottom.y) * 0.5f;
+        std::vector<PointF> inner, outer;
+        for (int i = 0; i <= 8; ++i) {
+            const float t = i / 8.0f;
+            Pt o = quadPoint({ top.x + sign * 8.5f, top.y }, { top.x + sign * 9.5f, midY }, { bottom.x + sign * 7.5f, bottom.y - 1.0f }, t);
+            Pt n = quadPoint({ top.x - sign * 7.0f, top.y + 4.0f }, { top.x - sign * 6.5f, midY }, { bottom.x - sign * 6.0f, bottom.y - 1.0f }, t);
+            outer.emplace_back(o.x, o.y); inner.emplace_back(n.x, n.y);
+        }
+        auto between = [&](GraphicsPath& path, float downTo) {
+            std::vector<PointF> pts(outer);
+            pts.emplace_back(outer[8].X, downTo); pts.emplace_back(inner[8].X, downTo);
+            pts.insert(pts.end(), inner.rbegin(), inner.rend());
+            path.AddPolygon(pts.data(), (INT)pts.size());
+        };
 
         if (coat == CatCoatTheme::Siamese) {
             GraphicsPath lp;
-            addRoundedRect(lp, bottom.x - 7.5f, top.y, 15.0f, bottom.y - top.y + 1.0f, 6.5f);
+            between(lp, bottom.y + 6.0f);
             float pad = 10.0f;
             float span = std::max(1.0f, (bottom.y + 2.0f) - top.y);
             float total = span + pad * 2.0f;
@@ -1525,7 +1541,7 @@ private:
         if (patterned(coat)) {
             // The arm color (gray or orange) fading in from the chest, then the white sock.
             GraphicsPath lp;
-            addRoundedRect(lp, bottom.x - 7.5f, top.y, 15.0f, bottom.y - top.y + 1.0f, 6.5f);
+            between(lp, bottom.y + 6.0f);
             float pad = 10.0f;
             float span = std::max(1.0f, (bottom.y + 2.0f) - top.y);
             float total = span + pad * 2.0f;
@@ -1536,9 +1552,12 @@ private:
             REAL pos[5] = { 0.0f, (pad + span * 0.05f) / total, (pad + span * 0.42f) / total, (pad + span * 0.7f) / total, 1.0f };
             grad.SetInterpolationColors(cols, pos, 5);
             g.FillPath(&grad, &lp);
+            GraphicsState cs = g.Save();
+            g.SetClip(&lp, CombineModeIntersect);
             SolidBrush cuff(pawColor(coat));
             g.FillRectangle(&cuff, bottom.x-7.5f, bottom.y-13.0f, 15.0f, 13.0f);
             g.FillEllipse(&cuff, bottom.x-7.5f, bottom.y-5.0f, 15.0f, 10.0f);
+            g.Restore(cs);
         }
         Pen p(coat == CatCoatTheme::Siamese ? siameseOutline(158) : creaseColor(coat), 1.45f);
         p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound);
@@ -1561,24 +1580,15 @@ private:
         SolidBrush pawFill(coat == CatCoatTheme::Siamese ? siamesePoint() : (patterned(coat) ? pawColor(coat) : limbColor(coat)));
         g.FillEllipse(&pawFill, pawRect);
         if (painted) {
-            // The paint lies between the leg's two lines: the grid runs from the top of the leg to the bottom of the
-            // paw, across from the inner line (toward the cat's middle) to the outer one, which run on straight down
-            // into the paw.
-            const float midY = (top.y + bottom.y) * 0.5f, tipY = pawRect.GetBottom();
-            std::vector<PointF> inner, outer;
-            for (int i = 0; i <= 8; ++i) {
-                const float t = i / 8.0f;
-                Pt o = quadPoint({ top.x + sign * 8.5f, top.y }, { top.x + sign * 9.5f, midY }, { bottom.x + sign * 7.5f, bottom.y - 1.0f }, t);
-                Pt n = quadPoint({ top.x - sign * 7.0f, top.y + 4.0f }, { top.x - sign * 6.5f, midY }, { bottom.x - sign * 6.0f, bottom.y - 1.0f }, t);
-                outer.emplace_back(o.x, o.y); inner.emplace_back(n.x, n.y);
-            }
-            inner.emplace_back(inner[8].X, tipY); outer.emplace_back(outer[8].X, tipY);
-            std::vector<PointF> edge(outer);
-            edge.insert(edge.end(), inner.rbegin(), inner.rend());
-            look::LimbGrid grid(inner, outer, 0.0f);
+            // The grid runs from the top of the leg to the bottom of the paw, across from the inner line (toward the
+            // cat's middle) to the outer one.
+            const float tipY = pawRect.GetBottom();
+            std::vector<PointF> gridInner(inner), gridOuter(outer);
+            gridInner.emplace_back(inner[8].X, tipY); gridOuter.emplace_back(outer[8].X, tipY);
+            look::LimbGrid grid(gridInner, gridOuter, 0.0f);
             GraphicsState st = g.Save();
             GraphicsPath legPath;
-            legPath.AddPolygon(edge.data(), (INT)edge.size());
+            between(legPath, tipY);
             clipToLimb(g, legPath, pawRect);
             drawingLook->drawBending(g, part, grid);
             g.Restore(st);
