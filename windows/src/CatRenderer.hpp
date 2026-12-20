@@ -1598,7 +1598,7 @@ private:
         auto fadeIn = [&](Color c, const ArmFade& a) {
             std::vector<Color> cols{ withAlpha(c, 0), withAlpha(c, 0) };
             std::vector<REAL> pos{ 0.0f, at(a.start) };
-            if (a.soft) { cols.push_back(withAlpha(c, 230)); pos.push_back(at(a.start + (a.end - a.start) * (0.37f / 0.65f))); }
+            if (a.soft) { cols.push_back(withAlpha(c, c.GetA() * 230 / 255)); pos.push_back(at(a.start + (a.end - a.start) * (0.37f / 0.65f))); }
             cols.push_back(c); pos.push_back(at(a.end));
             layer(cols, pos);
         };

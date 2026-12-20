@@ -1835,7 +1835,7 @@ enum CatRenderer {
         var colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0).cgColor]
         var locations: [CGFloat] = [0, f.start]
         if f.soft {
-            colors.append(color.withAlphaComponent(0.9).cgColor)
+            colors.append(color.withAlphaComponent(color.alphaComponent * 0.9).cgColor)
             locations.append(f.start + (f.end - f.start) * (0.37 / 0.65))
         }
         colors += [color.cgColor, color.cgColor]
