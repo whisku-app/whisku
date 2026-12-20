@@ -1561,14 +1561,24 @@ private:
         SolidBrush pawFill(coat == CatCoatTheme::Siamese ? siamesePoint() : (patterned(coat) ? pawColor(coat) : limbColor(coat)));
         g.FillEllipse(&pawFill, pawRect);
         if (painted) {
-            // The grid runs from the top of the leg to the bottom of the paw, across from the inner edge (toward the
-            // cat's middle) to the outer edge.
-            const float left = bottom.x - 7.5f, right = bottom.x + 7.5f, tipY = pawRect.GetBottom();
-            const float innerX = isLeft ? right : left, outerX = isLeft ? left : right;
-            look::LimbGrid grid({ PointF(innerX, top.y), PointF(innerX, tipY) }, { PointF(outerX, top.y), PointF(outerX, tipY) }, 0.0f);
+            // The paint lies between the leg's two lines: the grid runs from the top of the leg to the bottom of the
+            // paw, across from the inner line (toward the cat's middle) to the outer one, which run on straight down
+            // into the paw.
+            const float midY = (top.y + bottom.y) * 0.5f, tipY = pawRect.GetBottom();
+            std::vector<PointF> inner, outer;
+            for (int i = 0; i <= 8; ++i) {
+                const float t = i / 8.0f;
+                Pt o = quadPoint({ top.x + sign * 8.5f, top.y }, { top.x + sign * 9.5f, midY }, { bottom.x + sign * 7.5f, bottom.y - 1.0f }, t);
+                Pt n = quadPoint({ top.x - sign * 7.0f, top.y + 4.0f }, { top.x - sign * 6.5f, midY }, { bottom.x - sign * 6.0f, bottom.y - 1.0f }, t);
+                outer.emplace_back(o.x, o.y); inner.emplace_back(n.x, n.y);
+            }
+            inner.emplace_back(inner[8].X, tipY); outer.emplace_back(outer[8].X, tipY);
+            std::vector<PointF> edge(outer);
+            edge.insert(edge.end(), inner.rbegin(), inner.rend());
+            look::LimbGrid grid(inner, outer, 0.0f);
             GraphicsState st = g.Save();
             GraphicsPath legPath;
-            addRoundedRect(legPath, left, top.y, 15.0f, bottom.y - top.y + 1.0f, 6.5f);
+            legPath.AddPolygon(edge.data(), (INT)edge.size());
             clipToLimb(g, legPath, pawRect);
             drawingLook->drawBending(g, part, grid);
             g.Restore(st);

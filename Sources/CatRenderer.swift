@@ -1810,16 +1810,26 @@ enum CatRenderer {
         ctx.setFillColor(pawFill.cgColor)
         ctx.fillEllipse(in: pawRect)
 
-        // A look's paint on the sitting leg (its fur side): the grid runs from the top of the leg to the bottom of
-        // the paw, across from the inner edge (toward the cat's middle) to the outer edge.
+        // A look's paint on the sitting leg (its fur side) lies between the leg's two lines (drawn next): the grid
+        // runs from the top of the leg to the bottom of the paw, across from the inner line (toward the cat's middle)
+        // to the outer one, which run on straight down into the paw.
         let part: LookPart = isLeft ? .leftArmFront : .rightArmFront
         if let look = drawingLook, look.has(part) {
-            let legRect = CGRect(x: bottom.x - 7.5, y: top.y, width: 15.0, height: bottom.y - top.y + 1.0)
-            let innerX = isLeft ? legRect.maxX : legRect.minX, outerX = isLeft ? legRect.minX : legRect.maxX
-            let grid = LimbGrid(inner: [CGPoint(x: innerX, y: top.y), CGPoint(x: innerX, y: pawRect.maxY)],
-                                outer: [CGPoint(x: outerX, y: top.y), CGPoint(x: outerX, y: pawRect.maxY)], tipLength: 0)
+            let midY = (top.y + bottom.y) / 2
+            var inner: [CGPoint] = [], outer: [CGPoint] = []
+            for i in 0...8 {
+                let t = CGFloat(i) / 8
+                outer.append(quadPoint(CGPoint(x: top.x + sign * 8.5, y: top.y), CGPoint(x: top.x + sign * 9.5, y: midY),
+                                       CGPoint(x: bottom.x + sign * 7.5, y: bottom.y - 1), t: t))
+                inner.append(quadPoint(CGPoint(x: top.x - sign * 7.0, y: top.y + 4), CGPoint(x: top.x - sign * 6.5, y: midY),
+                                       CGPoint(x: bottom.x - sign * 6.0, y: bottom.y - 1), t: t))
+            }
+            inner.append(CGPoint(x: inner[8].x, y: pawRect.maxY)); outer.append(CGPoint(x: outer[8].x, y: pawRect.maxY))
+            let grid = LimbGrid(inner: inner, outer: outer, tipLength: 0)
+            let edge = CGMutablePath()
+            edge.addLines(between: outer + inner.reversed()); edge.closeSubpath()
             ctx.saveGState()
-            clipToLimb(ctx, outline: CGPath(roundedRect: legRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil), paw: pawRect)
+            clipToLimb(ctx, outline: edge, paw: pawRect)
             look.drawBending(part, in: ctx, grid: grid)
             ctx.restoreGState()
         }
