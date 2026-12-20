@@ -37,6 +37,8 @@ def artwork(silver):
             ((-100,10),(32,36),(-32,36)),((-100,-100),(-100,-15),(-100,-70))],SILVER)
     else:
         shape(m,False,(51,-73),[((29,-38),(23,-76),(21,-59)),((47,4),(35,-16),(20,4))],GINGER)
+        # Its outer edge runs on past the body's side (the silhouette clips it), so no white shows between it and the outline.
+        m[-1][4].extend([(60,4),(60,-73)])
         ellipse(m,False,(-59,-65,28,51),GINGER)
         # Skull-attached orange volume: its edges lie beyond the clipped cat silhouette.
         # The curved nape stays orange when the facial markings turn away.
