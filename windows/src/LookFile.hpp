@@ -4,6 +4,7 @@
 // Plain C++17 (no Windows headers), so it can also be compiled and tested on a Mac.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -152,11 +153,10 @@ inline std::string number(double x) {
 /// A coordinate in hundredths of a grid unit, rounded half away from zero.
 inline int64_t centi(double x) { return (int64_t)std::round(x * 100); }
 
-/// How many pieces a segment is drawn with: each at most 3 cat units long, at least 1.
-inline int64_t pieces(int64_t du, int64_t dv, RestSize size) {
+/// How many pieces a segment is drawn with: each at most 3 cat units long (`step`, in 1/10,000 cat units), at least 1.
+inline int64_t pieces(int64_t du, int64_t dv, RestSize size, int64_t step = 30000) {
     const int64_t a = du * size.u, b = dv * size.v;      // 1/10,000 cat units
     const int64_t d = a * a + b * b;
-    const int64_t step = 30000;                          // 3 cat units
     int64_t k = (int64_t)std::ceil(std::sqrt((double)d) / (double)step);
     if (k < 1) k = 1;
     while (step * k * step * k < d) ++k;
@@ -167,32 +167,77 @@ inline int64_t pieces(int64_t du, int64_t dv, RestSize size) {
 /// Legs and the tail bend, and head paint wraps around the head: every edge is drawn in short pieces.
 inline bool cutsEveryEdge(Part p) { return kind(p) == Kind::Bending || p == Part::Head; }
 
+/// A head grid point on the head ball, head-local (the same ball as LookPaint.hpp's HeadBall, in double precision so every
+/// checker counts alike): an egg 47.5 to each side, 40 up, 30 down, 29.6 deep; u round it ±100°, v from 75° up to under the chin.
+inline void headBallPoint(double u, double v, double out[3]) {
+    const double pi = 3.141592653589793;
+    u = std::min(100.0, std::max(0.0, u)); v = std::min(100.0, std::max(0.0, v));
+    const double th = (u / 100 - 0.5) * 2 * 100.0 * pi / 180, ph = (-75.0 + v / 100 * (90.0 - -75.0)) * pi / 180;
+    out[0] = 47.5 * std::sin(th) * std::cos(ph); out[1] = (ph < 0 ? 40.0 : 30.0) * std::sin(ph); out[2] = 29.6 * std::cos(th) * std::cos(ph);
+}
+
+/// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 3 cat
+/// units, at least 1 (the flat map is stretched near the top of the head, so it would cut more than needed there). Every
+/// checker measures it the same way: the edge in 1-unit steps of the flat map (as `pieces` cuts), the straight distances
+/// between their ends on the ball added up.
+inline int64_t headPieces(const Point& p, const Point& q) {
+    const int64_t pu = centi(p.u), pv = centi(p.v), qu = centi(q.u), qv = centi(q.v);
+    const int64_t m = pieces(qu - pu, qv - pv, restSize(Part::Head), 10000);
+    double len = 0, a[3], b[3];
+    headBallPoint((double)pu / 100, (double)pv / 100, a);
+    for (int64_t j = 1; j <= m; ++j) {
+        headBallPoint(((double)pu + (double)(qu - pu) * (double)j / (double)m) / 100,
+                      ((double)pv + (double)(qv - pv) * (double)j / (double)m) / 100, b);
+        const double dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        len += std::sqrt(dx * dx + dy * dy + dz * dz);
+        a[0] = b[0]; a[1] = b[1]; a[2] = b[2];
+    }
+    return std::max<int64_t>(1, (int64_t)std::ceil(len / 3 - 1e-9));
+}
+
+/// Whether a fill paints a whole part: on the head, a leg or the tail, a four-cornered rectangle (no holes) that covers
+/// the part's whole 0–100 grid. It's drawn as one fill of the part's own outline (on the head, where head paint shows),
+/// so it counts as its 4 points.
+inline bool wholeFill(const Shape& shape, Part part) {
+    if (shape.stroke || !cutsEveryEdge(part) || !shape.holes.empty() || shape.points.size() != 4) return false;
+    std::vector<int64_t> us, vs;
+    std::vector<std::pair<int64_t, int64_t>> corners;
+    for (const auto& q : shape.points) { us.push_back(centi(q.u)); vs.push_back(centi(q.v)); corners.push_back({ centi(q.u), centi(q.v) }); }
+    auto unique = [](std::vector<int64_t> x) { std::sort(x.begin(), x.end()); x.erase(std::unique(x.begin(), x.end()), x.end()); return x; };
+    std::sort(corners.begin(), corners.end());
+    const bool distinct = std::unique(corners.begin(), corners.end()) == corners.end();
+    const auto u = unique(us), v = unique(vs);
+    return distinct && u.size() == 2 && v.size() == 2 && u[0] <= 0 && u[1] >= 10000 && v[0] <= 0 && v[1] >= 10000;
+}
+
 /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the head, legs and the tail are
-/// split into pieces of at most 3 cat units; straight edges of fills on the belly, back and ears stay one piece (a
-/// stroke costs by its length, a fill doesn't).
-inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size) {
+/// split into pieces of at most 3 cat units (on the head, by its length on the ball); straight edges of fills on the
+/// belly, back and ears stay one piece (a stroke costs by its length, a fill doesn't).
+inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size, bool head = false) {
     const size_t n = ring.size();
     if (!split || n < 2) return n;
     int64_t total = 0;
     for (size_t i = 0; i < (closed ? n : n - 1); ++i) {
         const Point& p = ring[i];
         const Point& q = ring[(i + 1) % n];
-        total += pieces(centi(q.u) - centi(p.u), centi(q.v) - centi(p.v), size);
+        total += head ? headPieces(p, q) : pieces(centi(q.u) - centi(p.u), centi(q.v) - centi(p.v), size);
     }
     return (size_t)total + (closed ? 0 : 1);
 }
 
 inline size_t drawnPoints(const Shape& shape, Part part) {
+    if (wholeFill(shape, part)) return 4;
     const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
-    size_t n = drawnPoints(shape.points, !shape.stroke, split, restSize(part));
-    for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part));
+    const bool head = part == Part::Head;
+    size_t n = drawnPoints(shape.points, !shape.stroke, split, restSize(part), head);
+    for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part), head);
     return n;
 }
 
 /// The points a ring or line is drawn with: smooth curves (uniform Catmull-Rom) and, where `split`, straight edges
 /// are cut into `pieces` pieces each; other straight edges keep their points. The count is always `drawnPoints`.
 /// (Sources/LookPaint.swift's flatten does exactly the same.)
-inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, bool smooth, bool split, RestSize size) {
+inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, bool smooth, bool split, RestSize size, bool head = false) {
     const long n = (long)ring.size();
     if (!split || n < 2) return ring;
     auto at = [&](long i) -> const Point& {
@@ -201,7 +246,7 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
     std::vector<Point> out;
     for (long i = 0; i < (closed ? n : n - 1); ++i) {
         const Point &p0 = at(i - 1), &p1 = at(i), &p2 = at(i + 1), &p3 = at(i + 2);
-        const int64_t k = pieces(centi(p2.u) - centi(p1.u), centi(p2.v) - centi(p1.v), size);
+        const int64_t k = head ? headPieces(p1, p2) : pieces(centi(p2.u) - centi(p1.u), centi(p2.v) - centi(p1.v), size);
         for (int64_t j = 0; j < k; ++j) {
             const double t = (double)j / (double)k;
             if (smooth) {
@@ -223,8 +268,9 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
 inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part) {
     const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
     std::vector<std::vector<Point>> rings;
-    rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part)));
-    for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part)));
+    const bool head = part == Part::Head;
+    rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part), head));
+    for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part), head));
     return rings;
 }
 

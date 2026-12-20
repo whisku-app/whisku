@@ -1,1 +1,1 @@
-{"whiskuLook":1,"name":"Test","base":"black","parts":{"head":[{"stroke":"#000000","width":12,"smooth":false,"points":[[-50,-50],[150,150]]}]}}
+{"whiskuLook":1,"name":"Test","base":"black","parts":{"head":[{"stroke":"#000000","width":12,"smooth":false,"points":[[0,20],[100,20],[0,50],[100,50]]}]}}

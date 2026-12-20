@@ -124,7 +124,12 @@ limit, but each one costs a little drawing time (more on Windows).
   holes included, added up.
 - **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on the head, a
   leg or the tail are cut into pieces of at most 3 cat units (those bend or wrap around the head), so a long edge
-  counts as several points. Straight edges of filled shapes on the belly, back and ears count once.
+  counts as several points. On the head, an edge is measured by its true length on the head ball (the flat map is
+  stretched near the top of the head, like a world map near the poles); past the map's edges it counts almost nothing.
+  Straight edges of filled shapes on the belly, back and ears count once.
+- **A whole part:** on the head, a leg or the tail, a fill that's a four-cornered rectangle (no holes) covering the
+  part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head: wherever head paint can show)
+  and counts as its 4 points. A head colored all over this way (with other paint on top) is cheap.
 - **Strokes count 6 times:** lines are much slower to draw than filled shapes, so each drawn point of a stroke counts
   as 6. For stripes, a thin filled shape is cheaper than a stroke.
 - A file over a limit (drawn points or area) is refused, with every problem listed. `--look-check` prints each part's
@@ -141,10 +146,15 @@ Every checker counts the same way, with whole numbers:
    ears 28 × 45, legs 60 × 16 (u runs along the leg), tail 70 × 11 (u runs along the tail).
 3. A segment from point p to point q with `du = c(q.u) − c(p.u)` and `dv = c(q.v) − c(p.v)` is drawn with `k`
    pieces: the smallest `k ≥ 1` with `(30000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.
+   On the head, instead: take `m`, the same count with 10000 in place of 30000 (1-unit steps); the points
+   `(c(p.u) + du × j / m) / 100`, `(c(p.v) + dv × j / m) / 100` for `j` = 0 … m; each moved onto the head ball (the egg
+   above: `θ = (u/100 − 0.5) × 200°`, `φ = −75° + v/100 × 165°`, both first held to 0–100, then
+   `(47.5 sin θ cos φ, r sin φ, 29.6 cos θ cos φ)` with `r` = 40 when `φ < 0`, else 30); `L` = the sum of the straight
+   distances between neighbors; `k = max(1, ⌈L / 3 − 10⁻⁹⌉)`.
 4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
    first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges of fills, `"smooth":
-   false`, on the belly, back and ears), a ring counts its own points. A shape's drawn points are those of all its rings; a stroke's
-   count 6 times toward the part's limit.
+   false`, on the belly, back and ears), a ring counts its own points. A whole-part fill (above) counts 4. A shape's
+   drawn points are those of all its rings; a stroke's count 6 times toward the part's limit.
 5. The area of a ring is half of `|Σ (c(pᵢ.u) × c(pᵢ₊₁.v) − c(pᵢ₊₁.u) × c(pᵢ.v))|`, in 1/10,000 grid units²; strokes
    have no area.
 

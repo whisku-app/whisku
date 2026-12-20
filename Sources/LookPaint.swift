@@ -19,6 +19,7 @@ final class LookPaint {
         var path: CGPath?          // belly, back and ears: the whole piece, in the part's rest cat units
         var ball: [[HeadBall.Point]] = []   // the head: every point on the head ball, head-local
         var ballEnds: [(own0: Bool, own1: Bool)] = []   // head lines: whether each piece's ends are the line's own
+        var whole = false          // the whole part: one fill of the part's own outline (LookCheck.wholeFill)
     }
 
     let look: Look
@@ -53,11 +54,22 @@ final class LookPaint {
             var list: [Piece] = []
             var clip = false
             for shape in shapes {
+                if LookCheck.wholeFill(shape, in: part) {
+                    // The whole part: drawn as one fill of the part's own outline (on the head, where head paint shows).
+                    // Its 4 corners are all it keeps; the caller's clip (legs, tail) or the head's cover gives the outline.
+                    var piece = Piece(rings: [shape.points.map { CGPoint(x: $0.u, y: $0.v) }], isStroke: false, width: 0,
+                                      color: LookPaint.cgColor(shape.color), path: nil)
+                    piece.whole = true
+                    if part.kind == .bending { clip = true }
+                    list.append(piece)
+                    continue
+                }
                 let isFill = shape.paint == .fill
                 let split = shape.smooth || part.cutsEveryEdge || !isFill   // as LookCheck.drawnPoints counts
-                var rings = [LookPaint.flatten(shape.points, closed: isFill, smooth: shape.smooth, split: split, size: part.restSize)]
+                let head = part == .head
+                var rings = [LookPaint.flatten(shape.points, closed: isFill, smooth: shape.smooth, split: split, size: part.restSize, head: head)]
                 for hole in shape.holes {
-                    rings.append(LookPaint.flatten(hole, closed: true, smooth: shape.smooth, split: split, size: part.restSize))
+                    rings.append(LookPaint.flatten(hole, closed: true, smooth: shape.smooth, split: split, size: part.restSize, head: head))
                 }
                 var width: CGFloat = 0
                 if case .stroke(let w) = shape.paint { width = CGFloat(w); clip = true }
@@ -111,15 +123,15 @@ final class LookPaint {
     /// The points a ring or line is drawn with: smooth curves (uniform Catmull-Rom) and, where `split`, straight
     /// edges are cut into `LookCheck.pieces` pieces each; other straight edges keep their points. The count is always
     /// `LookCheck.drawnPoints`.
-    static func flatten(_ ring: [LookPoint], closed: Bool, smooth: Bool, split: Bool, size: (u: Int64, v: Int64)) -> [LookPoint] {
+    static func flatten(_ ring: [LookPoint], closed: Bool, smooth: Bool, split: Bool, size: (u: Int64, v: Int64), head: Bool = false) -> [LookPoint] {
         let n = ring.count
         guard split, n >= 2 else { return ring }
         func at(_ i: Int) -> LookPoint { closed ? ring[(i % n + n) % n] : ring[max(0, min(n - 1, i))] }
         var out: [LookPoint] = []
         for i in 0..<(closed ? n : n - 1) {
             let p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2)
-            let k = Int(LookCheck.pieces(LookCheck.centi(p2.u) - LookCheck.centi(p1.u),
-                                         LookCheck.centi(p2.v) - LookCheck.centi(p1.v), size))
+            let k = Int(head ? LookCheck.headPieces(p1, p2)
+                             : LookCheck.pieces(LookCheck.centi(p2.u) - LookCheck.centi(p1.u), LookCheck.centi(p2.v) - LookCheck.centi(p1.v), size))
             for j in 0..<k {
                 let t = Double(j) / Double(k)
                 if smooth {
@@ -261,12 +273,23 @@ final class LookPaint {
 
     /// The head paint on the head ball, turned as the head is this frame (yaw and pitch as for the eyes), tilted and
     /// moved to the head center. Paint turned behind the ball is cut off along its edge.
-    func drawHead(in ctx: CGContext, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat) {
+    /// `cover`: the head's cover (headCover) if the caller has built it this frame already.
+    func drawHead(in ctx: CGContext, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat, cover: CGPath? = nil) {
         guard let list = pieces[.head] else { return }
         let view = HeadBall.View(yaw: yaw, pitch: pitch)
         let c = cos(tilt), s = sin(tilt)
         func place(_ p: CGPoint) -> CGPoint { CGPoint(x: center.x + p.x * c - p.y * s, y: center.y + p.x * s + p.y * c) }
+        // A whole-head fill: the head's paint is drawn as one group, cut once to where head paint shows, so no hairline
+        // is left where the paint meets that edge.
+        let whole = list.contains { $0.whole }
+        if whole {
+            ctx.saveGState()
+            ctx.addPath(cover ?? LookPaint.headCover(center: center, yaw: yaw, pitch: pitch, tilt: tilt)); ctx.clip()
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
+        defer { if whole { ctx.endTransparencyLayer(); ctx.restoreGState() } }
         for piece in list {
+            if piece.whole { ctx.setFillColor(piece.color); ctx.fill(ctx.boundingBoxOfClipPath); continue }
             let path = CGMutablePath()
             if !piece.isStroke {
                 for ring in piece.ball {
@@ -320,6 +343,7 @@ final class LookPaint {
     func drawMapped(_ part: LookPart, in ctx: CGContext, map: (CGPoint) -> CGPoint) {
         guard let list = pieces[part] else { return }
         for piece in list {
+            if piece.whole { ctx.setFillColor(piece.color); ctx.fill(ctx.boundingBoxOfClipPath); continue }   // inside the caller's clip
             let path = CGMutablePath()
             for ring in piece.rings {
                 path.addLines(between: ring.map(map))

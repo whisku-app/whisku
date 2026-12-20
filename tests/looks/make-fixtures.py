@@ -33,30 +33,63 @@ def centi(x):
     return int(r) * (1 if x >= 0 else -1)
 
 
-def pieces(du, dv, size):
+def pieces(du, dv, size, step=30000):
     d = (du * size[0]) ** 2 + (dv * size[1]) ** 2
     k = 1
-    while (30000 * k) ** 2 < d:
+    while (step * k) ** 2 < d:
         k += 1
     return k
 
 
-def ring_points(ring, closed, split, size):
+def head_ball_point(u, v):
+    # The head ball (docs/look-format.md): 47.5 to each side, 40 up, 30 down, 29.6 deep; u round it ±100°, v from 75° up.
+    u = min(100.0, max(0.0, u)); v = min(100.0, max(0.0, v))
+    th = (u / 100 - 0.5) * 2 * 100 * math.pi / 180
+    ph = (-75 + v / 100 * (90 - -75)) * math.pi / 180
+    return (47.5 * math.sin(th) * math.cos(ph), (40 if ph < 0 else 30) * math.sin(ph), 29.6 * math.cos(th) * math.cos(ph))
+
+
+def head_pieces(p, q):
+    # A head edge: its length on the ball, from 1-unit steps of the flat map; pieces of at most 3 cat units.
+    pu, pv, qu, qv = centi(p[0]), centi(p[1]), centi(q[0]), centi(q[1])
+    m = pieces(qu - pu, qv - pv, rest("head"), 10000)
+    length, a = 0.0, head_ball_point(pu / 100, pv / 100)
+    for j in range(1, m + 1):
+        b = head_ball_point((pu + (qu - pu) * j / m) / 100, (pv + (qv - pv) * j / m) / 100)
+        length += math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2)
+        a = b
+    return max(1, math.ceil(length / 3 - 1e-9))
+
+
+def whole_fill(shape, part):
+    # On the head, a leg or the tail: a 4-cornered rectangle (no holes) covering the whole 0–100 grid counts 4.
+    if "fill" not in shape or part in SURFACE and part != "head" or part in EAR or shape.get("holes") or len(shape["points"]) != 4:
+        return False
+    us = sorted({centi(p[0]) for p in shape["points"]}); vs = sorted({centi(p[1]) for p in shape["points"]})
+    corners = {(centi(p[0]), centi(p[1])) for p in shape["points"]}
+    return len(us) == 2 and len(vs) == 2 and len(corners) == 4 and us[0] <= 0 and us[1] >= 10000 and vs[0] <= 0 and vs[1] >= 10000
+
+
+def ring_points(ring, closed, split, size, head=False):
     n = len(ring)
     if not split or n < 2:
         return n
-    total = sum(pieces(centi(ring[(i + 1) % n][0]) - centi(ring[i][0]),
-                       centi(ring[(i + 1) % n][1]) - centi(ring[i][1]), size)
+    total = sum(head_pieces(ring[i], ring[(i + 1) % n]) if head else
+                pieces(centi(ring[(i + 1) % n][0]) - centi(ring[i][0]), centi(ring[(i + 1) % n][1]) - centi(ring[i][1]), size)
                 for i in range(n if closed else n - 1))
     return total + (0 if closed else 1)
 
 
 def drawn(shape, part):
-    # Head paint wraps around the head, so its edges are cut like a leg's; belly, back and ears keep straight edges whole.
+    # Head paint wraps around the head, so its edges are cut like a leg's (by their length on the head ball); belly,
+    # back and ears keep straight edges whole. A whole-part fill counts its 4 points.
+    if whole_fill(shape, part):
+        return 4
     split = shape.get("smooth", True) or part == "head" or (part not in SURFACE and part not in EAR) or "stroke" in shape
     fill = "fill" in shape
-    return (ring_points(shape["points"], fill, split, rest(part))
-            + sum(ring_points(h, True, split, rest(part)) for h in shape.get("holes", [])))
+    head = part == "head"
+    return (ring_points(shape["points"], fill, split, rest(part), head)
+            + sum(ring_points(h, True, split, rest(part), head) for h in shape.get("holes", [])))
 
 
 STROKE_WEIGHT = 6   # a stroke's drawn points count 6 times toward the part's limit
@@ -201,10 +234,13 @@ TINY_PENTA = {"fill": "#000000", "smooth": False, "points": [[1, 1], [2, 1], [2.
 
 
 def bending_fills(part, target, max_shapes=3):
-    """Straight fills drawn with exactly `target` points where every edge is cut (legs, the tail, the head)."""
-    shapes, left, v = [], target, -40
-    while left > cost(rect(-50, 150, v, v + 20), part):
-        shapes.append(rect(-50, 150, v, v + 20))
+    """Straight fills drawn with exactly `target` points where every edge is cut (legs, the tail, the head). On the head
+    they stay inside the map (edges past it count almost nothing: they're measured on the head ball)."""
+    head = part == "head"
+    u0, u1 = (0, 100) if head else (-50, 150)
+    shapes, left, v = [], target, (10 if head else -40)
+    while left - cost(rect(u0, u1, v, v + 20), part) >= (12 if head else 1):   # the head: room left to fine-tune
+        shapes.append(rect(u0, u1, v, v + 20))
         left -= cost(shapes[-1], part)
         v += 25
     for extra in ([], [TINY_TRI], [TINY_QUAD], [TINY_PENTA]):
@@ -212,7 +248,7 @@ def bending_fills(part, target, max_shapes=3):
         if need == 0:
             return shapes + extra
         for c in range(1, 20001):
-            r = rect(-50, -50 + c / 100, v, v + 20)
+            r = rect(u0, u0 + c / 100, v, v + 20)
             if cost(r, part) == need:
                 out = shapes + [r] + extra
                 assert len(out) <= max_shapes, (part, target)
@@ -358,6 +394,15 @@ add("bad-several.whiskulook", "bad", "color,number,width,name", js({
 add("ok-many-shapes-head.whiskulook", "ok", "-", js(head(*[FILL] * 7)))
 add("ok-many-shapes-ear.whiskulook", "ok", "-", js(look(parts={"rightEar": [FILL] * 4})))
 add("ok-many-shapes-leg.whiskulook", "ok", "-", js(look(parts={"leftHindBack": [FILL] * 4})))
+# A fill covering a whole part (the head, a leg, the tail: a 4-cornered rectangle round the 0–100 grid) counts its 4
+# points; head edges count by their length on the head ball (a thin stripe near the top of the head counts less than on
+# the stretched flat map). A rectangle a little short of the grid is counted edge by edge.
+check_part("head", [rect(0, 100, 0, 100)], 4)
+check_part("leftArmFront", [rect(-5, 105, -15, 115)], 4)
+add("ok-whole-part.whiskulook", "ok", "-", js(look(parts={
+    "head": [rect(0, 100, 0, 100), rect(10, 90, 2, 6)], "leftArmFront": [rect(-5, 105, -15, 115)], "tail": [rect(0, 100, 0, 100)]})))
+assert cost(rect(0, 100, 0, 90), "head") > 4
+add("ok-whole-part-not.whiskulook", "ok", "-", js(look(parts={"head": [rect(0, 100, 0, 90)], "tail": [rect(0, 99, 0, 100)]})))
 
 b300 = [poly(50, r=5) for _ in range(6)]   # straight edges are not cut on the belly: 6 × 50
 check_part("belly", b300, 300)
@@ -404,10 +449,10 @@ add("ok-stroke-weight-ear-40.whiskulook", "ok", "-", js(look(parts={"rightEar": 
 sh = [stroke_drawn("rightEar", 6), TINY_PENTA]  # 36 + 5
 check_part("rightEar", sh, 41)
 add("bad-limit-points-stroke-ear.whiskulook", "bad", "limit-points", js(look(parts={"rightEar": sh})))
-# A straight stroke on the head counts by its length too (strokes cost by length x width): corner to corner
-# is 128 drawn points, 768 with the stroke weight.
-long_line = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[-50, -50], [150, 150]]}
-assert cost(long_line, "head") == 768, cost(long_line, "head")
+# A straight stroke on the head counts by its length too, measured on the head ball (past the map it counts almost
+# nothing): a zigzag across the face is well over the limit with the stroke weight.
+long_line = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[0, 20], [100, 20], [0, 50], [100, 50]]}
+assert cost(long_line, "head") > 300, cost(long_line, "head")
 add("bad-limit-points-stroke-straight-head.whiskulook", "bad", "limit-points", js(head(long_line)))
 sh = [{"stroke": "#000000", "width": 2, "points": [[20, 20], [40, 30], [60, 20]]}]   # smooth stroke on the tail
 add("ok-stroke-smooth-tail.whiskulook", "ok" if cost(sh[0], "tail") <= 100 else "bad", "-", js(look(parts={"tail": sh})))

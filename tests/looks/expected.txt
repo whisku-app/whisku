@@ -92,6 +92,8 @@ bad-several.whiskulook bad color,number,width,name
 ok-many-shapes-head.whiskulook ok -
 ok-many-shapes-ear.whiskulook ok -
 ok-many-shapes-leg.whiskulook ok -
+ok-whole-part.whiskulook ok -
+ok-whole-part-not.whiskulook ok -
 ok-points-belly-300.whiskulook ok -
 bad-limit-points-belly.whiskulook bad limit-points
 ok-points-head-300.whiskulook ok -

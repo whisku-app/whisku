@@ -261,6 +261,7 @@ public:
         mutable std::unique_ptr<Gdiplus::Pen> pen;
         std::vector<std::vector<HeadBall::Point>> ball;     // the head: every point on the head ball, head-local
         std::vector<std::pair<bool, bool>> ballEnds;         // head lines: whether each piece's ends are the line's own
+        bool whole = false;                                  // the whole part: one fill of the part's own outline (wholeFill)
     };
 
     /// A base cat's own colors where it has some besides its coat's: Blank is the black cat in white, with gray
@@ -290,6 +291,17 @@ public:
                 piece.stroke = shape.stroke;
                 piece.width = (float)shape.width;
                 piece.color = Gdiplus::Color(shape.color.a, shape.color.r, shape.color.g, shape.color.b);
+                if (wholeFill(shape, part)) {
+                    // The whole part: drawn as one fill of the part's own outline (on the head, where head paint shows).
+                    // Its 4 corners are all it keeps; the caller's clip (legs, tail) or the head's cover gives the outline.
+                    piece.whole = true;
+                    std::vector<Gdiplus::PointF> corners;
+                    for (const auto& q : shape.points) corners.emplace_back((float)q.u, (float)q.v);
+                    piece.rings.push_back(std::move(corners));
+                    if (kind(part) == Kind::Bending) clip = true;
+                    list.push_back(std::move(piece));
+                    continue;
+                }
                 if (shape.stroke) clip = true;
                 const double uMax = part == Part::Tail ? 90 : 70;   // see Sources/LookPaint.swift
                 for (const auto& ring : flattenShape(shape, part)) {
@@ -491,6 +503,11 @@ public:
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
         for (const auto& piece : it->second) {
+            if (piece.whole) {   // inside the caller's clip
+                Gdiplus::SolidBrush brush(piece.color);
+                g.FillRectangle(&brush, -1000.0f, -1000.0f, 3000.0f, 3000.0f);
+                continue;
+            }
             std::vector<std::vector<Gdiplus::PointF>> rings;
             for (const auto& ring : piece.rings) {
                 std::vector<Gdiplus::PointF> pts;
@@ -503,13 +520,30 @@ public:
     }
 
     /// The head paint on the head ball, turned as the head is this frame, tilted and moved to the head center.
-    void drawHead(Gdiplus::Graphics& g, Gdiplus::PointF center, float yaw, float pitch, float tilt) const {
+    /// `cover`: the head's cover (headCover) if the caller has built it this frame already.
+    void drawHead(Gdiplus::Graphics& g, Gdiplus::PointF center, float yaw, float pitch, float tilt, const Gdiplus::GraphicsPath* cover = nullptr) const {
         auto it = pieces_.find(Part::Head);
         if (it == pieces_.end()) return;
         const HeadBall::View view(yaw, pitch);
         const float c = std::cos(tilt), s = std::sin(tilt);
         auto place = [&](Gdiplus::PointF q) { return Gdiplus::PointF(center.X + q.X * c - q.Y * s, center.Y + q.X * s + q.Y * c); };
+        // A whole-head fill: the head's paint is clipped to where head paint shows (GDI+ clips have hard edges, so no
+        // hairline is left where the paint meets that edge).
+        bool whole = false;
+        for (const auto& piece : it->second) whole = whole || piece.whole;
+        Gdiplus::GraphicsState state = 0;
+        if (whole) {
+            state = g.Save();
+            Gdiplus::GraphicsPath own;
+            if (!cover) headCover(own, center, yaw, pitch, tilt);
+            g.SetClip(cover ? cover : &own, Gdiplus::CombineModeIntersect);
+        }
         for (const auto& piece : it->second) {
+            if (piece.whole) {
+                Gdiplus::SolidBrush brush(piece.color);
+                g.FillRectangle(&brush, center.X - 200.0f, center.Y - 200.0f, 400.0f, 400.0f);
+                continue;
+            }
             std::vector<std::vector<Gdiplus::PointF>> rings;
             if (!piece.stroke) {
                 for (const auto& ring : piece.ball) {
@@ -553,6 +587,7 @@ public:
                 g.FillRegion(&brush, &area);
             }
         }
+        if (whole) g.Restore(state);
     }
 
     /// Where the head can show paint this frame (canvas points): belly paint goes round it, as the head covers the body.
