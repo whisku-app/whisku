@@ -1585,27 +1585,39 @@ private:
         const float d = std::hypot(to.x - from.x, to.y - from.y);
         const float ux = d > 1.0f ? (to.x - from.x) / d : 0.0f, uy = d > 1.0f ? (to.y - from.y) / d : 1.0f;
         const float len = std::max(1.0f, d), pad = 30.0f, total = len + 2.0f * pad;
+        // A plain cat (no pattern, not the Siamese, opaque fur, no paint on its belly): the chest layer is the fur over
+        // the same fur, so a plain fill draws the same picture without a gradient (GDI+ gradients aren't cheap).
+        const Color chest = chestColor(coat);
+        if (!patterned(coat) && coat != CatCoatTheme::Siamese && chest.GetA() == 255 && !(drawingLook && drawingLook->has(look::Part::Belly))) {
+            SolidBrush plain(chest);
+            g.FillPath(&plain, &path);
+            return;
+        }
         auto at = [&](float share) { return (REAL)((pad + share * len) / total); };
-        auto layer = [&](std::vector<Color> cols, std::vector<REAL> pos) {
-            const Color last = cols.back();
-            cols.push_back(last); pos.push_back(1.0f);
+        // At most 5 stops and the closing one; fixed arrays, nothing allocated per frame.
+        Color cols[6]; REAL pos[6]; int n = 0;
+        auto stop = [&](Color c, REAL p) { cols[n] = c; pos[n] = p; ++n; };
+        auto layer = [&] {
+            stop(cols[n - 1], 1.0f);
             LinearGradientBrush brush(PointF(from.x - ux * pad, from.y - uy * pad), PointF(from.x + ux * (len + pad), from.y + uy * (len + pad)),
-                                      cols.front(), cols.back());
+                                      cols[0], cols[n - 1]);
             brush.SetWrapMode(WrapModeTileFlipXY);
-            brush.SetInterpolationColors(cols.data(), pos.data(), (INT)cols.size());
+            brush.SetInterpolationColors(cols, pos, n);
             g.FillPath(&brush, &path);
+            n = 0;
         };
         auto fadeIn = [&](Color c, const ArmFade& a) {
-            std::vector<Color> cols{ withAlpha(c, 0), withAlpha(c, 0) };
-            std::vector<REAL> pos{ 0.0f, at(a.start) };
-            if (a.soft) { cols.push_back(withAlpha(c, c.GetA() * 230 / 255)); pos.push_back(at(a.start + (a.end - a.start) * (0.37f / 0.65f))); }
-            cols.push_back(c); pos.push_back(at(a.end));
-            layer(cols, pos);
+            stop(withAlpha(c, 0), 0.0f); stop(withAlpha(c, 0), at(a.start));
+            if (a.soft) stop(withAlpha(c, c.GetA() * 230 / 255), at(a.start + (a.end - a.start) * (0.37f / 0.65f)));
+            stop(c, at(a.end));
+            layer();
         };
-        fadeIn(chestColor(coat), f.chest);
+        fadeIn(chest, f.chest);
         if (patterned(coat)) fadeIn(limbColor(coat), f.coat);
-        else if (coat == CatCoatTheme::Siamese)
-            layer({ siameseMocha(0), siameseMocha(0), siameseMocha(), siamesePoint() }, { 0.0f, at(f.siameseStart), at(f.siameseEnd), at(1.0f) });
+        else if (coat == CatCoatTheme::Siamese) {
+            stop(siameseMocha(0), 0.0f); stop(siameseMocha(0), at(f.siameseStart)); stop(siameseMocha(), at(f.siameseEnd)); stop(siamesePoint(), at(1.0f));
+            layer();
+        }
     }
 
     static void drawIdleFrontLeg(Gdiplus::Graphics& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {

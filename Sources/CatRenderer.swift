@@ -1831,16 +1831,35 @@ enum CatRenderer {
                                                   coat: ArmFade(start: 0.06, end: 0.47, soft: true), siamese: (0.05, 0.52))
     private static let movingArmFades = ArmFades(chest: ArmFade(start: 0, end: 0.20, soft: false),
                                                  coat: ArmFade(start: 0, end: 0.35, soft: false), siamese: (0.16, 0.49))
+    /// The arms' gradients depend only on their colors and fades, not on an arm's points: each is made once and kept
+    /// (making them for every arm on every frame cost every cat about 0.08 ms a frame). A handful per cat; emptied if
+    /// it ever grows (a look's colors changing as it's edited).
+    private struct ArmGradientKey: Hashable {
+        let space: Int, components: [CGFloat], start: CGFloat, end: CGFloat, soft: Bool
+    }
+    private static var armGradients: [ArmGradientKey: CGGradient] = [:]
+    private static func armGradient(_ key: ArmGradientKey, _ make: () -> CGGradient?) -> CGGradient? {
+        if let gradient = armGradients[key] { return gradient }
+        guard let gradient = make() else { return nil }
+        if armGradients.count >= 32 { armGradients.removeAll() }
+        armGradients[key] = gradient
+        return gradient
+    }
     private static func fadeIn(_ color: NSColor, _ f: ArmFade) -> CGGradient? {
-        var colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0).cgColor]
-        var locations: [CGFloat] = [0, f.start]
-        if f.soft {
-            colors.append(color.withAlphaComponent(color.alphaComponent * 0.9).cgColor)
-            locations.append(f.start + (f.end - f.start) * (0.37 / 0.65))
+        let c = color.cgColor
+        let key = ArmGradientKey(space: c.colorSpace.map { Int(CFHash($0)) } ?? 0, components: c.components ?? [],
+                                 start: f.start, end: f.end, soft: f.soft)
+        return armGradient(key) {
+            var colors = [color.withAlphaComponent(0).cgColor, color.withAlphaComponent(0).cgColor]
+            var locations: [CGFloat] = [0, f.start]
+            if f.soft {
+                colors.append(color.withAlphaComponent(color.alphaComponent * 0.9).cgColor)
+                locations.append(f.start + (f.end - f.start) * (0.37 / 0.65))
+            }
+            colors += [color.cgColor, color.cgColor]
+            locations += [f.end, 1]
+            return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: locations)
         }
-        colors += [color.cgColor, color.cgColor]
-        locations += [f.end, 1]
-        return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: locations)
     }
     /// The chest's color behind the arms: the Shorthair's white chest, the Siamese body's latte, the others' fur.
     private static func chestColor(_ coat: CatCoatTheme) -> NSColor {
@@ -1854,13 +1873,23 @@ enum CatRenderer {
             guard let gradient else { return }
             ctx.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
-        layer(fadeIn(chestColor(coat), fades.chest))
+        // A plain cat (no pattern, not the Siamese, opaque fur, no paint on its belly): the chest layer is the fur over
+        // the same fur, so a plain fill draws the same picture without a gradient.
+        let chest = chestColor(coat)
+        if !patterned(coat) && coat != .siamese && chest.alphaComponent >= 1 && !(drawingLook?.has(.belly) ?? false) {
+            ctx.setFillColor(chest.cgColor)
+            ctx.fill(ctx.boundingBoxOfClipPath)
+            return
+        }
+        layer(fadeIn(chest, fades.chest))
         if patterned(coat) { layer(fadeIn(limbColor(coat), fades.coat)) }
         else if coat == .siamese {
-            let colors = [siameseMocha.withAlphaComponent(0).cgColor, siameseMocha.withAlphaComponent(0).cgColor,
-                          siameseMocha.cgColor, siamesePoint.cgColor] as CFArray
-            layer(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
-                             locations: [0, fades.siamese.start, fades.siamese.end, 1]))
+            layer(armGradient(ArmGradientKey(space: -1, components: [], start: fades.siamese.start, end: fades.siamese.end, soft: false)) {
+                let colors = [siameseMocha.withAlphaComponent(0).cgColor, siameseMocha.withAlphaComponent(0).cgColor,
+                              siameseMocha.cgColor, siamesePoint.cgColor] as CFArray
+                return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
+                                  locations: [0, fades.siamese.start, fades.siamese.end, 1])
+            })
         }
     }
 
