@@ -113,6 +113,25 @@ def quads(strokes):   # a nearly straight line as a thin quad
         ring = thick([pts[0], pts[len(pts) // 2], pts[-1]], w)
         out.append({"fill": hexa(rgb, a), "points": [head_uv(x, y) for x, y in ring]})
     return out
+def bib_on_ball(ring, chin=29.5):
+    """The Orange & white's white bib on the head ball. Below the chin every point of the map is one point (the ball's
+    bottom), so the bib is cut just above the chin and its bottom runs along the map's bottom edge between the cut's
+    two ends: it covers the whole underside of the head, as the bib did when it reached past the head."""
+    cut = clip_y(ring, chin)
+    ends = [i for i, (x, y) in enumerate(cut) if y == chin]
+    assert len(ends) == 2 and ends[1] == ends[0] + 1, ends
+    keep = set(ends)
+    out, acc = [], 0.0
+    for i, q in enumerate(cut):   # thin the outline (about a point every 4.5 units), keeping the cut's two ends
+        acc += math.dist(q, cut[i - 1]) if i else 0
+        if i in keep or i == 0 or acc >= 4.5: out.append((i, q)); acc = 0
+    uv = []
+    for i, (x, y) in out:
+        uv.append(head_uv(x, y))
+        if i == ends[0]: uv.append([uv[-1][0], 100.0])
+        if i == ends[1]: uv.insert(len(uv) - 1, [uv[-1][0], 100.0])
+    return uv
+
 def islands(shapes):   # same-colored shapes as one shape: the first ring, the others as separate islands
     by = {}
     for s in shapes: by.setdefault(s["fill"], []).append(s["points"])
@@ -139,9 +158,10 @@ def builtin_looks():
     face = [x for x in m if x[0] is True and x[2] != MILK]
     bib = [x for x in m if x[0] is True and x[2] == MILK][0]
     parts = {"belly": fills(body, belly_uv),
-             # orange over the whole head (a whole-part fill), the face stripes, the white bib down to the chin
+             # orange over the whole head (a whole-part fill), the face stripes, the white bib down past the chin (so it
+             # reaches the head's edge there)
              "head": [rect(0, 0, 100, 100, GINGER)] + islands(fills([x for x in face if not x[1]], head_uv) + quads([x for x in face if x[1]]))
-                     + [{"fill": hexa(MILK), "points": [head_uv(x, y) for x, y in thin(clip_y(bib[4], 29.5), 4.5)]}],
+                     + [{"fill": hexa(MILK), "points": bib_on_ball(bib[4])}],
              "leftEar": [rect(-5, -5, 105, 115, GINGER)], "rightEar": [rect(-5, -5, 105, 115, GINGER)],
              "tail": [rect(-2, -10, 102, 110, GINGER), {**rect(48, -10, 53, 110, 0), "fill": hexa(0xA57543, .5), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
     parts.update({p: [rect(-5, -15, SOCK, 115, GINGER)] for p in ARMS}); parts.update({p: [rect(-5, -15, HIND_SOCK, 115, GINGER)] for p in HINDS})
