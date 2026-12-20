@@ -3577,7 +3577,8 @@ int runLookSelfTest() {
     int failures = 0;
     std::string log = look::selfTest(manifest, [&](const std::string& file) {
         return readLookFile(dir + L"\\" + utf8ToWide(file));
-    }, files, failures, [&](int& f) { return lookLibrarySelfTest(dir, f); });
+    }, files, failures, [&](int& f) { return lookLibrarySelfTest(dir, f); },
+       [](const look::Look& l, look::Part part) { return look::Paint(l).drawnPoints(part); });
     bench::writeLog(L"whisku-look-selftest.txt", log);
     return failures == 0 ? 0 : 1;
 }

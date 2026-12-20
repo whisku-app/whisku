@@ -23,7 +23,10 @@ final class LookPaint {
     }
 
     let look: Look
+    /// The cat drawn: the base's own, or the black cat for the Shorthair and Orange & white (their pattern is paint).
     let coat: CatCoatTheme
+    /// The cat the look starts from, for its face (the line of a closed eye).
+    let baseCoat: CatCoatTheme
     /// Belly, back, ears: points in the part's rest cat units (see `restPoint`). Head, legs and tail: grid units.
     private(set) var pieces: [LookPart: [Piece]] = [:]
     /// Legs and tail: true when some paint could fall outside the drawn part, so it has to be clipped.
@@ -39,18 +42,43 @@ final class LookPaint {
                  .outline: LookColor(r: 0xB4, g: 0xB9, b: 0xBF, a: 255), .bodyOutline: LookColor(r: 0x9A, g: 0xA0, b: 0xA6, a: 255)],
     ]
 
-    init(_ look: Look) {
+    private static let builtinPaints: [CatCoatTheme: LookPaint] = {
+        var out: [CatCoatTheme: LookPaint] = [:]
+        for (coat, base) in [(CatCoatTheme.shorthair, LookBase.shorthair), (.orangeWhite, .orangeWhite)] {
+            if let look = LookCheck.builtinLooks[base] { out[coat] = LookPaint(look, baseCoat: coat) }
+        }
+        return out
+    }()
+    /// The Shorthair's or the Orange & white's built-in look, ready to draw (made once), or nil for the other cats.
+    static func builtin(for coat: CatCoatTheme) -> LookPaint? { builtinPaints[coat] }
+
+    convenience init(_ look: Look) {
+        let base: CatCoatTheme
+        switch look.base {
+        case .black, .blank: base = .classicBlack
+        case .siamese: base = .siamese
+        case .shorthair: base = .shorthair
+        case .orangeWhite: base = .orangeWhite
+        }
+        self.init(look, baseCoat: base)
+    }
+
+    private init(_ look: Look, baseCoat: CatCoatTheme) {
         self.look = look
-        colors = (LookPaint.baseColors[look.base] ?? [:]).merging(look.colors) { _, own in own }.mapValues {
+        // On a Shorthair or Orange & white base, the built-in look's colors and paint come first (their pattern is
+        // paint), and the cat is drawn as the black cat's shape in those colors.
+        let builtin = LookCheck.builtinLooks[look.base]
+        self.baseCoat = baseCoat
+        coat = builtin != nil || baseCoat == .shorthair || baseCoat == .orangeWhite ? .classicBlack : baseCoat
+        var lookColors = builtin?.colors ?? [:]
+        for (key, c) in LookPaint.baseColors[look.base] ?? [:] { lookColors[key] = c }
+        for (key, c) in look.colors { lookColors[key] = c }
+        colors = lookColors.mapValues {
             NSColor(srgbRed: CGFloat($0.r) / 255, green: CGFloat($0.g) / 255, blue: CGFloat($0.b) / 255, alpha: CGFloat($0.a) / 255)
         }
-        switch look.base {
-        case .black, .blank: coat = .classicBlack
-        case .siamese: coat = .siamese
-        case .shorthair: coat = .shorthair
-        case .orangeWhite: coat = .orangeWhite
-        }
-        for (part, shapes) in look.parts where !shapes.isEmpty {
+        var allParts = builtin?.parts ?? [:]
+        for (part, shapes) in look.parts { allParts[part, default: []] += shapes }
+        for (part, shapes) in allParts where !shapes.isEmpty {
             var list: [Piece] = []
             var clip = false
             for shape in shapes {
@@ -297,6 +325,12 @@ final class LookPaint {
                     if seen.count >= 2 { path.addLines(between: seen.map(place)); path.closeSubpath() }
                 }
                 paint(piece, path: path, in: ctx)
+                // Over a whole-head fill, an opaque fill also gets a thin edge in its own color: where it meets the head's
+                // edge, its soft edge would let the fill under it show through as a hairline (the group is cut once).
+                if whole && piece.color.alpha >= 1 {
+                    ctx.addPath(path); ctx.setStrokeColor(piece.color); ctx.setLineWidth(0.6); ctx.setLineJoin(.round)
+                    ctx.strokePath()
+                }
                 continue
             }
             // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round.

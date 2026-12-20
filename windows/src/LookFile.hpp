@@ -1006,9 +1006,12 @@ inline std::string checkReport(const Result& r, int& exitCode) {
 
 /// `--look-selftest <folder>`: every file listed in <folder>/expected.txt must give the listed result.
 /// `readFile(name)` checks one file of the folder (size first); `files` lists the folder's .whiskulook files.
+/// `drawn(look, part)`: the points the renderer cuts a part into (LookPaint.hpp), with the base cat's own pattern; without
+/// it, each shape is cut here (flattenShape).
 inline std::string selfTest(const std::optional<std::string>& manifest, const std::function<Result(const std::string&)>& readFile,
                             const std::vector<std::string>& files, int& failures,
-                            const std::function<std::string(int&)>& more = nullptr) {
+                            const std::function<std::string(int&)>& more = nullptr,
+                            const std::function<size_t(const Look&, Part)>& drawn = nullptr) {
     std::string log;
     failures = 0;
     auto expect = [&](bool ok, const std::string& what) {
@@ -1062,14 +1065,18 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
             if (p.level == Problem::Warning) warnings.insert(p.code);
         }
         std::string got = "errors [" + join(errors) + "] warnings [" + join(warnings) + "]";
-        // The drawing code cuts shapes into exactly as many points as the limits count.
+        // The drawing code cuts shapes into exactly as many points as the limits count, the base cat's own pattern too.
         if (r.look) {
-            for (const auto& [part, shapes] : r.look->parts) {
+            std::map<Part, std::vector<Shape>> all;
+            if (const Look* base = builtinLook(r.look->base)) all = base->parts;
+            for (const auto& [part, shapes] : r.look->parts) all[part].insert(all[part].end(), shapes.begin(), shapes.end());
+            for (const auto& [part, shapes] : all) {
                 size_t counted = 0, cut = 0;
                 for (const auto& sh : shapes) {
                     counted += drawnPoints(sh, part);
-                    for (const auto& ring : flattenShape(sh, part)) cut += ring.size();
+                    if (!drawn) for (const auto& ring : flattenShape(sh, part)) cut += ring.size();
                 }
+                if (drawn) cut = drawn(*r.look, part);
                 if (cut != counted) {
                     expect(false, file + ": " + partName(part) + " is drawn with " + std::to_string(cut) + " points, the check counts "
                         + std::to_string(counted));

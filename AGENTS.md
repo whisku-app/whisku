@@ -16,7 +16,7 @@ is GPL-3.0 (`LICENSE`).
 | `Sources/` | macOS app. `main.swift` starts it; `AppDelegate`, `SettingsWindow`, `CatRenderer` + `CatPhysics` (drawing, motion), `InputEngine`, `CatLink*`, `ClaudeCodeAlerts` (AI agent hooks), `BreakReminder` |
 | `windows/src/` | Windows app. Most of it is in `main.cpp`; also `SettingsWindow.hpp`, `CatRenderer.hpp`, `Localization.hpp` |
 | `l10n/` | All UI text, in 7 languages. Read `l10n/README.md` and `l10n/GLOSSARY.md` before changing text |
-| `shared/` | Generated C++ coat artwork |
+| `shared/` | The built-in looks (generated), for both apps |
 | `scripts/` | Build, dev install, release, code generators, checks |
 | `tests/` | Pixel-regression programs used by the check scripts; `tests/looks/` = look test files both apps must agree on (made by `make-fixtures.py`) |
 | `docs/` | `releasing.md` (how a release works), `cat-link-protocol.md`, `look-format.md` (look files) |
@@ -26,7 +26,7 @@ is GPL-3.0 (`LICENSE`).
 | Generated file | Source | Generator |
 |---|---|---|
 | `Sources/Strings.swift`, `windows/src/Strings.hpp` | `l10n/*.json` | `python3 scripts/generate-strings.py` |
-| `Sources/CoatPatterns.swift`, `shared/CoatPatterns.hpp` | `scripts/generate-coat-patterns.py` | the same script |
+| `Sources/BuiltinLooks.swift`, `shared/BuiltinLooks.hpp`, `shared/looks/*.whiskulook` (the built-in Shorthair and Orange & white looks; with `--web <site folder>` also the website's `assets/cat/builtinlooks.js`) | `scripts/generate-coat-patterns.py` | the same script |
 | `tests/looks/*.whiskulook`, `tests/looks/expected.txt` | `tests/looks/make-fixtures.py` | the same script |
 
 ## Build and test

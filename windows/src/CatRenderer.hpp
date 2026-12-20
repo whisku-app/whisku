@@ -9,9 +9,10 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <functional>
+#include <memory>
 #include "CatPhysics.hpp"
 #include "TextCache.hpp"
-#include "../../shared/CoatPatterns.hpp"
 #include "LookPaint.hpp"
 
 enum class CatHitZone {
@@ -59,12 +60,15 @@ public:
         return CatHitZone::None;
     }
 
-    /// `lookPaint`: the look the user's own cat wears (never passed for a friend's cat).
+    /// `lookPaint`: the look the user's own cat wears (never passed for a friend's cat). The Shorthair and the Orange &
+    /// white are looks too (look::Paint::builtin).
     static void draw(Gdiplus::Graphics& g, const CatPhysics& physics, const CatSettings& settings, const look::Paint* lookPaint = nullptr) {
         using namespace Gdiplus;
-        drawingLook = lookPaint;
+        const look::Paint* paint = lookPaint ? lookPaint : look::Paint::builtin(settings.coatTheme);
+        drawingLook = paint;
+        faceCoat = paint ? paint->baseCoat : settings.coatTheme;
         struct Reset { ~Reset() { drawingLook = nullptr; } } reset;
-        const CatCoatTheme coat = lookPaint ? lookPaint->coat : settings.coatTheme;
+        const CatCoatTheme coat = paint ? paint->coat : settings.coatTheme;
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
         g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
@@ -129,8 +133,12 @@ public:
     }
 
 private:
-    /// The look being drawn right now (set for the length of one `draw` call).
+    /// The look being drawn right now (set for the length of one `draw` call): the user's own, or the Shorthair's or
+    /// Orange & white's built-in one.
     static inline const look::Paint* drawingLook = nullptr;
+    /// The cat being drawn's own coat, for its face (the line of a closed eye): the Shorthair and the Orange & white are
+    /// drawn as the black cat with their look on.
+    static inline CatCoatTheme faceCoat = CatCoatTheme::ClassicBlack;
     /// A look's color for this part of the cat, if it sets one (only while drawing the user's own cat).
     static std::optional<Gdiplus::Color> lookColor(look::ColorKey k) { return drawingLook ? drawingLook->color(k) : std::nullopt; }
     // A look's outline: a line round the head and body, the ears, the tail and the tucked hind paws (the legs have their
@@ -162,43 +170,39 @@ private:
     }
     static Gdiplus::Color siameseWhisker(BYTE a = 174){ return Gdiplus::Color(a, 92, 69, 56); }
 
-    static bool patterned(CatCoatTheme c) { return c == CatCoatTheme::Shorthair || c == CatCoatTheme::OrangeWhite; }
     static Gdiplus::Color rgb(unsigned int hex, BYTE a = 255) { return Gdiplus::Color(a, (hex >> 16) & 255, (hex >> 8) & 255, hex & 255); }
-    /// A coat's own fur color (0: none). Its pattern's shapes in this color are fur too, so a look's Fur recolors them
-    /// (the Shorthair's gray head, the Orange & white's white blaze).
-    static unsigned int coatFur(CatCoatTheme c) {
-        return c == CatCoatTheme::Shorthair ? 0xC2C5C1 : (c == CatCoatTheme::OrangeWhite ? 0xF2EEE4 : 0);
-    }
-    static Gdiplus::Color bodyColor(CatCoatTheme c) {
+    /// The Shorthair and the Orange & white are drawn as looks on the black cat's shape (look::Paint::builtin), so only
+    /// the black cat and the Siamese have colors of their own here.
+    static Gdiplus::Color bodyColor(CatCoatTheme) {
         if (auto f = lookColor(look::ColorKey::Fur)) return *f;
-        return coatFur(c) ? rgb(coatFur(c)) : catBlack();
+        return catBlack();
     }
-    static Gdiplus::Color limbColor(CatCoatTheme c) { return c == CatCoatTheme::OrangeWhite ? rgb(0xD8AA73) : bodyColor(c); }
-    static Gdiplus::Color pawColor(CatCoatTheme c) { return patterned(c) ? rgb(0xF2EEE4) : (c == CatCoatTheme::Siamese ? siamesePoint() : bodyColor(c)); }
+    static Gdiplus::Color limbColor(CatCoatTheme c) { return bodyColor(c); }
+    static Gdiplus::Color pawColor(CatCoatTheme c) { return c == CatCoatTheme::Siamese ? siamesePoint() : bodyColor(c); }
     static Gdiplus::Color earTailColor(CatCoatTheme c) { return c == CatCoatTheme::Siamese ? siamesePoint() : limbColor(c); }
-    /// The coat's line color: with no alpha, its own (60% on the patterned coats, mint's 76%), as on the Mac; an
-    /// alpha given replaces it (the Mac's withAlphaComponent).
-    static Gdiplus::Color creaseColor(CatCoatTheme c, int a = -1) {
+    /// The leg lines' color: with no alpha, its own, as on the Mac; an alpha given replaces it (the Mac's
+    /// withAlphaComponent).
+    static Gdiplus::Color creaseColor(CatCoatTheme, int a = -1) {
         if (auto o = lookColor(look::ColorKey::Outline)) return a < 0 ? *o : withAlpha(*o, a);
-        if (a < 0) return patterned(c) ? rgb(0x8B8171, 153) : legLineGray();
-        return patterned(c) ? rgb(0x8B8171, (BYTE)a) : legLineGray((BYTE)a);
+        if (a < 0) return legLineGray();
+        return legLineGray((BYTE)a);
     }
     /// Whether the cat may be waving now (the break reminder, or an AI agent waiting). The paw's height says how far.
     static bool mayWave(const CatPhysics& physics) { return physics.wantsAttention; }
     /// The outline and toe lines on the front of a paw, as on the sitting paw.
     static Gdiplus::Color pawLineColor(CatCoatTheme c) { return c == CatCoatTheme::Siamese ? siameseOutline(158) : creaseColor(c); }
-    /// The pad on the back of a paw: brown on the dark paws (black, Siamese), pink on the white ones.
-    static Gdiplus::Color padColor(CatCoatTheme c, BYTE a = 255) {
+    /// The pad on the back of a paw: brown, or a look's (the Shorthair's and Orange & white's are pink).
+    static Gdiplus::Color padColor(CatCoatTheme, BYTE a = 255) {
         if (auto p = lookColor(look::ColorKey::Pads)) return withAlpha(*p, p->GetA() * a / 255);
-        return patterned(c) ? rgb(0xF5A3B5, a) : rgb(0x8F6352, a);
+        return rgb(0x8F6352, a);
     }
-    static Gdiplus::Color padEdgeColor(CatCoatTheme c, BYTE a = 255) {
+    static Gdiplus::Color padEdgeColor(CatCoatTheme, BYTE a = 255) {
         if (auto p = lookColor(look::ColorKey::Pads)) return withAlpha(blendColor(*p, Gdiplus::Color(255, 0, 0, 0), 0.3f), (int)(a * 0.6f));
-        return patterned(c) ? rgb(0xC9788A, (BYTE)(a*0.6f)) : rgb(0x5E3E33, (BYTE)(a*0.6f));
+        return rgb(0x5E3E33, (BYTE)(a*0.6f));
     }
     // The chest turns a little with the head. When the head turns, the outline beside the neck moves with it (the head's
     // center 7.5 points all the way round, its cheeks 1.2 more), so the body's colors there move along by the same amount:
-    // all of it at the cheeks, none at the hips, the way the cat looks. The coat's body marks and a look's belly paint both do.
+    // all of it at the cheeks, none at the hips, the way the cat looks. A look's belly paint does.
     static constexpr float chestTurnDistance = 8.7f;
     // How much of the cheeks' sideways move a body point at height y (body-local, at rest) makes: the cheek-to-hip curve's
     // first two points move with the head and its last two with the body, so at its parameter t it moves 1 - 3t^2 + 2t^3.
@@ -215,52 +219,6 @@ private:
         float t = (lo + hi) / 2;
         return 1 - 3 * t * t + 2 * t * t * t;
     }
-    static Gdiplus::PointF coatMarkPoint(CoatPoint p, bool headSurface, bool skull, CatCoatTheme coat, float seatX, float seatY, Pt head, const CatPhysics& physics) {
-        if (headSurface) {
-            float depth=coat==CatCoatTheme::OrangeWhite ? 29.6f*std::sqrt(std::max(0.0f,1-p.x*p.x/(46*46)-p.y*p.y/(40*40))) : 27.5f;
-            Pt q=skull ? Pt{p.x,p.y} : projectHead3D(p.x,p.y,depth,physics.headYaw.value*0.50f,physics.headPitch.value*0.36f);
-            float c = std::cos(physics.headTilt.value), s = std::sin(physics.headTilt.value);
-            return {head.x + q.x*c - q.y*s, head.y + q.x*s + q.y*c};
-        }
-        float sy = physics.bodySquash.value, sx = 1.0f+(1.0f-sy)*0.55f;
-        float c = std::cos(physics.bodyTilt.value), s = std::sin(physics.bodyTilt.value);
-        float x = p.x + physics.headYaw.value * chestTurnDistance * chestTurn(p.y);
-        return {seatX+x*sx*c-p.y*sy*s, seatY+x*sx*s+p.y*sy*c};
-    }
-    static void drawCoatMarks(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics, CatCoatTheme coat) {
-        using namespace Gdiplus;
-        const auto& marks = coat == CatCoatTheme::Shorthair ? shorthairMarks() : orangeWhiteMarks();
-        // The coat's own face colors end where the head ball ends, like a look's head paint. Body colors listed before the
-        // face lie under the head, so they don't show inside it (the Shorthair's white chest; cut round the head here, as
-        // GDI+ has no source-atop to fill the head's fur over them the way the Mac does); the ones listed
-        // after it lie over it and are drawn whole (the Orange & white's orange patches).
-        GraphicsPath face;
-        look::Paint::headCover(face, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
-                               physics.headTilt.value);
-        GraphicsState fs = 0;
-        int run = -1;   // the kind of marks being drawn (1 the head's, 0 the body's), each run clipped once
-        const auto lookFur = lookColor(look::ColorKey::Fur);   // the pattern's fur-colored shapes take the look's Fur
-        const unsigned int furMark = lookFur ? coatFur(coat) : 0;
-        bool afterFace = false;
-        for (const auto& mark : marks) {
-            if (run != (mark.head ? 1 : 0)) {
-                if (run >= 0) g.Restore(fs);
-                fs = g.Save();
-                if (mark.head || !afterFace) g.SetClip(&face, mark.head ? CombineModeIntersect : CombineModeExclude);
-                afterFace = afterFace || mark.head;
-                run = mark.head ? 1 : 0;
-            }
-            std::vector<PointF> points;
-            for (const auto& p : mark.points) points.push_back(coatMarkPoint(p, mark.head, mark.skull, coat, seatX, seatY, head, physics));
-            GraphicsPath path;
-            Color color = furMark && mark.rgb == furMark ? withAlpha(*lookFur, (int)(lookFur->GetA() * mark.alpha + 0.5f))
-                                                         : rgb(mark.rgb, (BYTE)(mark.alpha*255));
-            if (mark.width == 0) { path.AddPolygon(points.data(), (INT)points.size()); SolidBrush brush(color); g.FillPath(&brush, &path); }
-            else { path.AddLines(points.data(), (INT)points.size()); Pen pen(color, mark.width); pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound); g.DrawPath(&pen, &path); }
-        }
-        if (run >= 0) g.Restore(fs);
-    }
-
     static Gdiplus::Color eyePrimary(EyeColorTheme t, BYTE a = 255) {
         switch (t) {
             case EyeColorTheme::NeonChartreuse: return Gdiplus::Color(a, 201, 242, 64);
@@ -923,22 +881,6 @@ private:
         tailPen.SetEndCap(LineCapRound);
         tailPen.SetLineJoin(LineJoinRound);
         g.DrawBezier(&tailPen, root, c1, c2, tip);
-        if (patterned(coat) && shown >= 1.0f) {   // the stripes only while the whole tail shows
-            GraphicsState state = g.Save();
-            GraphicsPath outline; outline.AddBezier(root,c1,c2,tip); outline.Widen(&tailPen);
-            g.SetClip(&outline, CombineModeIntersect);
-            Pen ring(rgb(coat == CatCoatTheme::Shorthair ? 0x55595A : 0xA57543,128),3.5f);
-            for (float t : {0.50f,0.78f}) {
-                float u=1-t;
-                float x=u*u*u*root.X+3*u*u*t*c1.X+3*u*t*t*c2.X+t*t*t*tip.X;
-                float y=u*u*u*root.Y+3*u*u*t*c1.Y+3*u*t*t*c2.Y+t*t*t*tip.Y;
-                float dx=3*u*u*(c1.X-root.X)+6*u*t*(c2.X-c1.X)+3*t*t*(tip.X-c2.X);
-                float dy=3*u*u*(c1.Y-root.Y)+6*u*t*(c2.Y-c1.Y)+3*t*t*(tip.Y-c2.Y);
-                float len=std::max(0.001f,std::hypot(dx,dy)),nx=-dy/len*8,ny=dx/len*8;
-                g.DrawLine(&ring,x+nx,y+ny,x-nx,y-ny);
-            }
-            g.Restore(state);
-        }
         // A look's tail paint sits on the whole tail, so it slides out of sight as the tail tucks away.
         if (drawingLook && drawingLook->has(look::Part::Tail)) {
             GraphicsState state = g.Save();
@@ -1075,15 +1017,14 @@ private:
             if (physics.hindFootActive.value < 0.35f) g.DrawEllipse(&pen, 18.0f, 3.0f, 17.0f, 11.0f);
             g.Restore(es);
         }
-        // A look's head and belly paint goes inside the same clip as the coat's own marks.
+        // A look's head and belly paint goes inside the silhouette.
         const bool bodyLook = drawingLook && (drawingLook->has(look::Part::Head) || drawingLook->has(look::Part::Belly));
         if (coat != CatCoatTheme::Siamese) {
             SolidBrush b(bodyColor(coat));
             g.FillPath(&b, &path);
-            if (patterned(coat) || bodyLook) {
+            if (bodyLook) {
                 GraphicsState cs = g.Save(); g.SetClip(&path, CombineModeIntersect);
-                if (patterned(coat)) drawCoatMarks(g, seatX, seatY, headCenter, physics, coat);
-                if (bodyLook) drawLookBody(g, seatX, seatY, headCenter, physics);
+                drawLookBody(g, seatX, seatY, headCenter, physics);
                 g.Restore(cs);
             }
         } else {
@@ -1192,12 +1133,14 @@ private:
     /// the head paint lies on the head ball (look::HeadBall), which turns with the head like the eyes, and tilts with it.
     static void drawLookBody(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics) {
         using namespace Gdiplus;
-        if (drawingLook->has(look::Part::Belly)) {
+        // Where head paint shows, built once this frame: belly paint goes round it, and a whole-head fill is cut to it.
+        GraphicsPath ball;
+        const bool hasBelly = drawingLook->has(look::Part::Belly);
+        if (hasBelly) {
             float sy = physics.bodySquash.value, sx = 1.0f + (1.0f - sy) * 0.55f;
             float c = std::cos(physics.bodyTilt.value), s = std::sin(physics.bodyTilt.value);
             Matrix m(sx * c, sx * s, -sy * s, sy * c, seatX, seatY);
             // The head covers the body: belly paint goes round the head ball, not over it.
-            GraphicsPath ball;
             look::Paint::headCover(ball, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
                                   physics.headTilt.value);
             GraphicsState bs = g.Save();
@@ -1209,7 +1152,7 @@ private:
         }
         if (drawingLook->has(look::Part::Head)) {
             drawingLook->drawHead(g, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
-                                  physics.headTilt.value);
+                                  physics.headTilt.value, hasBelly ? &ball : nullptr);
         }
     }
 
@@ -1298,7 +1241,7 @@ private:
         if (physics.isYawning()) {
             float inward = -sign;   // toward the nose
             // Amber lines would vanish on a tabby face: dark lines there.
-            Color lineCol = coat == CatCoatTheme::OrangeWhite ? rgb(0x6B4426) : coat == CatCoatTheme::Shorthair ? rgb(0x45484A) : eyeCol;
+            Color lineCol = faceCoat == CatCoatTheme::OrangeWhite ? rgb(0x6B4426) : faceCoat == CatCoatTheme::Shorthair ? rgb(0x45484A) : eyeCol;
             Pen p(lineCol, 2.6f);
             p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); p.SetLineJoin(LineJoinRound);
             PointF pts[3] = { PointF(-inward * 8.5f, -5.0f), PointF(inward * 6.5f, 0.5f), PointF(-inward * 8.5f, 5.5f) };
@@ -1309,7 +1252,7 @@ private:
 
         // Mode 0b: closed while the paws cover them (a password field); the line peeks out beside the paw.
         if (physics.coverLevel > 0.55f) {
-            Color lineCol = coat == CatCoatTheme::OrangeWhite ? rgb(0x6B4426) : coat == CatCoatTheme::Shorthair ? rgb(0x45484A) : eyeCol;
+            Color lineCol = faceCoat == CatCoatTheme::OrangeWhite ? rgb(0x6B4426) : faceCoat == CatCoatTheme::Shorthair ? rgb(0x45484A) : eyeCol;
             GraphicsPath cp;
             addQuadBezier(cp, {-10.5f, 0.5f}, {0.0f, 3.0f}, {10.5f, 0.5f});
             Pen p(lineCol, 2.6f);
@@ -1420,7 +1363,7 @@ private:
         using namespace Gdiplus;
         float wiggle = std::sin(physics.time * 4.5f) * (std::max(physics.petHeadIntensity, physics.petBodyIntensity) * 1.2f);
         Pen pen(lookColor(look::ColorKey::Whiskers).value_or(
-            coat == CatCoatTheme::Siamese ? siameseWhisker() : (patterned(coat) ? rgb(0x8D8170,174) : whiskerWhite())), 1.05f);
+            coat == CatCoatTheme::Siamese ? siameseWhisker() : whiskerWhite()), 1.05f);
         pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound);
 
         const float rows[3][3] = {
@@ -1561,34 +1504,51 @@ private:
     }
 
     // ---- The front arms' colors (as on the Mac) ----
-    /// One layer's fade from see-through, as shares of the arm from the chest down; a soft fade is 0.9 of the way at
-    /// 57% of it.
+    /// A fade from see-through, as shares of the arm from the chest down; a soft fade is 0.9 of the way at 57% of it.
     struct ArmFade { float start, end; bool soft; };
-    struct ArmFades { ArmFade chest, coat; float siameseStart, siameseEnd; };
-    /// An arm grows out of the chest in two layers, each fading in from see-through over its own share of the arm:
-    /// first the chest's own color (it covers a look's belly paint behind the arm), then the coat's arm color (the
-    /// Shorthair's gray, the Orange & white's orange, the Siamese's mocha, darkening to its point by the paw). Moving
-    /// arms fade sooner, so an arm reaching for the mouse is solid where it leaves the chest. (Tuned by the user on a
-    /// test page, 2026-12-20.)
-    static constexpr ArmFades sittingArmFades{ { 0.0f, 0.40f, true }, { 0.06f, 0.47f, true }, 0.05f, 0.52f };
-    static constexpr ArmFades movingArmFades{ { 0.0f, 0.20f, false }, { 0.0f, 0.35f, false }, 0.16f, 0.49f };
-    /// The chest's color behind the arms: the Shorthair's white chest, the Siamese body's latte, the others' fur.
+    struct ArmFades { ArmFade chest; float siameseStart, siameseEnd; };
+    /// An arm grows out of the chest, fading in from see-through: the chest's own color (it covers a look's belly paint
+    /// behind the arm), or, on an arm with a look's paint, the arm and its paint together (ArmLayer); one fade for every
+    /// cat. The Siamese's mocha fades in over its latte chest, darkening to its point by the paw. Moving arms fade
+    /// sooner, so an arm reaching for the mouse is solid where it leaves the chest. (Tuned by the user on a test page,
+    /// 2026-12-20.)
+    static constexpr ArmFades sittingArmFades{ { 0.0f, 0.40f, true }, 0.05f, 0.52f };
+    static constexpr ArmFades movingArmFades{ { 0.0f, 0.20f, false }, 0.16f, 0.49f };
+    /// How far a fade has come at share t of the arm (0–1), as the gradients draw it.
+    static float fadeAt(const ArmFade& a, float t) {
+        auto ramp = [](float t, float t0, float a0, float t1, float a1) { return t1 > t0 ? a0 + (a1 - a0) * (t - t0) / (t1 - t0) : a1; };
+        if (t <= a.start) return 0.0f;
+        if (t >= a.end) return 1.0f;
+        if (a.soft) {
+            const float mid = a.start + (a.end - a.start) * (0.37f / 0.65f);
+            return t < mid ? ramp(t, a.start, 0.0f, mid, 230.0f / 255.0f) : ramp(t, mid, 230.0f / 255.0f, a.end, 1.0f);
+        }
+        return ramp(t, a.start, 0.0f, a.end, 1.0f);
+    }
+    /// The chest's color behind the arms: the Siamese body's latte, the others' fur.
     static Gdiplus::Color chestColor(CatCoatTheme c) {
-        if (c == CatCoatTheme::Shorthair) return rgb(0xF2EEE4);
         if (c == CatCoatTheme::Siamese) return siameseLatte();
         return bodyColor(c);
     }
-    /// An arm's two layers, filling `path` and fading from `from` to `to`. GDI+ repeats a gradient past its ends, so
-    /// the gradient's line runs `pad` further each way in its end colors.
-    static void fillArm(Gdiplus::Graphics& g, Gdiplus::GraphicsPath& path, CatCoatTheme coat, const ArmFades& f, Pt from, Pt to) {
+    /// What fillArm draws: the arm's colors fading in; only the chest's (under an ArmLayer); or the arm's own colors,
+    /// solid (in an ArmLayer).
+    enum class ArmFill { Fading, ChestOnly, Solid };
+    /// An arm's colors, filling `path` and fading from `from` to `to`. GDI+ repeats a gradient past its ends, so the
+    /// gradient's line runs `pad` further each way in its end colors.
+    static void fillArm(Gdiplus::Graphics& g, Gdiplus::GraphicsPath& path, CatCoatTheme coat, const ArmFades& f, Pt from, Pt to,
+                        ArmFill fill = ArmFill::Fading) {
         using namespace Gdiplus;
         const float d = std::hypot(to.x - from.x, to.y - from.y);
         const float ux = d > 1.0f ? (to.x - from.x) / d : 0.0f, uy = d > 1.0f ? (to.y - from.y) / d : 1.0f;
         const float len = std::max(1.0f, d), pad = 30.0f, total = len + 2.0f * pad;
-        // A plain cat (no pattern, not the Siamese, opaque fur, no paint on its belly): the chest layer is the fur over
-        // the same fur, so a plain fill draws the same picture without a gradient (GDI+ gradients aren't cheap).
-        const Color chest = chestColor(coat);
-        if (!patterned(coat) && coat != CatCoatTheme::Siamese && chest.GetA() == 255 && !(drawingLook && drawingLook->has(look::Part::Belly))) {
+        // Under an ArmLayer, only the Siamese has a chest of its own to draw (its latte); the others' is their fur.
+        if (fill == ArmFill::ChestOnly && coat != CatCoatTheme::Siamese) return;
+        // A plain cat (not the Siamese, opaque fur, no paint on its belly), or an arm in its own layer: the chest layer
+        // is the fur over the same fur, so a plain fill draws the same picture without a gradient (GDI+ gradients aren't
+        // cheap).
+        const bool solid = fill == ArmFill::Solid;
+        const Color chest = solid ? limbColor(coat) : chestColor(coat);
+        if (coat != CatCoatTheme::Siamese && (solid || (chest.GetA() == 255 && !(drawingLook && drawingLook->has(look::Part::Belly))))) {
             SolidBrush plain(chest);
             g.FillPath(&plain, &path);
             return;
@@ -1612,12 +1572,100 @@ private:
             stop(c, at(a.end));
             layer();
         };
-        fadeIn(chest, f.chest);
-        if (patterned(coat)) fadeIn(limbColor(coat), f.coat);
-        else if (coat == CatCoatTheme::Siamese) {
-            stop(siameseMocha(0), 0.0f); stop(siameseMocha(0), at(f.siameseStart)); stop(siameseMocha(), at(f.siameseEnd)); stop(siamesePoint(), at(1.0f));
+        if (!solid) fadeIn(chest, f.chest);
+        if (coat == CatCoatTheme::Siamese && fill != ArmFill::ChestOnly) {
+            const BYTE from0 = solid ? 255 : 0;
+            stop(siameseMocha(from0), 0.0f); stop(siameseMocha(from0), at(f.siameseStart)); stop(siameseMocha(), at(f.siameseEnd)); stop(siamesePoint(), at(1.0f));
             layer();
         }
+    }
+
+    /// An arm with a look's paint on it: one layer, as on the Mac and the website. The arm's own colors (solid), its paw
+    /// and its paint are drawn on a picture of their own, then faded in from the chest together and laid on, so the
+    /// paint fades in like the arm: the chest fade; the Siamese its mocha fade, over its latte chest drawn first. GDI+
+    /// has no layers, so the fade is put on the picture's pixels (each one's alpha times the fade at its middle).
+    class ArmLayer {
+    public:
+        /// `box`: the arm and its paw (cat units); the picture is only that big.
+        ArmLayer(Gdiplus::Graphics& target, const Gdiplus::RectF& box) : target_(target) {
+            using namespace Gdiplus;
+            Matrix m;
+            target.GetTransform(&m);
+            PointF c[4] = { PointF(box.X, box.Y), PointF(box.GetRight(), box.Y), PointF(box.X, box.GetBottom()), PointF(box.GetRight(), box.GetBottom()) };
+            m.TransformPoints(c, 4);
+            float x0 = c[0].X, y0 = c[0].Y, x1 = c[0].X, y1 = c[0].Y;
+            for (const auto& q : c) { x0 = std::min(x0, q.X); y0 = std::min(y0, q.Y); x1 = std::max(x1, q.X); y1 = std::max(y1, q.Y); }
+            x_ = (int)std::floor(x0) - 2; y_ = (int)std::floor(y0) - 2;
+            w_ = (int)std::ceil(x1) + 2 - x_; h_ = (int)std::ceil(y1) + 2 - y_;
+            if (w_ <= 0 || h_ <= 0 || w_ > 2048 || h_ > 2048) return;   // then it's drawn straight on, without the fade
+            if (!picture || (int)picture->GetWidth() < w_ || (int)picture->GetHeight() < h_) {
+                const int pw = std::max(w_, picture ? (int)picture->GetWidth() : 0), ph = std::max(h_, picture ? (int)picture->GetHeight() : 0);
+                delete picture;
+                picture = new Bitmap(pw, ph, PixelFormat32bppPARGB);
+            }
+            inner_ = std::make_unique<Graphics>(picture);
+            inner_->SetCompositingMode(CompositingModeSourceCopy);
+            SolidBrush clear(Color(0, 0, 0, 0));
+            inner_->FillRectangle(&clear, 0, 0, w_, h_);
+            inner_->SetCompositingMode(CompositingModeSourceOver);
+            inner_->SetClip(Rect(0, 0, w_, h_));
+            inner_->SetSmoothingMode(target.GetSmoothingMode());
+            inner_->SetPixelOffsetMode(target.GetPixelOffsetMode());
+            m.Translate((REAL)-x_, (REAL)-y_, MatrixOrderAppend);
+            inner_->SetTransform(&m);
+        }
+        Gdiplus::Graphics& graphics() { return inner_ ? *inner_ : target_; }
+        /// Fades the picture in along `from` → `to` (`alpha(t)`: how far at share t of the way) and lays it on.
+        template <typename Alpha> void end(Pt from, Pt to, Alpha alpha) {
+            using namespace Gdiplus;
+            if (!inner_) return;
+            inner_.reset();
+            // t at a pixel's middle: the point back in cat units, along the fade line. It's linear in the pixel.
+            Matrix m;
+            target_.GetTransform(&m);
+            m.Translate((REAL)-x_, (REAL)-y_, MatrixOrderAppend);
+            if (m.Invert() != Ok) return;
+            PointF q[3] = { PointF(0.5f, 0.5f), PointF(1.5f, 0.5f), PointF(0.5f, 1.5f) };
+            m.TransformPoints(q, 3);
+            const float dx = to.x - from.x, dy = to.y - from.y, ll = std::max(1e-6f, dx * dx + dy * dy);
+            auto share = [&](const PointF& p) { return ((p.X - from.x) * dx + (p.Y - from.y) * dy) / ll; };
+            const float t0 = share(q[0]), ti = share(q[1]) - t0, tj = share(q[2]) - t0;
+            Rect r(0, 0, w_, h_);
+            BitmapData bits;
+            if (picture->LockBits(&r, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bits) != Ok) return;
+            for (int j = 0; j < h_; ++j) {
+                BYTE* row = (BYTE*)bits.Scan0 + (ptrdiff_t)j * bits.Stride;
+                for (int i = 0; i < w_; ++i) {
+                    BYTE* px = row + i * 4;
+                    if (px[3] == 0) continue;
+                    const float a = alpha(t0 + ti * i + tj * j);
+                    if (a >= 1.0f) continue;
+                    const int k = (int)(std::max(0.0f, a) * 256.0f + 0.5f);   // premultiplied: every channel scales
+                    for (int c = 0; c < 4; ++c) px[c] = (BYTE)((px[c] * k) >> 8);
+                }
+            }
+            picture->UnlockBits(&bits);
+            GraphicsState st = target_.Save();
+            target_.ResetTransform();
+            target_.SetInterpolationMode(InterpolationModeNearestNeighbor);
+            target_.DrawImage(picture, Rect(x_, y_, w_, h_), 0, 0, w_, h_, UnitPixel);
+            target_.Restore(st);
+        }
+    private:
+        Gdiplus::Graphics& target_;
+        std::unique_ptr<Gdiplus::Graphics> inner_;
+        int x_ = 0, y_ = 0, w_ = 0, h_ = 0;
+        /// Kept and grown as needed; never freed, as it would otherwise be freed after GDI+ shuts down.
+        static inline Gdiplus::Bitmap* picture = nullptr;
+    };
+    /// The fade an arm's layer gets (see ArmLayer).
+    static std::function<float(float)> armLayerFade(CatCoatTheme coat, const ArmFades& f) {
+        if (coat == CatCoatTheme::Siamese) {
+            const float a = f.siameseStart, b = f.siameseEnd;
+            return [a, b](float t) { return t <= a ? 0.0f : t >= b ? 1.0f : (t - a) / (b - a); };
+        }
+        const ArmFade chest = f.chest;
+        return [chest](float t) { return fadeAt(chest, t); };
     }
 
     static void drawIdleFrontLeg(Gdiplus::Graphics& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {
@@ -1629,20 +1677,26 @@ private:
         const std::vector<PointF>& outer = edges.outer;
         auto between = [&](GraphicsPath& path, float downTo) { addIdleLegOutline(path, edges, downTo); };
 
-        {   // The leg's colors fading in from the chest (see fillArm), then a patterned coat's white sock.
-            GraphicsPath lp;
-            between(lp, bottom.y + 6.0f);
-            const auto fade = sittingFadeLine(top, bottom, edges);
-            fillArm(g, lp, coat, sittingArmFades, fade.first, fade.second);
-            if (patterned(coat)) {
-                GraphicsState cs = g.Save();
-                g.SetClip(&lp, CombineModeIntersect);
-                SolidBrush cuff(pawColor(coat));
-                g.FillRectangle(&cuff, bottom.x-7.5f, bottom.y-13.0f, 15.0f, 13.0f);
-                g.FillEllipse(&cuff, bottom.x-7.5f, bottom.y-5.0f, 15.0f, 10.0f);
-                g.Restore(cs);
-            }
+        RectF pawRect(bottom.x - 9.5f, bottom.y - 5.0f, 19.0f, 12.0f);
+        const look::Part part = isLeft ? look::Part::LeftArmFront : look::Part::RightArmFront;
+        const bool painted = drawingLook && drawingLook->has(part);
+        const auto fade = sittingFadeLine(top, bottom, edges);
+        GraphicsPath lp;
+        between(lp, bottom.y + 6.0f);
+        // The leg's colors fading in from the chest (see fillArm). With a look's paint on it, the leg's own colors, its
+        // paw and the paint fade in together, as one layer (ArmLayer).
+        std::unique_ptr<ArmLayer> layer;
+        if (painted) {
+            fillArm(g, lp, coat, sittingArmFades, fade.first, fade.second, ArmFill::ChestOnly);   // the Siamese's latte
+            GraphicsPath legPath;
+            between(legPath, pawRect.GetBottom());
+            RectF box;
+            legPath.GetBounds(&box);
+            RectF::Union(box, box, pawRect);
+            layer = std::make_unique<ArmLayer>(g, box);
         }
+        Graphics& lg = layer ? layer->graphics() : g;
+        fillArm(lg, lp, coat, sittingArmFades, fade.first, fade.second, painted ? ArmFill::Solid : ArmFill::Fading);
         Pen p(coat == CatCoatTheme::Siamese ? siameseOutline(158) : creaseColor(coat), 1.45f);
         p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound);
         auto creases = [&] {   // they start 8 units down, where the leg has faded in
@@ -1655,14 +1709,11 @@ private:
             g.DrawPath(&p, &p2);
         };
         // A look's paint on the sitting leg (its fur side) goes over the paw and under the lines, as on the Mac.
-        const look::Part part = isLeft ? look::Part::LeftArmFront : look::Part::RightArmFront;
-        const bool painted = drawingLook && drawingLook->has(part);
         if (!painted) creases();
 
         // Plump paw resting on the keyboard's top edge, so the idle cat visibly has front paws.
-        RectF pawRect(bottom.x - 9.5f, bottom.y - 5.0f, 19.0f, 12.0f);
-        SolidBrush pawFill(coat == CatCoatTheme::Siamese ? siamesePoint() : (patterned(coat) ? pawColor(coat) : limbColor(coat)));
-        g.FillEllipse(&pawFill, pawRect);
+        SolidBrush pawFill(coat == CatCoatTheme::Siamese ? siamesePoint() : limbColor(coat));
+        lg.FillEllipse(&pawFill, pawRect);
         if (painted) {
             // The grid runs from the top of the leg to the bottom of the paw, across from the inner line (toward the
             // cat's middle) to the outer one.
@@ -1670,12 +1721,13 @@ private:
             std::vector<PointF> gridInner(inner), gridOuter(outer);
             gridInner.emplace_back(inner[8].X, tipY); gridOuter.emplace_back(outer[8].X, tipY);
             look::LimbGrid grid(gridInner, gridOuter, 0.0f);
-            GraphicsState st = g.Save();
+            GraphicsState st = lg.Save();
             GraphicsPath legPath;
             between(legPath, tipY);
-            clipToLimb(g, legPath, pawRect);
-            drawingLook->drawBending(g, part, grid);
-            g.Restore(st);
+            clipToLimb(lg, legPath, pawRect);
+            drawingLook->drawBending(lg, part, grid);
+            lg.Restore(st);
+            if (layer) layer->end(fade.first, fade.second, armLayerFade(coat, sittingArmFades));
             creases();
         }
         Pen line(coat == CatCoatTheme::Siamese ? siameseOutline(158) : creaseColor(coat), 1.3f);
@@ -1748,41 +1800,37 @@ private:
         RectF pawRect(end.x - pawR, end.y - pawR * 0.85f, pawR * 2.0f, pawR * 1.7f);
 
         // A look's paint on this leg: the fur side, or the pad side while it waves or swats.
-        auto paintLook = [&] {
+        auto paintLook = [&](Graphics& pg) {
             if (!limbLook || !drawingLook) return;
             const look::Part part = palm > 0.5f ? limbLook->back : limbLook->front;
             if (!drawingLook->has(part)) return;
             look::LimbGrid grid(limbLook->innerIsLeftEdge ? leftEdge : rightEdge, limbLook->innerIsLeftEdge ? rightEdge : leftEdge, pawR);
-            GraphicsState st = g.Save();
-            if (drawingLook->needsClip(part)) clipToLimb(g, limbPath, pawRect);
-            drawingLook->drawBending(g, part, grid);
-            g.Restore(st);
+            GraphicsState st = pg.Save();
+            if (drawingLook->needsClip(part)) clipToLimb(pg, limbPath, pawRect);
+            drawingLook->drawBending(pg, part, grid);
+            pg.Restore(st);
         };
 
-        // A front arm's colors fade in from the chest (see fillArm).
-        if (frontArm) fillArm(g, limbPath, coat, movingArmFades, start, end);
+        // A front arm's colors fade in from the chest (see fillArm). With a look's paint on it, the arm's own colors and
+        // the paint fade in together, as one layer (ArmLayer): the paint fades in from the chest too.
+        const bool grouped = frontArm && limbLook && drawingLook && drawingLook->has(palm > 0.5f ? limbLook->back : limbLook->front);
+        std::unique_ptr<ArmLayer> layer;
+        if (grouped) {
+            fillArm(g, limbPath, coat, movingArmFades, start, end, ArmFill::ChestOnly);   // the Siamese's latte
+            RectF box;
+            limbPath.GetBounds(&box);
+            RectF::Union(box, box, pawRect);
+            layer = std::make_unique<ArmLayer>(g, box);
+        }
+        Graphics& lg = layer ? layer->graphics() : g;
+        if (frontArm) fillArm(lg, limbPath, coat, movingArmFades, start, end, grouped ? ArmFill::Solid : ArmFill::Fading);
+        auto endLayer = [&] { if (layer) layer->end(start, end, armLayerFade(coat, movingArmFades)); };
         if (coat != CatCoatTheme::Siamese) {
             SolidBrush b(limbColor(coat));
-            if (frontArm) {
-                // filled above
-            } else if (patterned(coat)) {
-                // Fade in from the body, so the leg grows out of whatever fur is behind it.
-                Color lc = limbColor(coat), clear(0, lc.GetR(), lc.GetG(), lc.GetB());
-                LinearGradientBrush gradient(PointF(start.x,start.y),PointF(end.x,end.y),clear,lc);
-                gradient.SetWrapMode(WrapModeTileFlipXY);
-                Color colors[3]={clear,lc,lc};
-                REAL positions[3]={0,0.24f,1};gradient.SetInterpolationColors(colors,positions,3);
-                g.FillPath(&gradient,&limbPath);
-            } else g.FillPath(&b, &limbPath);
-            if (!patterned(coat)) g.FillEllipse(&b, pawRect);
-            else {
-                std::vector<PointF> points; int first = (int)(steps*0.72f);
-                for (int i=first; i<=steps; ++i) points.push_back(leftEdge[i]);
-                for (int i=steps; i>=first; --i) points.push_back(rightEdge[i]);
-                SolidBrush cuff(pawColor(coat));
-                g.FillPolygon(&cuff, points.data(), (INT)points.size()); g.FillEllipse(&cuff, pawRect);
-            }
-            paintLook();
+            if (!frontArm) lg.FillPath(&b, &limbPath);
+            lg.FillEllipse(&b, pawRect);
+            paintLook(lg);
+            endLayer();
         } else {
             if (!frontArm) {
                 // Pad gradient endpoints beyond limb geometry + use WrapModeTileFlipXY so GDI+
@@ -1823,8 +1871,9 @@ private:
             }
 
             SolidBrush pawBrush(siamesePoint());
-            g.FillEllipse(&pawBrush, pawRect);
-            paintLook();
+            lg.FillEllipse(&pawBrush, pawRect);
+            paintLook(lg);
+            endLayer();
 
             const auto& outerEdge = outlineOnLeft ? rightEdge : leftEdge;
             Pen op(siameseOutline(frontArm ? 158 : 184), frontArm ? 1.45f : 1.25f);   // a front arm's lines are the sitting legs'

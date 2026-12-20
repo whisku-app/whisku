@@ -42,10 +42,17 @@ for name, source in [('ReferenceRenderer', old), ('CurrentRenderer', (root/'Sour
         sys.exit(f'check-keyboard: {name} has no single "private static func drawKeyboard(": update tests/keyboard/main.swift')
     source = source.replace('private static func drawKeyboard(', 'static func drawKeyboard(')
     (out/(name + '.swift')).write_text(source)
+# The reference version's coat artwork, which its renderer draws the Shorthair and Orange & white with (today they're
+# looks); an empty one if it had none.
+try:
+    coats = subprocess.check_output(['git', '-C', str(root), 'show', f'{reference}:Sources/CoatPatterns.swift'], text=True, stderr=subprocess.DEVNULL)
+except subprocess.CalledProcessError:
+    coats = ''
+(out/'CoatPatterns.swift').write_text(coats)
 PY
 swiftc -O -module-cache-path "$CHECK_DIR/cache" \
     "$ROOT/Sources/Localization.swift" "$ROOT/Sources/Strings.swift" "$ROOT/Sources/KeyMap.swift" "$ROOT/Sources/InputEngine.swift" \
-    "$ROOT/Sources/CoatPatterns.swift" "$ROOT/Sources/LookFile.swift" "$ROOT/Sources/BuiltinLooks.swift" "$ROOT/Sources/LookPaint.swift" "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/ReferenceRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
+    "$CHECK_DIR/CoatPatterns.swift" "$ROOT/Sources/LookFile.swift" "$ROOT/Sources/BuiltinLooks.swift" "$ROOT/Sources/LookPaint.swift" "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/ReferenceRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
     "$ROOT/tests/keyboard/main.swift" -o "$CHECK_DIR/check" \
     -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework ApplicationServices
 # Failing frames go to the given folder, or to a new temporary one that is kept only if the check fails.

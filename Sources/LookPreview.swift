@@ -108,7 +108,7 @@ enum LookPreview {
         text("Look \"\(look.name)\" (base \(look.base.rawValue))", 14, 10, size: 17, bold: true)
 
         let eye: EyeColorTheme
-        switch paint.coat {
+        switch paint.baseCoat {
         case .siamese: eye = .siameseBlue
         case .shorthair: eye = .referenceHazel
         case .orangeWhite: eye = .warmAmber

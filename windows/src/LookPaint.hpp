@@ -272,17 +272,31 @@ public:
                  { ColorKey::Outline, { 0xB4, 0xB9, 0xBF, 255 } }, { ColorKey::BodyOutline, { 0x9A, 0xA0, 0xA6, 255 } } };
     }
 
-    explicit Paint(const Look& look) : look_(look) {
-        switch (look.base) {
-            case Base::Black: case Base::Blank: coat = CatCoatTheme::ClassicBlack; break;
-            case Base::Siamese: coat = CatCoatTheme::Siamese; break;
-            case Base::Shorthair: coat = CatCoatTheme::Shorthair; break;
-            case Base::OrangeWhite: coat = CatCoatTheme::OrangeWhite; break;
-        }
-        auto all = baseColors(look.base);
+    /// The Shorthair's or the Orange & white's built-in look, ready to draw (made once), or null for the other cats.
+    /// Never freed: its brushes would otherwise be freed after GDI+ shuts down.
+    static const Paint* builtin(CatCoatTheme coat) {
+        static const Paint* shorthair = builtinLook(Base::Shorthair) ? new Paint(*builtinLook(Base::Shorthair), CatCoatTheme::Shorthair) : nullptr;
+        static const Paint* orangeWhite = builtinLook(Base::OrangeWhite) ? new Paint(*builtinLook(Base::OrangeWhite), CatCoatTheme::OrangeWhite) : nullptr;
+        return coat == CatCoatTheme::Shorthair ? shorthair : coat == CatCoatTheme::OrangeWhite ? orangeWhite : nullptr;
+    }
+
+    explicit Paint(const Look& look) : Paint(look, baseCoatOf(look.base)) {}
+
+    Paint(const Look& look, CatCoatTheme base) : look_(look) {
+        // On a Shorthair or Orange & white base, the built-in look's colors and paint come first (their pattern is
+        // paint), and the cat is drawn as the black cat's shape in those colors (as on the Mac).
+        const Look* builtinBase = look.base == Base::Black ? nullptr : builtinLook(look.base);
+        baseCoat = base;
+        coat = builtinBase || base == CatCoatTheme::Shorthair || base == CatCoatTheme::OrangeWhite ? CatCoatTheme::ClassicBlack : base;
+        std::map<ColorKey, look::Color> all;
+        if (builtinBase) all = builtinBase->colors;
+        for (const auto& [key, c] : baseColors(look.base)) all[key] = c;
         for (const auto& [key, c] : look.colors) all[key] = c;
         for (const auto& [key, c] : all) colors_[key] = Gdiplus::Color(c.a, c.r, c.g, c.b);
-        for (const auto& [part, shapes] : look.parts) {
+        std::map<Part, std::vector<Shape>> allParts;
+        if (builtinBase) allParts = builtinBase->parts;
+        for (const auto& [part, shapes] : look.parts) allParts[part].insert(allParts[part].end(), shapes.begin(), shapes.end());
+        for (const auto& [part, shapes] : allParts) {
             if (shapes.empty()) continue;
             std::vector<Piece> list;
             bool clip = false;
@@ -360,7 +374,18 @@ public:
         }
     }
 
+    /// The cat drawn: the base's own, or the black cat for the Shorthair and Orange & white (their pattern is paint).
     CatCoatTheme coat = CatCoatTheme::ClassicBlack;
+    /// The cat the look starts from, for its face (the line of a closed eye).
+    CatCoatTheme baseCoat = CatCoatTheme::ClassicBlack;
+    static CatCoatTheme baseCoatOf(Base b) {
+        switch (b) {
+            case Base::Siamese: return CatCoatTheme::Siamese;
+            case Base::Shorthair: return CatCoatTheme::Shorthair;
+            case Base::OrangeWhite: return CatCoatTheme::OrangeWhite;
+            default: return CatCoatTheme::ClassicBlack;
+        }
+    }
 
     /// The tucked hind paws' paint, body-local: the paw down to the curved line under it (see Sources/LookPaint.swift).
     static Gdiplus::RectF tuckedPawLeft() { return Gdiplus::RectF(-35.0f, 1.0f, 17.0f, 15.0f); }
@@ -370,6 +395,13 @@ public:
 
     const Look& look() const { return look_; }
     bool has(Part p) const { return pieces_.count(p) > 0; }
+    /// The points a part is drawn with (for the self-test: the same as the checker counts).
+    size_t drawnPoints(Part p) const {
+        size_t n = 0;
+        auto it = pieces_.find(p);
+        if (it != pieces_.end()) for (const auto& piece : it->second) for (const auto& ring : piece.rings) n += ring.size();
+        return n;
+    }
     bool needsClip(Part p) const { auto it = needsClip_.find(p); return it != needsClip_.end() && it->second; }
     std::optional<Gdiplus::Color> color(ColorKey k) const {
         auto it = colors_.find(k);
@@ -552,7 +584,15 @@ public:
                     for (auto& q : seen) q = place(q);
                     rings.push_back(std::move(seen));
                 }
-                paint(g, piece, *makePath(piece, rings));
+                auto path = makePath(piece, rings);
+                paint(g, piece, *path);
+                // Over a whole-head fill, an opaque fill also gets a thin edge in its own color: where it meets the head's
+                // edge, its soft edge would let the fill under it show through as a hairline (as on the Mac).
+                if (whole && piece.color.GetA() == 255) {
+                    Gdiplus::Pen edge(piece.color, 0.6f);
+                    edge.SetLineJoin(Gdiplus::LineJoinRound);
+                    g.DrawPath(&edge, path.get());
+                }
                 continue;
             }
             // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round.

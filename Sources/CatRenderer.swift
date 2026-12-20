@@ -12,7 +12,6 @@ enum CatHitZone {
 }
 
 enum CatRenderer {
-    private static func patterned(_ coat: CatCoatTheme) -> Bool { coat == .shorthair || coat == .orangeWhite }
     private static func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
         NSColor(calibratedRed: CGFloat((hex >> 16) & 255)/255,
                 green: CGFloat((hex >> 8) & 255)/255, blue: CGFloat(hex & 255)/255, alpha: alpha)
@@ -28,13 +27,10 @@ enum CatRenderer {
         ctx.addPath(path); ctx.strokePath()
         ctx.restoreGState()
     }
-    /// A coat's own fur color. Its pattern's shapes in this color are fur too, so a look's Fur recolors them (the
-    /// Shorthair's gray head, the Orange & white's white blaze).
-    private static func coatFur(_ coat: CatCoatTheme) -> Int? {
-        coat == .shorthair ? 0xC2C5C1 : (coat == .orangeWhite ? 0xF2EEE4 : nil)
-    }
+    /// The Shorthair and the Orange & white are drawn as looks on the black cat's shape (LookPaint.builtin), so only the
+    /// black cat and the Siamese have colors of their own here.
     private static func bodyColor(_ coat: CatCoatTheme) -> NSColor {
-        lookColor(.fur) ?? (coatFur(coat).map { rgb($0) } ?? catBlack)
+        lookColor(.fur) ?? catBlack
     }
     /// The Siamese body's cream (a look's fur color replaces it).
     private static func siameseBody() -> NSColor { lookColor(.fur) ?? siameseCream }
@@ -43,17 +39,15 @@ enum CatRenderer {
         if let c = lookColor(.outline) { return c.withAlphaComponent(c.alphaComponent * alpha / 0.88) }
         return siameseOutline.withAlphaComponent(alpha)
     }
-    private static func limbColor(_ coat: CatCoatTheme) -> NSColor {
-        coat == .orangeWhite ? rgb(0xD8AA73) : bodyColor(coat)
-    }
+    private static func limbColor(_ coat: CatCoatTheme) -> NSColor { bodyColor(coat) }
     private static func pawColor(_ coat: CatCoatTheme) -> NSColor {
-        patterned(coat) ? rgb(0xF2EEE4) : (coat == .siamese ? siamesePoint : bodyColor(coat))
+        coat == .siamese ? siamesePoint : bodyColor(coat)
     }
     private static func earTailColor(_ coat: CatCoatTheme) -> NSColor {
         coat == .siamese ? siamesePoint : limbColor(coat)
     }
     private static func creaseColor(_ coat: CatCoatTheme) -> NSColor {
-        lookColor(.outline) ?? (patterned(coat) ? rgb(0x8B8171, 0.60) : legLineGray)
+        lookColor(.outline) ?? legLineGray
     }
     /// Whether the cat may be waving now (the break reminder, or an AI agent waiting). The paw's height says how far.
     private static func mayWave(_ physics: CatPhysics) -> Bool { physics.wantsAttention }
@@ -61,13 +55,13 @@ enum CatRenderer {
     private static func pawLineColor(_ coat: CatCoatTheme) -> NSColor {
         coat == .siamese ? siameseLine(0.62) : creaseColor(coat)
     }
-    /// The pad on the back of a paw: brown on the dark paws (black, Siamese), pink on the white ones.
+    /// The pad on the back of a paw: brown, or a look's (the Shorthair's and Orange & white's are pink).
     private static func padColor(_ coat: CatCoatTheme) -> NSColor {
-        lookColor(.pads) ?? (patterned(coat) ? rgb(0xF5A3B5) : rgb(0x8F6352))
+        lookColor(.pads) ?? rgb(0x8F6352)
     }
     private static func padEdgeColor(_ coat: CatCoatTheme) -> NSColor {
         if let pads = lookColor(.pads) { return blendColor(pads, .black, t: 0.3).withAlphaComponent(0.6) }
-        return patterned(coat) ? rgb(0xC9788A, 0.6) : rgb(0x5E3E33, 0.6)
+        return rgb(0x5E3E33, 0.6)
     }
 
     static let catBlack = NSColor(calibratedRed: 0.085, green: 0.085, blue: 0.095, alpha: 1.0)
@@ -87,8 +81,12 @@ enum CatRenderer {
 
     /// The look the user's own cat wears (a friend's cat over Cat Link never wears it).
     static var activeLook: LookPaint?
-    /// The look being drawn right now (set for the length of one `draw` call).
+    /// The look being drawn right now (set for the length of one `draw` call): the user's own, or the Shorthair's or
+    /// Orange & white's built-in one.
     private static var drawingLook: LookPaint?
+    /// The cat being drawn's own coat, for its face (the line of a closed eye): the Shorthair and the Orange & white are
+    /// drawn as the black cat with their look on.
+    private static var faceCoat: CatCoatTheme = .classicBlack
     /// Pictures made from the command line (`--look-preview`) use these instead of this Mac's settings.
     static var pictureThemes: (keyboard: KeyboardTheme, eye: EyeColorTheme)?
 
@@ -142,10 +140,12 @@ enum CatRenderer {
         ctx.setShouldAntialias(true)
 
         let settings = CatSettings.shared
-        let look = physics.appearance == nil ? activeLook : nil
+        let ownCoat = physics.appearance?.coat ?? settings.coatTheme
+        let look = (physics.appearance == nil ? activeLook : nil) ?? LookPaint.builtin(for: ownCoat)
         drawingLook = look
+        faceCoat = look?.baseCoat ?? ownCoat
         defer { drawingLook = nil }
-        let coat = look?.coat ?? physics.appearance?.coat ?? settings.coatTheme
+        let coat = look?.coat ?? ownCoat
         let keyboardTheme = physics.appearance?.keyboard ?? pictureThemes?.keyboard ?? settings.keyboardTheme
         let eyeTheme = physics.appearance?.eye ?? pictureThemes?.eye ?? settings.eyeTheme
         let breath = sin(physics.time * 2.1) * 1.6
@@ -836,23 +836,6 @@ enum CatRenderer {
         ctx.addCurve(to: tip, control1: c1, control2: c2)
         let tailLine = ctx.path
         ctx.strokePath()
-        if patterned(coat), let line = tailLine {
-            ctx.saveGState()
-            ctx.addPath(line.copy(strokingWithWidth: 11, lineCap: .round, lineJoin: .round, miterLimit: 10))
-            ctx.clip()
-            ctx.setStrokeColor(rgb(coat == .shorthair ? 0x55595A : 0xA57543, 0.50).cgColor)
-            ctx.setLineWidth(3.5); ctx.setLineCap(.butt)
-            for t: CGFloat in [0.50, 0.78] where shown >= 1 {
-                let u = 1-t
-                let p = CGPoint(x: u*u*u*root.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*tip.x,
-                                y: u*u*u*root.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*tip.y)
-                let dx = 3*u*u*(c1.x-root.x)+6*u*t*(c2.x-c1.x)+3*t*t*(tip.x-c2.x)
-                let dy = 3*u*u*(c1.y-root.y)+6*u*t*(c2.y-c1.y)+3*t*t*(tip.y-c2.y)
-                let length = max(0.001, hypot(dx,dy)), nx = -dy/length*8, ny = dx/length*8
-                ctx.move(to: CGPoint(x:p.x+nx,y:p.y+ny)); ctx.addLine(to: CGPoint(x:p.x-nx,y:p.y-ny)); ctx.strokePath()
-            }
-            ctx.restoreGState()
-        }
         // A look's tail paint sits on the whole tail, so it slides out of sight as the tail tucks away.
         if let look = drawingLook, look.has(.tail), let line = tailLine {
             ctx.saveGState()
@@ -956,19 +939,16 @@ enum CatRenderer {
             }
             ctx.restoreGState()
         }
-        // A look's head and belly paint goes inside the same clip as the coat's own marks.
+        // A look's head and belly paint goes inside the silhouette.
         let bodyLook = drawingLook.flatMap { $0.has(.head) || $0.has(.belly) ? $0 : nil }
         ctx.saveGState()
         if coat != .siamese {
             ctx.setFillColor(bodyColor(coat).cgColor)
             ctx.addPath(path)
             ctx.fillPath()
-            if patterned(coat) || bodyLook != nil {
+            if let bodyLook {
                 ctx.saveGState(); ctx.addPath(path); ctx.clip()
-                if patterned(coat) {
-                    drawCoatMarks(in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics, coat: coat)
-                }
-                if let bodyLook { drawLookBody(bodyLook, in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics) }
+                drawLookBody(bodyLook, in: ctx, seatX: seatX, seatY: seatY, head: headCenter, physics: physics)
                 ctx.restoreGState()
             }
         } else {
@@ -1080,7 +1060,7 @@ enum CatRenderer {
 
     /// The chest turns a little with the head. When the head turns, the outline beside the neck moves with it (the head's
     /// center 7.5 points all the way round, its cheeks 1.2 more), so the body's colors there move along by the same amount:
-    /// all of it at the cheeks, none at the hips, the way the cat looks. The coat's body marks and a look's belly paint both do.
+    /// all of it at the cheeks, none at the hips, the way the cat looks. A look's belly paint does.
     static let chestTurnDistance: CGFloat = 8.7
     /// The outline from cheek to hip at rest (body-local heights): cheek, its two control points, hip.
     private static let neckY: [CGFloat] = [-95, -76, -48, -14]
@@ -1098,37 +1078,23 @@ enum CatRenderer {
         let t = (lo + hi) / 2
         return 1 - 3 * t * t + 2 * t * t * t
     }
-    private static func coatMarkPoint(_ p: CGPoint, headSurface: Bool, skull: Bool, coat: CatCoatTheme, seatX: CGFloat, seatY: CGFloat,
-                                      head: CGPoint, physics: CatPhysics) -> CGPoint {
-        if headSurface {
-            let depth: CGFloat = coat == .orangeWhite
-                ? 29.6 * sqrt(max(0, 1 - pow(p.x / 46, 2) - pow(p.y / 40, 2))) : 27.5
-            let projected = skull ? p : projectHead3D(x: p.x, y: p.y, z: depth,
-                                          yawRad: physics.headYaw.value * 0.50,
-                                          pitchRad: physics.headPitch.value * 0.36).pt
-            let c = cos(physics.headTilt.value), s = sin(physics.headTilt.value)
-            return CGPoint(x: head.x + projected.x*c - projected.y*s,
-                           y: head.y + projected.x*s + projected.y*c)
-        }
-        let sy = physics.bodySquash.value, sx = 1 + (1 - sy) * 0.55
-        let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
-        let x = p.x + physics.headYaw.value * chestTurnDistance * chestTurn(p.y)
-        return CGPoint(x: seatX + x*sx*c - p.y*sy*s,
-                       y: seatY + x*sx*s + p.y*sy*c)
-    }
     /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, its chest
     /// turns a little with the head (chestTurn), and it goes round the head; the head paint lies on the head ball (HeadBall), which turns with the head like the eyes,
     /// and tilts with it.
     private static func drawLookBody(_ look: LookPaint, in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
                                      head: CGPoint, physics: CatPhysics) {
         let yaw = physics.headYaw.value * 0.50, pitch = physics.headPitch.value * 0.36, tilt = physics.headTilt.value
+        // Where head paint shows, built once this frame: belly paint goes round it, and a whole-head fill is cut to it.
+        var cover: CGPath?
         if look.has(.belly) {
             let sy = physics.bodySquash.value, sx = 1 + (1 - sy) * 0.55
             let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
             // The head covers the body: belly paint goes round the head ball, not over it.
+            let headCover = LookPaint.headCover(center: head, yaw: yaw, pitch: pitch, tilt: tilt)
+            cover = headCover
             ctx.saveGState()
             ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000))
-            ctx.addPath(LookPaint.headCover(center: head, yaw: yaw, pitch: pitch, tilt: tilt))
+            ctx.addPath(headCover)
             ctx.clip(using: .evenOdd)
             let m = CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c, tx: seatX, ty: seatY)
             let shift = physics.headYaw.value * chestTurnDistance
@@ -1137,7 +1103,7 @@ enum CatRenderer {
             ctx.restoreGState()
         }
         if look.has(.head) {
-            look.drawHead(in: ctx, center: head, yaw: yaw, pitch: pitch, tilt: tilt)
+            look.drawHead(in: ctx, center: head, yaw: yaw, pitch: pitch, tilt: tilt, cover: cover)
         }
     }
 
@@ -1171,74 +1137,6 @@ enum CatRenderer {
         clip.closeSubpath()
         ctx.addPath(clip)
         ctx.clip()
-    }
-
-    private static func drawCoatMarks(in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
-                                      head: CGPoint, physics: CatPhysics, coat: CatCoatTheme) {
-        let marks = CoatPatterns.marks(for: coat)
-        func markPath(_ mark: CoatMark) -> CGMutablePath {
-            let path = CGMutablePath()
-            for (i, point) in mark.points.enumerated() {
-                let p = coatMarkPoint(point, headSurface: mark.head, skull: mark.skull, coat: coat, seatX: seatX, seatY: seatY, head: head, physics: physics)
-                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-            }
-            if mark.width == 0 { path.closeSubpath() }
-            return path
-        }
-        // The coat's own face colors end where the head ball ends, like a look's head paint. The head's marks are cut as one
-        // group, so their soft edges along the cut don't leave a hairline of the color underneath.
-        // Body colors listed before the face lie under the head, so they don't show inside it (the Shorthair's white
-        // chest): the head's fur is filled over them there, source-atop (cheaper than cutting them round it, which is kept for a
-        // see-through fur, where a second coat of it would show). The ones listed after the face lie over it and are drawn
-        // whole (the Orange & white's orange patches).
-        let face = LookPaint.headCover(center: head, yaw: physics.headYaw.value * 0.50, pitch: physics.headPitch.value * 0.36,
-                                       tilt: physics.headTilt.value)
-        func endRun(_ run: Bool?) {
-            guard let run else { return }
-            if run { ctx.endTransparencyLayer() }
-            ctx.restoreGState()
-        }
-        let fur = bodyColor(coat), refill = fur.alphaComponent >= 1
-        let furMark = lookColor(.fur) != nil ? coatFur(coat) : nil   // the pattern's fur-colored shapes take the look's Fur
-        var run: Bool?   // the kind of marks being drawn: the head's (true) or the body's
-        var afterFace = false, under = false
-        // Source-atop: the fill only recolors what's there, so the outline's soft edge keeps its coverage (a plain fill
-        // would give it a second coat where the head's edge meets the outline).
-        func coverUnder() {
-            guard under && refill else { return }
-            ctx.saveGState(); ctx.setBlendMode(.sourceAtop)
-            ctx.setFillColor(fur.cgColor); ctx.addPath(face); ctx.fillPath()
-            ctx.restoreGState()
-        }
-        for mark in marks {
-            if mark.head != run {
-                endRun(run)
-                if mark.head && !afterFace { coverUnder() }
-                ctx.saveGState()
-                if mark.head {
-                    ctx.addPath(face); ctx.clip(); ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-                    afterFace = true
-                } else if !afterFace {
-                    under = true
-                    if !refill {
-                        ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000)); ctx.addPath(face); ctx.clip(using: .evenOdd)
-                    }
-                }
-                run = mark.head
-            }
-            ctx.saveGState()
-            let path = markPath(mark)
-            let color = mark.rgb == furMark ? fur.withAlphaComponent(fur.alphaComponent * mark.alpha) : rgb(mark.rgb, mark.alpha)
-            if mark.width == 0 {
-                path.closeSubpath(); ctx.setFillColor(color.cgColor); ctx.addPath(path); ctx.fillPath()
-            } else {
-                ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(mark.width)
-                ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.addPath(path); ctx.strokePath()
-            }
-            ctx.restoreGState()
-        }
-        endRun(run)
-        if !afterFace { coverUnder() }   // a coat with no face marks after its body marks
     }
 
     // MARK: - 3rd Key Hind Foot Easter Egg
@@ -1473,7 +1371,7 @@ enum CatRenderer {
         if physics.isYawning {
             let inward = -sign   // toward the nose
             // Amber lines would vanish on a tabby face: dark lines there.
-            let lineColor = coat == .orangeWhite ? rgb(0x6B4426) : coat == .shorthair ? rgb(0x45484A) : eyeColor
+            let lineColor = faceCoat == .orangeWhite ? rgb(0x6B4426) : faceCoat == .shorthair ? rgb(0x45484A) : eyeColor
             ctx.setStrokeColor(lineColor.cgColor)
             ctx.setLineWidth(2.6)
             ctx.setLineCap(.round)
@@ -1488,7 +1386,7 @@ enum CatRenderer {
 
         // Mode 0b: closed while the paws cover them (a password field); the line peeks out beside the paw.
         if physics.coverLevel > 0.55 {
-            let lineColor = coat == .orangeWhite ? rgb(0x6B4426) : coat == .shorthair ? rgb(0x45484A) : eyeColor
+            let lineColor = faceCoat == .orangeWhite ? rgb(0x6B4426) : faceCoat == .shorthair ? rgb(0x45484A) : eyeColor
             ctx.setStrokeColor(lineColor.cgColor)
             ctx.setLineWidth(2.6)
             ctx.setLineCap(.round)
@@ -1627,7 +1525,7 @@ enum CatRenderer {
         let wiggle = sin(physics.time * 4.5) * (max(physics.petHeadIntensity, physics.petBodyIntensity) * 1.2)
         ctx.saveGState()
         let wColor = lookColor(.whiskers)
-            ?? ((coat == .siamese) ? siameseWhisker : (patterned(coat) ? rgb(0x8D8170) : whiskerColor).withAlphaComponent(0.68))
+            ?? ((coat == .siamese) ? siameseWhisker : whiskerColor.withAlphaComponent(0.68))
         ctx.setStrokeColor(wColor.cgColor)
         ctx.setLineWidth(1.0)
         ctx.setLineCap(.round)
@@ -1818,19 +1716,15 @@ enum CatRenderer {
 
     // MARK: - The front arms' colors
 
-    /// One layer's fade from see-through, as shares of the arm from the chest down; a soft fade is 0.9 of the way at
-    /// 57% of it.
+    /// A fade from see-through, as shares of the arm from the chest down; a soft fade is 0.9 of the way at 57% of it.
     private struct ArmFade { let start: CGFloat, end: CGFloat, soft: Bool }
-    private struct ArmFades { let chest: ArmFade, coat: ArmFade, siamese: (start: CGFloat, end: CGFloat) }
-    /// An arm grows out of the chest in two layers, each fading in from see-through over its own share of the arm:
-    /// first the chest's own color (it covers a look's belly paint behind the arm), then the coat's arm color (the
-    /// Shorthair's gray, the Orange & white's orange, the Siamese's mocha, darkening to its point by the paw). Moving
-    /// arms fade sooner, so an arm reaching for the mouse is solid where it leaves the chest. (Tuned by the user on a
-    /// test page, 2026-12-20.)
-    private static let sittingArmFades = ArmFades(chest: ArmFade(start: 0, end: 0.40, soft: true),
-                                                  coat: ArmFade(start: 0.06, end: 0.47, soft: true), siamese: (0.05, 0.52))
-    private static let movingArmFades = ArmFades(chest: ArmFade(start: 0, end: 0.20, soft: false),
-                                                 coat: ArmFade(start: 0, end: 0.35, soft: false), siamese: (0.16, 0.49))
+    private struct ArmFades { let chest: ArmFade, siamese: (start: CGFloat, end: CGFloat) }
+    /// An arm grows out of the chest, fading in from see-through: the chest's own color (it covers a look's belly paint
+    /// behind the arm), or, on an arm with a look's paint, the arm and its paint together (armLayer); one fade for every
+    /// cat. The Siamese's mocha fades in over its latte chest, darkening to its point by the paw. Moving arms fade sooner,
+    /// so an arm reaching for the mouse is solid where it leaves the chest. (Tuned by the user on a test page, 2026-12-20.)
+    private static let sittingArmFades = ArmFades(chest: ArmFade(start: 0, end: 0.40, soft: true), siamese: (0.05, 0.52))
+    private static let movingArmFades = ArmFades(chest: ArmFade(start: 0, end: 0.20, soft: false), siamese: (0.16, 0.49))
     /// The arms' gradients depend only on their colors and fades, not on an arm's points: each is made once and kept
     /// (making them for every arm on every frame cost every cat about 0.08 ms a frame). A handful per cat; emptied if
     /// it ever grows (a look's colors changing as it's edited).
@@ -1861,36 +1755,72 @@ enum CatRenderer {
             return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: locations)
         }
     }
-    /// The chest's color behind the arms: the Shorthair's white chest, the Siamese body's latte, the others' fur.
+    /// The chest's color behind the arms: the Siamese body's latte, the others' fur.
     private static func chestColor(_ coat: CatCoatTheme) -> NSColor {
-        if coat == .shorthair { return rgb(0xF2EEE4) }
         if coat == .siamese { return lookColor(.fur).map { blendColor($0, siameseMocha, t: 0.2) } ?? siameseLatte }
         return bodyColor(coat)
     }
-    /// An arm's two layers (the caller has clipped to the arm), fading from `from` to `to`.
-    private static func fillArm(in ctx: CGContext, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint) {
-        func layer(_ gradient: CGGradient?) {
-            guard let gradient else { return }
-            ctx.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    private static func drawArmGradient(_ gradient: CGGradient?, in ctx: CGContext, from: CGPoint, to: CGPoint) {
+        guard let gradient else { return }
+        ctx.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+    /// The Siamese arm's mocha, fading in and darkening to its point by the paw (`solid`: not fading in, for armLayer).
+    private static func siameseArm(_ fades: ArmFades, solid: Bool) -> CGGradient? {
+        armGradient(ArmGradientKey(space: solid ? -2 : -1, components: [], start: fades.siamese.start, end: fades.siamese.end, soft: false)) {
+            let colors = [siameseMocha.withAlphaComponent(solid ? 1 : 0).cgColor, siameseMocha.withAlphaComponent(solid ? 1 : 0).cgColor,
+                          siameseMocha.cgColor, siamesePoint.cgColor] as CFArray
+            return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
+                              locations: [0, fades.siamese.start, fades.siamese.end, 1])
         }
-        // A plain cat (no pattern, not the Siamese, opaque fur, no paint on its belly): the chest layer is the fur over
-        // the same fur, so a plain fill draws the same picture without a gradient.
+    }
+    /// An arm's colors (the caller has clipped to the arm), fading from `from` to `to`.
+    private static func fillArm(in ctx: CGContext, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint) {
+        // A plain cat (not the Siamese, opaque fur, no paint on its belly): the chest layer is the fur over the same fur,
+        // so a plain fill draws the same picture without a gradient.
         let chest = chestColor(coat)
-        if !patterned(coat) && coat != .siamese && chest.alphaComponent >= 1 && !(drawingLook?.has(.belly) ?? false) {
+        if coat != .siamese && chest.alphaComponent >= 1 && !(drawingLook?.has(.belly) ?? false) {
             ctx.setFillColor(chest.cgColor)
             ctx.fill(ctx.boundingBoxOfClipPath)
             return
         }
-        layer(fadeIn(chest, fades.chest))
-        if patterned(coat) { layer(fadeIn(limbColor(coat), fades.coat)) }
-        else if coat == .siamese {
-            layer(armGradient(ArmGradientKey(space: -1, components: [], start: fades.siamese.start, end: fades.siamese.end, soft: false)) {
-                let colors = [siameseMocha.withAlphaComponent(0).cgColor, siameseMocha.withAlphaComponent(0).cgColor,
-                              siameseMocha.cgColor, siamesePoint.cgColor] as CFArray
+        drawArmGradient(fadeIn(chest, fades.chest), in: ctx, from: from, to: to)
+        if coat == .siamese { drawArmGradient(siameseArm(fades, solid: false), in: ctx, from: from, to: to) }
+    }
+
+    /// An arm with a look's paint on it: one layer. The arm's own colors (solid), its paw and its paint are drawn in a
+    /// transparency layer, then faded in from the chest together (destination-in) and laid on, so the paint fades in
+    /// like the arm: the chest fade; the Siamese its mocha fade, over its latte chest drawn first. `box`: the arm and its
+    /// paw (the layer is only that big); `clip` clips to the arm. End it with endArmLayer.
+    private static func beginArmLayer(in ctx: CGContext, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint,
+                                      box: CGRect, clip: () -> Void) {
+        if coat == .siamese {
+            ctx.saveGState(); clip()
+            drawArmGradient(fadeIn(chestColor(coat), fades.chest), in: ctx, from: from, to: to)
+            ctx.restoreGState()
+        }
+        ctx.saveGState()
+        ctx.clip(to: box.insetBy(dx: -2, dy: -2))
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    }
+    private static let armMaskColor = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+    private static func endArmLayer(in ctx: CGContext, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint) {
+        let mask: CGGradient?
+        if coat == .siamese {
+            mask = armGradient(ArmGradientKey(space: -3, components: [], start: fades.siamese.start, end: fades.siamese.end, soft: false)) {
+                let colors = [armMaskColor.withAlphaComponent(0).cgColor, armMaskColor.withAlphaComponent(0).cgColor,
+                              armMaskColor.cgColor, armMaskColor.cgColor] as CFArray
                 return CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
                                   locations: [0, fades.siamese.start, fades.siamese.end, 1])
-            })
+            }
+        } else {
+            mask = fadeIn(armMaskColor, fades.chest)
         }
+        ctx.saveGState()
+        ctx.setBlendMode(.destinationIn)
+        drawArmGradient(mask, in: ctx, from: from, to: to)
+        ctx.restoreGState()
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
 
     /// Signature tucked sitting front legs (black with mint lines OR Siamese cream-to-chocolate socks!)
@@ -1901,29 +1831,36 @@ enum CatRenderer {
         func between(downTo y: CGFloat) -> CGPath { idleLegOutline(edges, downTo: y) }
         ctx.saveGState()
 
-        // The leg's colors fading in from the chest (see fillArm), then a patterned coat's white sock.
-        ctx.saveGState()
-        ctx.addPath(between(downTo: bottom.y + 6))
-        ctx.clip()
+        let pawRect = CGRect(x: bottom.x - 9.5, y: bottom.y - 5, width: 19, height: 12)
+        let part: LookPart = isLeft ? .leftArmFront : .rightArmFront
         let fade = sittingFadeLine(top: top, bottom: bottom, edges: edges)
-        fillArm(in: ctx, coat: coat, fades: sittingArmFades, from: fade.from, to: fade.to)
-        if patterned(coat) {
-            ctx.setFillColor(pawColor(coat).cgColor)
-            let cuff = CGRect(x: bottom.x - 7.5, y: bottom.y - 13, width: 15, height: 18)
-            ctx.addPath(CGPath(roundedRect: cuff, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
-            ctx.fillPath()
+        let legClip = between(downTo: bottom.y + 6)
+        // The leg's colors fading in from the chest (see fillArm). With a look's paint on it, the leg's own colors, its
+        // paw and the paint fade in together, as one layer (beginArmLayer).
+        let group = drawingLook?.has(part) ?? false
+        if group {
+            beginArmLayer(in: ctx, coat: coat, fades: sittingArmFades, from: fade.from, to: fade.to,
+                          box: between(downTo: pawRect.maxY).boundingBoxOfPath.union(pawRect)) { ctx.addPath(legClip); ctx.clip() }
+        }
+        ctx.saveGState()
+        ctx.addPath(legClip)
+        ctx.clip()
+        if !group {
+            fillArm(in: ctx, coat: coat, fades: sittingArmFades, from: fade.from, to: fade.to)
+        } else if coat == .siamese {
+            drawArmGradient(siameseArm(sittingArmFades, solid: true), in: ctx, from: fade.from, to: fade.to)
+        } else {
+            ctx.setFillColor(limbColor(coat).cgColor)
+            ctx.fill(ctx.boundingBoxOfClipPath)
         }
         ctx.restoreGState()
 
         // Plump paw resting on the keyboard's top edge, so the idle cat visibly has front paws.
-        let pawRect = CGRect(x: bottom.x - 9.5, y: bottom.y - 5, width: 19, height: 12)
-        let pawFill: NSColor = coat == .siamese ? siamesePoint : (patterned(coat) ? pawColor(coat) : limbColor(coat))
-        ctx.setFillColor(pawFill.cgColor)
+        ctx.setFillColor((coat == .siamese ? siamesePoint : limbColor(coat)).cgColor)
         ctx.fillEllipse(in: pawRect)
 
         // A look's paint on the sitting leg (its fur side): the grid runs from the top of the leg to the bottom of
         // the paw, across from the inner line (toward the cat's middle) to the outer one.
-        let part: LookPart = isLeft ? .leftArmFront : .rightArmFront
         if let look = drawingLook, look.has(part) {
             let grid = LimbGrid(inner: inner + [CGPoint(x: inner[8].x, y: pawRect.maxY)],
                                 outer: outer + [CGPoint(x: outer[8].x, y: pawRect.maxY)], tipLength: 0)
@@ -1932,6 +1869,7 @@ enum CatRenderer {
             look.drawBending(part, in: ctx, grid: grid)
             ctx.restoreGState()
         }
+        if group { endArmLayer(in: ctx, coat: coat, fades: sittingArmFades, from: fade.from, to: fade.to) }
 
         let lineColor = (coat == .siamese) ? siameseLine(0.62) : creaseColor(coat)
         ctx.setStrokeColor(lineColor.cgColor)
@@ -2022,39 +1960,24 @@ enum CatRenderer {
         }
 
         ctx.saveGState()
-        // A front arm's colors fade in from the chest (see fillArm).
-        if frontArm {
+        // A front arm's colors fade in from the chest (see fillArm). With a look's paint on it, the arm's own colors and
+        // the paint fade in together, as one layer (beginArmLayer): the paint fades in from the chest too.
+        let shownPart = lookParts.map { palm > 0.5 ? $0.back : $0.front }
+        let group = frontArm && shownPart.map { drawingLook?.has($0) ?? false } == true
+        if group {
+            beginArmLayer(in: ctx, coat: coat, fades: movingArmFades, from: start, to: end,
+                          box: limbPath.boundingBoxOfPath.union(pawRect)) { ctx.addPath(limbPath); ctx.clip() }
+        } else if frontArm {
             ctx.saveGState(); ctx.addPath(limbPath); ctx.clip()
             fillArm(in: ctx, coat: coat, fades: movingArmFades, from: start, to: end)
             ctx.restoreGState()
         }
         if coat != .siamese {
             ctx.setFillColor(limbColor(coat).cgColor)
-            if frontArm {
-                // filled above
-            } else if patterned(coat) {
-                // Fade in from the body, so the leg grows out of whatever fur is behind it.
-                ctx.addPath(limbPath)
-                ctx.saveGState(); ctx.clip()
-                let colors = [limbColor(coat).withAlphaComponent(0).cgColor, limbColor(coat).cgColor] as CFArray
-                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.24]) {
-                    ctx.drawLinearGradient(gradient, start: start, end: end,
-                                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-                }
-                ctx.restoreGState()
-            } else { ctx.addPath(limbPath); ctx.fillPath() }
-            if !patterned(coat) { ctx.fillEllipse(in: pawRect) }
-            if patterned(coat) {
-                let cuff = CGMutablePath()
-                let first = Int(CGFloat(steps) * 0.72)
-                cuff.move(to: leftEdge[first])
-                for pt in leftEdge.dropFirst(first + 1) { cuff.addLine(to: pt) }
-                for pt in rightEdge.dropFirst(first).reversed() { cuff.addLine(to: pt) }
-                cuff.closeSubpath()
-                ctx.setFillColor(pawColor(coat).cgColor); ctx.addPath(cuff); ctx.fillPath()
-                ctx.fillEllipse(in: pawRect)
-            }
+            if !frontArm || group { ctx.addPath(limbPath); ctx.fillPath() }
+            ctx.fillEllipse(in: pawRect)
             paintLook()
+            if group { endArmLayer(in: ctx, coat: coat, fades: movingArmFades, from: start, to: end) }
         } else {
             // Siamese chocolate-dipped socks gradient along the hind leg, starting see-through at the body.
             if !frontArm {
@@ -2072,12 +1995,17 @@ enum CatRenderer {
                     ctx.drawLinearGradient(grad, start: start, end: end, options: [.drawsAfterEndLocation])
                 }
                 ctx.restoreGState()
+            } else if group {
+                ctx.saveGState(); ctx.addPath(limbPath); ctx.clip()
+                drawArmGradient(siameseArm(movingArmFades, solid: true), in: ctx, from: start, to: end)
+                ctx.restoreGState()
             }
 
             // Solid rich espresso-chocolate rounded paw tip (no winding-rule overlap artifacts!)
             ctx.setFillColor(siamesePoint.cgColor)
             ctx.fillEllipse(in: pawRect)
             paintLook()
+            if group { endArmLayer(in: ctx, coat: coat, fades: movingArmFades, from: start, to: end) }
 
             // Clean outer edge outline on Siamese arm (fading in below shoulder) so it reads crisply over light
             // backgrounds. A front arm's lines are the sitting legs'.

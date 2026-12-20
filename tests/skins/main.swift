@@ -139,7 +139,7 @@ for eye in EyeColorTheme.allCases {precondition(EyeColorTheme.saved(eye.rawValue
 print("PASS: renamed hazel theme restores both old and current saved settings")
 
 let swatch=CGContext(data:nil,width:1,height:1,bitsPerComponent:8,bytesPerRow:4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
-swatch.setFillColor(NSColor(calibratedRed:216.0/255,green:170.0/255,blue:115.0/255,alpha:1).cgColor)
+swatch.setFillColor(NSColor(srgbRed:216.0/255,green:170.0/255,blue:115.0/255,alpha:1).cgColor)   // the look's orange (sRGB)
 swatch.fill(CGRect(x:0,y:0,width:1,height:1))
 let ginger=Array(UnsafeBufferPointer(start:swatch.data!.assumingMemoryBound(to:UInt8.self),count:4))
 for pose in 1...8 {

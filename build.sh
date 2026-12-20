@@ -121,7 +121,6 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/CatPhysics.swift"
     "$ROOT/Sources/FrameScheduler.swift"
     "$ROOT/Sources/CatRenderer.swift"
-    "$ROOT/Sources/CoatPatterns.swift"
     "$ROOT/Sources/OverlayWindow.swift"
     "$ROOT/Sources/AppDelegate.swift"
     "$ROOT/Sources/AudioOutputMonitor.swift"

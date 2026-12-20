@@ -29,17 +29,16 @@ Whisku 1.6.0; the limits may still change).
 |---|---|
 | `whiskuLook` | Required: `1`. A higher number means the look needs a newer Whisku. |
 | `name` | Required: 1–40 characters after control and bidi-override characters are removed and the ends trimmed. |
-| `base` | Required: `black`, `siamese`, `shorthair`, `orangeWhite` or `blank`. Anything the look doesn't paint stays as on this cat. `blank` is the black cat's shape with its own colors: `fur` `#FFFFFF`, `whiskers` `#8A8F96`, `outline` `#B4B9BF` and `bodyOutline` `#9AA0A6`, each replaced by the look's own; elsewhere (Cat Link, after Delete) it counts as `black`. |
+| `base` | Required: `black`, `siamese`, `shorthair`, `orangeWhite` or `blank`. Anything the look doesn't paint stays as on this cat. The Shorthair and the orange-and-white cat are themselves looks on the black cat (`shared/looks/`): on either base, their colors and paint come first and the look's own go on top. `blank` is the black cat's shape with its own colors: `fur` `#FFFFFF`, `whiskers` `#8A8F96`, `outline` `#B4B9BF` and `bodyOutline` `#9AA0A6`, each replaced by the look's own; elsewhere (Cat Link, after Delete) it counts as `black`. |
 | `colors` | Optional: `fur`, `nose`, `mouth`, `whiskers`, `outline`, `bodyOutline`, `pads`, `eyes` (see below). |
 | `parts` | Optional: part name → list of shapes. |
 | `shape` | Reserved for later (body shape); ignored. |
 
 Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 
-- `fur`: the cat's main color: the body, and the parts of the coat's pattern drawn in it (the Shorthair's gray head,
-  the orange-and-white cat's white blaze); on the black and Shorthair cats also the legs, ears and tail. The Siamese
-  keeps its dark points, the Shorthair its stripes, white chest and paws, and the orange-and-white cat its orange and
-  its white paws.
+- `fur`: the cat's main color: the body, legs, ears and tail, under all the paint (the Shorthair's gray, the
+  orange-and-white cat's white). The Siamese keeps its dark points, and the Shorthair and orange-and-white cats their
+  patterns, which are paint.
 - `nose`, `mouth`: the cats have neither by default; setting a color adds a small nose, or an "ω" mouth under it.
 - `whiskers`, `pads` (the pad on the back of a paw), `eyes` (the iris).
 - `outline`: the lines on the legs and paws (and the Siamese's line round its body, unless `bodyOutline` is set). The
@@ -74,16 +73,14 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
   past its edges (`u` or `v` below 0 or above 100) stops at them. When the cat turns its head, the paint turns with
   it: paint at the sides (about `u` 0–16 and 84–100) and over the top of the head (`v` 0–16) comes into view only when
   the head turns or tilts that way, and paint that turns round the back of the ball is hidden. The head covers the
-  belly paint wherever its map can show. The base coat's own colors keep to the same edge: its face colors (stripes,
-  patches, the Siamese mask) end there, and the Shorthair's white chest doesn't show inside it. (The Orange & white's
-  orange patches lie over the head and are drawn whole.)
+  belly paint wherever its map can show. The Siamese mask keeps to the same edge.
 - The belly paint moves with the body, and its chest turns a little with the head: when the cat looks aside, the
   outline beside the neck moves with the head, and the paint moves sideways with it by the same amount. That's 8.7 cat
   units with the head turned all the way, for paint from `v` about −43 up, fading along the outline's curve to none at
-  `v` about 63 (the hips). The base coat's own body colors move the same way.
-- The front legs are drawn over the belly paint. A leg grows out of the chest: its colors fade in from see-through
-  near the shoulder, first the chest's own color and then the coat's leg color, so belly paint behind the top of a leg
-  shows through softly and is covered lower down. A moving arm (typing, the mouse, waving, covering the eyes) fades in
+  `v` about 63 (the hips).
+- The front legs are drawn over the belly paint. A leg grows out of the chest: it fades in from see-through near the
+  shoulder, so belly paint behind the top of a leg shows through softly and is covered lower down. A leg with paint
+  fades in as one layer, fur and paint together. A moving arm (typing, the mouse, waving, covering the eyes) fades in
   over a shorter stretch than a sitting leg, so it's solid where it leaves the body.
 - Even so, the outline beside the neck can stand up to about 14 cat units off where it is at rest (the head also tilts,
   and the cat leans while typing). Belly paint
@@ -122,13 +119,15 @@ limit, but each one costs a little drawing time (more on Windows).
   use a little more CPU and battery.
 - **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
   holes included, added up.
+- **On the Shorthair or orange-and-white base**, the cat's own pattern is drawn too, so its points and area count
+  with the look's (`--look-check` lists them). The orange-and-white head's pattern alone is 263 drawn points.
 - **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on the head, a
   leg or the tail are cut into pieces of at most 3 cat units (those bend or wrap around the head), so a long edge
   counts as several points. On the head, an edge is measured by its true length on the head ball (the flat map is
   stretched near the top of the head, like a world map near the poles); past the map's edges it counts almost nothing.
   Straight edges of filled shapes on the belly, back and ears count once.
-- **A whole part:** on the head, a leg or the tail, a fill that's a four-cornered rectangle (no holes) covering the
-  part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head: wherever head paint can show)
+- **A whole part:** on the head, a leg or the tail, a fill that's a four-cornered rectangle (no holes, its corners in
+  order round it) covering the part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head: wherever head paint can show)
   and counts as its 4 points. A head colored all over this way (with other paint on top) is cheap.
 - **Strokes count 6 times:** lines are much slower to draw than filled shapes, so each drawn point of a stroke counts
   as 6. For stripes, a thin filled shape is cheaper than a stroke.
