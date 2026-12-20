@@ -28,8 +28,13 @@ enum CatRenderer {
         ctx.addPath(path); ctx.strokePath()
         ctx.restoreGState()
     }
+    /// A coat's own fur color. Its pattern's shapes in this color are fur too, so a look's Fur recolors them (the
+    /// Shorthair's gray head, the Orange & white's white blaze).
+    private static func coatFur(_ coat: CatCoatTheme) -> Int? {
+        coat == .shorthair ? 0xC2C5C1 : (coat == .orangeWhite ? 0xF2EEE4 : nil)
+    }
     private static func bodyColor(_ coat: CatCoatTheme) -> NSColor {
-        lookColor(.fur) ?? (coat == .shorthair ? rgb(0xC2C5C1) : (coat == .orangeWhite ? rgb(0xF2EEE4) : catBlack))
+        lookColor(.fur) ?? (coatFur(coat).map { rgb($0) } ?? catBlack)
     }
     /// The Siamese body's cream (a look's fur color replaces it).
     private static func siameseBody() -> NSColor { lookColor(.fur) ?? siameseCream }
@@ -1186,6 +1191,7 @@ enum CatRenderer {
             ctx.restoreGState()
         }
         let fur = bodyColor(coat), refill = fur.alphaComponent >= 1
+        let furMark = lookColor(.fur) != nil ? coatFur(coat) : nil   // the pattern's fur-colored shapes take the look's Fur
         var run: Bool?   // the kind of marks being drawn: the head's (true) or the body's
         var afterFace = false, under = false
         // Source-atop: the fill only recolors what's there, so the outline's soft edge keeps its coverage (a plain fill
@@ -1214,7 +1220,7 @@ enum CatRenderer {
             }
             ctx.saveGState()
             let path = markPath(mark)
-            let color = rgb(mark.rgb, mark.alpha)
+            let color = mark.rgb == furMark ? fur.withAlphaComponent(fur.alphaComponent * mark.alpha) : rgb(mark.rgb, mark.alpha)
             if mark.width == 0 {
                 path.closeSubpath(); ctx.setFillColor(color.cgColor); ctx.addPath(path); ctx.fillPath()
             } else {

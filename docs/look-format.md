@@ -36,8 +36,10 @@ Whisku 1.6.0; the limits may still change).
 
 Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 
-- `fur`: the cat's main color (the body; on the black and Shorthair cats also the legs, ears and tail). The Siamese
-  keeps its dark points and the orange-and-white cat its orange patches.
+- `fur`: the cat's main color: the body, and the parts of the coat's pattern drawn in it (the Shorthair's gray head,
+  the orange-and-white cat's white blaze); on the black and Shorthair cats also the legs, ears and tail. The Siamese
+  keeps its dark points, the Shorthair its stripes, white chest and paws, and the orange-and-white cat its orange and
+  its white paws.
 - `nose`, `mouth`: the cats have neither by default; setting a color adds a small nose, or an "ω" mouth under it.
 - `whiskers`, `pads` (the pad on the back of a paw), `eyes` (the iris).
 - `outline`: the lines on the legs and paws (and the Siamese's line round its body, unless `bodyOutline` is set). The

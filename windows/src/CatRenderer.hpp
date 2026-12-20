@@ -164,9 +164,14 @@ private:
 
     static bool patterned(CatCoatTheme c) { return c == CatCoatTheme::Shorthair || c == CatCoatTheme::OrangeWhite; }
     static Gdiplus::Color rgb(unsigned int hex, BYTE a = 255) { return Gdiplus::Color(a, (hex >> 16) & 255, (hex >> 8) & 255, hex & 255); }
+    /// A coat's own fur color (0: none). Its pattern's shapes in this color are fur too, so a look's Fur recolors them
+    /// (the Shorthair's gray head, the Orange & white's white blaze).
+    static unsigned int coatFur(CatCoatTheme c) {
+        return c == CatCoatTheme::Shorthair ? 0xC2C5C1 : (c == CatCoatTheme::OrangeWhite ? 0xF2EEE4 : 0);
+    }
     static Gdiplus::Color bodyColor(CatCoatTheme c) {
         if (auto f = lookColor(look::ColorKey::Fur)) return *f;
-        return c == CatCoatTheme::Shorthair ? rgb(0xC2C5C1) : (c == CatCoatTheme::OrangeWhite ? rgb(0xF2EEE4) : catBlack());
+        return coatFur(c) ? rgb(coatFur(c)) : catBlack();
     }
     static Gdiplus::Color limbColor(CatCoatTheme c) { return c == CatCoatTheme::OrangeWhite ? rgb(0xD8AA73) : bodyColor(c); }
     static Gdiplus::Color pawColor(CatCoatTheme c) { return patterned(c) ? rgb(0xF2EEE4) : (c == CatCoatTheme::Siamese ? siamesePoint() : bodyColor(c)); }
@@ -234,6 +239,8 @@ private:
                                physics.headTilt.value);
         GraphicsState fs = 0;
         int run = -1;   // the kind of marks being drawn (1 the head's, 0 the body's), each run clipped once
+        const auto lookFur = lookColor(look::ColorKey::Fur);   // the pattern's fur-colored shapes take the look's Fur
+        const unsigned int furMark = lookFur ? coatFur(coat) : 0;
         bool afterFace = false;
         for (const auto& mark : marks) {
             if (run != (mark.head ? 1 : 0)) {
@@ -246,7 +253,8 @@ private:
             std::vector<PointF> points;
             for (const auto& p : mark.points) points.push_back(coatMarkPoint(p, mark.head, mark.skull, coat, seatX, seatY, head, physics));
             GraphicsPath path;
-            Color color = rgb(mark.rgb, (BYTE)(mark.alpha*255));
+            Color color = furMark && mark.rgb == furMark ? withAlpha(*lookFur, (int)(lookFur->GetA() * mark.alpha + 0.5f))
+                                                         : rgb(mark.rgb, (BYTE)(mark.alpha*255));
             if (mark.width == 0) { path.AddPolygon(points.data(), (INT)points.size()); SolidBrush brush(color); g.FillPath(&brush, &path); }
             else { path.AddLines(points.data(), (INT)points.size()); Pen pen(color, mark.width); pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound); g.DrawPath(&pen, &path); }
         }
