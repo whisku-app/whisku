@@ -263,14 +263,24 @@ public:
         std::vector<std::pair<bool, bool>> ballEnds;         // head lines: whether each piece's ends are the line's own
     };
 
+    /// A base cat's own colors where it has some besides its coat's: Blank is the black cat in white, with gray
+    /// whiskers, leg lines and outline. A look's own colors replace them. Same as LookPaint.baseColors on the Mac.
+    static std::map<ColorKey, look::Color> baseColors(Base b) {
+        if (b != Base::Blank) return {};
+        return { { ColorKey::Fur, { 0xFF, 0xFF, 0xFF, 255 } }, { ColorKey::Whiskers, { 0x8A, 0x8F, 0x96, 255 } },
+                 { ColorKey::Outline, { 0xB4, 0xB9, 0xBF, 255 } }, { ColorKey::BodyOutline, { 0x9A, 0xA0, 0xA6, 255 } } };
+    }
+
     explicit Paint(const Look& look) : look_(look) {
         switch (look.base) {
-            case Base::Black: coat = CatCoatTheme::ClassicBlack; break;
+            case Base::Black: case Base::Blank: coat = CatCoatTheme::ClassicBlack; break;
             case Base::Siamese: coat = CatCoatTheme::Siamese; break;
             case Base::Shorthair: coat = CatCoatTheme::Shorthair; break;
             case Base::OrangeWhite: coat = CatCoatTheme::OrangeWhite; break;
         }
-        for (const auto& [key, c] : look.colors) colors_[key] = Gdiplus::Color(c.a, c.r, c.g, c.b);
+        auto all = baseColors(look.base);
+        for (const auto& [key, c] : look.colors) all[key] = c;
+        for (const auto& [key, c] : all) colors_[key] = Gdiplus::Color(c.a, c.r, c.g, c.b);
         for (const auto& [part, shapes] : look.parts) {
             if (shapes.empty()) continue;
             std::vector<Piece> list;

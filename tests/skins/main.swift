@@ -169,3 +169,20 @@ for (base, coat, eye) in [(LookBase.black, CatCoatTheme.classicBlack, EyeColorTh
  }
 }
 print("PASS: an empty look draws exactly its base cat (\(lookFrames) frames, four bases)")
+// The blank base draws Classic black in Blank's own colors (docs/look-format.md); a look's own color replaces one.
+let blankOwn: [LookColorKey: LookColor] = [.fur: LookColor(r: 0xFF, g: 0xFF, b: 0xFF, a: 255), .whiskers: LookColor(r: 0x8A, g: 0x8F, b: 0x96, a: 255),
+                                           .outline: LookColor(r: 0xB4, g: 0xB9, b: 0xBF, a: 255), .bodyOutline: LookColor(r: 0x9A, g: 0xA0, b: 0xA6, a: 255)]
+let pink = LookColor(r: 0xF5, g: 0xC6, b: 0xD0, a: 255)
+var blankFrames = 0
+for state in [0, 1, 3, 4, 8] {
+ for (own, same) in [([LookColorKey: LookColor](), blankOwn), ([.fur: pink], blankOwn.merging([.fur: pink]) { _, b in b })] {
+  CurrentRenderer.activeLook = LookPaint(Look(name: "Blank", base: .blank, colors: own, parts: [:]))
+  let blank = pixels(frame(.siamese, .neonChartreuse, state))   // the look's base wins over the coat setting
+  CurrentRenderer.activeLook = LookPaint(Look(name: "Black", base: .black, colors: same, parts: [:]))
+  let black = pixels(frame(.classicBlack, .neonChartreuse, state))
+  CurrentRenderer.activeLook = nil
+  precondition(blank == black, "A Blank look isn't Classic black in Blank's colors: action \(state), own colors \(own.count)")
+  blankFrames += 1
+ }
+}
+print("PASS: the blank base draws Classic black in Blank's colors, a look's own replacing them (\(blankFrames) frames)")

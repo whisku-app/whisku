@@ -1,0 +1,34 @@
+{
+  "whiskuLook": 1,
+  "name": "Pink blank",
+  "base": "blank",
+  "colors": {
+    "fur": "#F5C6D0",
+    "bodyOutline": "#7A5560"
+  },
+  "parts": {
+    "belly": [
+      {
+        "fill": "#FFFFFF",
+        "points": [
+          [
+            50,
+            30
+          ],
+          [
+            68,
+            60
+          ],
+          [
+            50,
+            90
+          ],
+          [
+            32,
+            60
+          ]
+        ]
+      }
+    ]
+  }
+}

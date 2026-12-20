@@ -142,10 +142,21 @@ add("ok-colors-siamese.whiskulook", "ok", "-", js({
               "rightArmBack": [{"fill": "#F4F1EA", "smooth": False, "points": [[74, -20], [120, -20], [120, 120], [74, 120]]}],
               "tail": [{"fill": "#F4F1EA", "smooth": False, "points": [[84, -20], [120, -20], [120, 120], [84, 120]]}]},
 }, pretty=True))
-# The editor's Blank cat: Classic black in white, with gray whiskers, leg lines and body outline.
+# Classic black in Blank's own colors: white, with gray whiskers, leg lines and body outline. Draws the same as the
+# empty Blank look below.
 add("ok-colors-blank.whiskulook", "ok", "-", js({
     "whiskuLook": 1, "name": "Blank", "base": "black",
     "colors": {"fur": "#FFFFFF", "whiskers": "#8A8F96", "outline": "#B4B9BF", "bodyOutline": "#9AA0A6"},
+}, pretty=True))
+# Fur on a patterned coat: also the pattern's fur-colored head (and the orange-and-white cat's white blaze).
+add("ok-colors-shorthair-fur.whiskulook", "ok", "-", js({
+    "whiskuLook": 1, "name": "Lavender tabby", "base": "shorthair", "colors": {"fur": "#B5B3E0"},
+}, pretty=True))
+# The blank base: its own colors with none set, and two of them replaced by the look's.
+add("ok-base-blank.whiskulook", "ok", "-", js({"whiskuLook": 1, "name": "Blank", "base": "blank"}, pretty=True))
+add("ok-base-blank-colors.whiskulook", "ok", "-", js({
+    "whiskuLook": 1, "name": "Pink blank", "base": "blank", "colors": {"fur": "#F5C6D0", "bodyOutline": "#7A5560"},
+    "parts": {"belly": [{"fill": "#FFFFFF", "points": [[50, 30], [68, 60], [50, 90], [32, 60]]}]},
 }, pretty=True))
 parts_all = ["head", "leftEar", "rightEar", "belly", "back", "leftArmFront", "leftArmBack", "rightArmFront",
              "rightArmBack", "leftHindFront", "leftHindBack", "rightHindFront", "rightHindBack", "tail"]

@@ -24,8 +24,10 @@ struct LookColor: Equatable {
     }
 }
 
+/// `blank`: the black cat's shape with its own colors (white fur, gray whiskers, leg lines and outline), a cat to
+/// paint from scratch. See `LookPaint.baseColors`.
 enum LookBase: String, CaseIterable {
-    case black, siamese, shorthair, orangeWhite
+    case black, siamese, shorthair, orangeWhite, blank
 }
 
 enum LookColorKey: String, CaseIterable {
@@ -585,13 +587,13 @@ enum LookCheck {
             if let v = member(root, "base") {
                 if case .string(let s) = v {
                     if let b = LookBase(rawValue: s) { base = b } else {
-                        error("base", "base", "\"\(shown(s))\" isn't a base cat: use black, siamese, shorthair or orangeWhite")
+                        error("base", "base", "\"\(shown(s))\" isn't a base cat: use black, siamese, shorthair, orangeWhite or blank")
                     }
                 } else {
                     error("type", "base", "must be a string")
                 }
             } else {
-                error("base", "base", "missing: use black, siamese, shorthair or orangeWhite")
+                error("base", "base", "missing: use black, siamese, shorthair, orangeWhite or blank")
             }
 
             // colors

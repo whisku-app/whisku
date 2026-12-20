@@ -29,16 +29,22 @@ final class LookPaint {
     private(set) var needsClip: [LookPart: Bool] = [:]
     /// The belly pieces that reach the tucked hind paws (sitting), which show the belly's paint.
     private(set) var pawPieces: [Piece] = []
-    /// The look's colors (fur, nose, mouth, whiskers, outline, pads, eyes).
+    /// The look's colors (fur, nose, mouth, whiskers, outline, pads, eyes), over its base's own (`baseColors`).
     let colors: [LookColorKey: NSColor]
+    /// A base cat's own colors where it has some besides its coat's: Blank is the black cat in white, with gray whiskers,
+    /// leg lines and outline. A look's own colors replace them.
+    static let baseColors: [LookBase: [LookColorKey: LookColor]] = [
+        .blank: [.fur: LookColor(r: 0xFF, g: 0xFF, b: 0xFF, a: 255), .whiskers: LookColor(r: 0x8A, g: 0x8F, b: 0x96, a: 255),
+                 .outline: LookColor(r: 0xB4, g: 0xB9, b: 0xBF, a: 255), .bodyOutline: LookColor(r: 0x9A, g: 0xA0, b: 0xA6, a: 255)],
+    ]
 
     init(_ look: Look) {
         self.look = look
-        colors = look.colors.mapValues {
+        colors = (LookPaint.baseColors[look.base] ?? [:]).merging(look.colors) { _, own in own }.mapValues {
             NSColor(srgbRed: CGFloat($0.r) / 255, green: CGFloat($0.g) / 255, blue: CGFloat($0.b) / 255, alpha: CGFloat($0.a) / 255)
         }
         switch look.base {
-        case .black: coat = .classicBlack
+        case .black, .blank: coat = .classicBlack
         case .siamese: coat = .siamese
         case .shorthair: coat = .shorthair
         case .orangeWhite: coat = .orangeWhite

@@ -70,7 +70,9 @@ jobs:
           start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-mochi.whiskulook look-preview-mochi.png
           start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-grid-test.whiskulook look-preview-grid.png
           start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-colors-siamese.whiskulook look-preview-colors.png
-          start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-colors-blank.whiskulook look-preview-blank.png
+          start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-base-blank.whiskulook look-preview-blank.png
+          start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-base-blank-colors.whiskulook look-preview-blank-colors.png
+          start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-colors-shorthair-fur.whiskulook look-preview-shorthair-fur.png
           dir look-preview-*.png
 
       - name: Upload Whisku.exe, the self-test logs and screenshots

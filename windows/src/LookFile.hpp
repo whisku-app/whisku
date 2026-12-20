@@ -21,7 +21,7 @@ namespace look {
 
 struct Color { uint8_t r = 0, g = 0, b = 0, a = 255; };
 
-enum class Base { Black, Siamese, Shorthair, OrangeWhite };
+enum class Base { Black, Siamese, Shorthair, OrangeWhite, Blank };   // Blank: see Paint::baseColors
 
 /// Left and right as you look at the cat; Front = fur side, Back = pad side.
 enum class Part {
@@ -70,7 +70,7 @@ inline RestSize restSize(Part p) {
 }
 
 inline const char* baseName(Base b) {
-    static const char* names[] = { "black", "siamese", "shorthair", "orangeWhite" };
+    static const char* names[] = { "black", "siamese", "shorthair", "orangeWhite", "blank" };
     return names[(int)b];
 }
 
@@ -611,13 +611,13 @@ public:
         if (const Value* v = root.get("base")) {
             if (v->type == Value::String) {
                 bool found = false;
-                for (int b = 0; b < 4; ++b) if (v->str == baseName((Base)b)) { look.base = (Base)b; found = true; }
-                if (!found) error("base", "base", "\"" + shown(v->str) + "\" isn't a base cat: use black, siamese, shorthair or orangeWhite");
+                for (int b = 0; b < 5; ++b) if (v->str == baseName((Base)b)) { look.base = (Base)b; found = true; }
+                if (!found) error("base", "base", "\"" + shown(v->str) + "\" isn't a base cat: use black, siamese, shorthair, orangeWhite or blank");
             } else {
                 error("type", "base", "must be a string");
             }
         } else {
-            error("base", "base", "missing: use black, siamese, shorthair or orangeWhite");
+            error("base", "base", "missing: use black, siamese, shorthair, orangeWhite or blank");
         }
 
         // colors

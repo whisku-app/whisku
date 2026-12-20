@@ -4,6 +4,9 @@ ok-minimal.whiskulook ok -
 ok-grid-test.whiskulook ok -
 ok-colors-siamese.whiskulook ok -
 ok-colors-blank.whiskulook ok -
+ok-colors-shorthair-fur.whiskulook ok -
+ok-base-blank.whiskulook ok -
+ok-base-blank-colors.whiskulook ok -
 ok-everything.whiskulook ok -
 ok-bom.whiskulook ok -
 ok-name-cleaned.whiskulook ok -

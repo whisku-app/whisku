@@ -1,0 +1,8 @@
+{
+  "whiskuLook": 1,
+  "name": "Lavender tabby",
+  "base": "shorthair",
+  "colors": {
+    "fur": "#B5B3E0"
+  }
+}

@@ -29,7 +29,7 @@ Whisku 1.6.0; the limits may still change).
 |---|---|
 | `whiskuLook` | Required: `1`. A higher number means the look needs a newer Whisku. |
 | `name` | Required: 1–40 characters after control and bidi-override characters are removed and the ends trimmed. |
-| `base` | Required: `black`, `siamese`, `shorthair` or `orangeWhite`. Anything the look doesn't paint stays as on this cat. |
+| `base` | Required: `black`, `siamese`, `shorthair`, `orangeWhite` or `blank`. Anything the look doesn't paint stays as on this cat. `blank` is the black cat's shape with its own colors: `fur` `#FFFFFF`, `whiskers` `#8A8F96`, `outline` `#B4B9BF` and `bodyOutline` `#9AA0A6`, each replaced by the look's own; elsewhere (Cat Link, after Delete) it counts as `black`. |
 | `colors` | Optional: `fur`, `nose`, `mouth`, `whiskers`, `outline`, `bodyOutline`, `pads`, `eyes` (see below). |
 | `parts` | Optional: part name → list of shapes. |
 | `shape` | Reserved for later (body shape); ignored. |
@@ -46,8 +46,7 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
   editor calls it "Leg lines".
 - `bodyOutline`: the cats have none by default; setting a color adds a 1.5-unit line round the head and body, the
   ears, the tail and the tucked hind paws (the legs keep their `outline` lines), so a light cat shows on a light
-  window. The editor calls it "Outline"; its "Blank" start is `black` with `fur` `#FFFFFF`, `whiskers` `#8A8F96`,
-  `outline` `#B4B9BF` and `bodyOutline` `#9AA0A6`.
+  window. The editor calls it "Outline". The `blank` base has one of its own.
 
 ## Parts
 
