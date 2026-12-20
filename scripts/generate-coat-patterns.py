@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Canonical approved coat artwork -> native Swift/C++ meshes (stdlib only)."""
-import argparse
+"""Canonical approved coat artwork -> native Swift/C++ meshes, and the built-in looks (stdlib only)."""
+import argparse, json
 from pathlib import Path
 import math
 ROOT=Path(__file__).resolve().parents[1]
@@ -71,6 +71,109 @@ def n(v):
     s=f'{v:.5f}'.rstrip('0').rstrip('.')
     return '0' if s in ('-0','') else s
 
+# ---- The built-in looks (since step 2): the Shorthair and the Orange & white as looks, fur + paint ----
+# Body artwork goes onto the belly grid exactly (belly u, v = body units); face artwork is laid on the head ball (a point
+# at rest, inverted); lines become thin filled shapes (cheaper than strokes); the coats' leg, ear and tail colors become
+# paint. The files fit the normal look limits (docs/look-format.md).
+def hexa(rgb, a=1.0): return "#%06X" % rgb + ("" if a >= 1 else "%02X" % round(a * 255))
+def belly_uv(x, y): return [round((x + 52) / 1.04, 2), round((y + 62) / 0.76, 2)]
+def head_uv(x, y):
+    r = 40 if y < 0 else 30
+    ph = math.asin(max(-1, min(1, y / r)))
+    w = 47.5 * math.cos(ph)
+    th = math.asin(max(-1, min(1, x / w))) if w > 1e-6 else 0
+    return [round(50 + math.degrees(th) / 2, 2), round((math.degrees(ph) + 75) / 1.65, 2)]
+def thick(points, width):
+    left, right = [], []
+    for i, (x, y) in enumerate(points):
+        a = points[max(0, i - 1)]; b = points[min(len(points) - 1, i + 1)]
+        dx, dy = b[0] - a[0], b[1] - a[1]; L = math.hypot(dx, dy) or 1
+        nx, ny = -dy / L * width / 2, dx / L * width / 2
+        left.append((x + nx, y + ny)); right.append((x - nx, y - ny))
+    return left + right[::-1]
+def thin(ring, step):
+    out = [ring[0]]; acc = 0
+    for i in range(1, len(ring)):
+        acc += math.dist(ring[i], ring[i - 1])
+        if acc >= step: out.append(ring[i]); acc = 0
+    return out if len(out) >= 3 else ring
+def clip_y(ring, ymax):
+    out = []
+    for i in range(len(ring)):
+        a, b = ring[i - 1], ring[i]
+        if (a[1] <= ymax) != (b[1] <= ymax):
+            t = (ymax - a[1]) / (b[1] - a[1]); out.append((a[0] + (b[0] - a[0]) * t, ymax))
+        if b[1] <= ymax: out.append(b)
+    return out
+def fills(marks, to_uv, step=3.0):
+    return [{"fill": hexa(rgb, a), "points": [to_uv(x, y) for x, y in thin(thick(pts, w) if w else pts, step)]} for head, w, rgb, a, pts in marks]
+def quads(strokes):   # a nearly straight line as a thin quad
+    out = []
+    for head, w, rgb, a, pts in strokes:
+        ring = thick([pts[0], pts[len(pts) // 2], pts[-1]], w)
+        out.append({"fill": hexa(rgb, a), "points": [head_uv(x, y) for x, y in ring]})
+    return out
+def islands(shapes):   # same-colored shapes as one shape: the first ring, the others as separate islands
+    by = {}
+    for s in shapes: by.setdefault(s["fill"], []).append(s["points"])
+    return [{"fill": c, "points": rings[0], **({"holes": rings[1:]} if len(rings) > 1 else {})} for c, rings in by.items()]
+def rect(u0, v0, u1, v1, rgb): return {"fill": hexa(rgb), "smooth": False, "points": [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]}
+ARMS = ["leftArmFront", "rightArmFront", "leftArmBack", "rightArmBack"]
+HINDS = ["leftHindFront", "rightHindFront", "leftHindBack", "rightHindBack"]
+SOCK, HIND_SOCK = 66, 72   # where the white sock starts on an arm and a hind leg (u), as today's cuffs
+COLORS = {"outline": "#8B817199", "whiskers": "#8D8170AD", "pads": "#F5A3B5"}
+
+def builtin_looks():
+    looks = {}
+    m = artwork(True)
+    body = [x for x in m if not x[0]]
+    face = [x for x in m if x[0] and x[2] != SILVER]   # the gray face plate is the fur itself
+    parts = {"head": islands(fills(face, head_uv)),
+             # the white chest, the side stripes, and the white tucked hind paws
+             "belly": islands(fills(body, belly_uv)) + [rect(14, 80, 36, 104, MILK), rect(64, 80, 86, 104, MILK)],
+             "tail": [{**rect(48, -10, 53, 110, 0x55595A), "fill": hexa(0x55595A, .5), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
+    parts.update({p: [rect(SOCK, -15, 115, 115, MILK)] for p in ARMS}); parts.update({p: [rect(HIND_SOCK, -15, 115, 115, MILK)] for p in HINDS})
+    looks["shorthair"] = {"whiskuLook": 1, "name": "American Shorthair", "base": "black", "colors": {"fur": hexa(SILVER), **COLORS}, "parts": parts}
+    m = artwork(False)
+    body = [x for x in m if not x[0]]
+    face = [x for x in m if x[0] is True and x[2] != MILK]
+    bib = [x for x in m if x[0] is True and x[2] == MILK][0]
+    parts = {"belly": fills(body, belly_uv),
+             # orange over the whole head (a whole-part fill), the face stripes, the white bib down to the chin
+             "head": [rect(0, 0, 100, 100, GINGER)] + islands(fills([x for x in face if not x[1]], head_uv) + quads([x for x in face if x[1]]))
+                     + [{"fill": hexa(MILK), "points": [head_uv(x, y) for x, y in thin(clip_y(bib[4], 29.5), 4.5)]}],
+             "leftEar": [rect(-5, -5, 105, 115, GINGER)], "rightEar": [rect(-5, -5, 105, 115, GINGER)],
+             "tail": [rect(-2, -10, 102, 110, GINGER), {**rect(48, -10, 53, 110, 0), "fill": hexa(0xA57543, .5), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
+    parts.update({p: [rect(-5, -15, SOCK, 115, GINGER)] for p in ARMS}); parts.update({p: [rect(-5, -15, HIND_SOCK, 115, GINGER)] for p in HINDS})
+    looks["orangeWhite"] = {"whiskuLook": 1, "name": "Orange & white", "base": "black", "colors": {"fur": hexa(MILK), **COLORS}, "parts": parts}
+    return looks
+
+def look_outputs(web=None):
+    looks = builtin_looks()
+    compact = {k: json.dumps(v, separators=(",", ":"), ensure_ascii=False) for k, v in looks.items()}
+    out = {ROOT/f'shared/looks/{k}.whiskulook': json.dumps({"_": "Generated by scripts/generate-coat-patterns.py; edit the artwork there.", **v}, indent=1, ensure_ascii=False) + "\n"
+           for k, v in looks.items()}
+    swift = ('// Generated by scripts/generate-coat-patterns.py from the canonical coat artwork; edit it there.\n'
+             '/// The built-in Shorthair and Orange & white cats as looks (fur + paint); the same files as shared/looks/.\n'
+             'enum BuiltinLooks {\n')
+    for k, text in compact.items():   # ## delimiters: the JSON has "# in its colors
+        assert '"##' not in text
+        swift += f'    static let {k} = ##"{text}"##\n'
+    swift += '}\n'
+    cpp = ('// Generated by scripts/generate-coat-patterns.py from the canonical coat artwork; edit it there.\n'
+           '// The built-in Shorthair and Orange & white cats as looks (fur + paint); the same files as shared/looks/.\n#pragma once\n'
+           'namespace builtin_looks {\n')
+    for k, text in compact.items(): cpp += f'inline const char {k}[] = R"look({text})look";\n'
+    cpp += '}  // namespace builtin_looks\n'
+    out[ROOT/'Sources/BuiltinLooks.swift'] = swift
+    out[ROOT/'shared/BuiltinLooks.hpp'] = cpp
+    if web:
+        js = ('// Generated by the app repo\'s scripts/generate-coat-patterns.py from the canonical coat artwork; edit it there.\n'
+              '// The built-in Shorthair and Orange & white cats as looks (fur + paint), as in the apps.\n'
+              'export const BUILTIN_LOOKS = {\n' + ''.join(f'  {k}: {text},\n' for k, text in compact.items()) + '};\n')
+        out[Path(web)/'assets/cat/builtinlooks.js'] = js
+    return out
+
 def outputs():
     skins=[('shorthair',artwork(True)),('orangeWhite',artwork(False))]
     swift='// Generated by scripts/generate-coat-patterns.py; edit the canonical artwork there.\nimport CoreGraphics\nstruct CoatMark {\n    let head: Bool\n    let skull: Bool\n    let width: CGFloat\n    let rgb: Int\n    let alpha: CGFloat\n    let points: [CGPoint]\n}\nenum CoatPatterns {\n'
@@ -87,8 +190,11 @@ def outputs():
     swift+='    static func marks(for coat: CatCoatTheme) -> [CoatMark] {\n        switch coat {\n        case .shorthair: return shorthair\n        case .orangeWhite: return orangeWhite\n        default: return []\n        }\n    }\n}\n'
     return {ROOT/'Sources/CoatPatterns.swift':swift,ROOT/'shared/CoatPatterns.hpp':cpp}
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--check',action='store_true');args=p.parse_args()
-    for path,text in outputs().items():
+    p=argparse.ArgumentParser();p.add_argument('--check',action='store_true')
+    p.add_argument('--web',help="the website's folder: also write (or check) its assets/cat/builtinlooks.js")
+    args=p.parse_args()
+    for path,text in {**outputs(),**look_outputs(args.web)}.items():
+        path.parent.mkdir(parents=True,exist_ok=True)
         if args.check:
             if not path.exists() or path.read_text()!=text:raise SystemExit(f'Generated artwork is stale: {path}')
         else:path.write_text(text)

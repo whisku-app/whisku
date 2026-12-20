@@ -4,6 +4,7 @@
 // Plain C++17 (no Windows headers), so it can also be compiled and tested on a Mac.
 #pragma once
 
+#include "../../shared/BuiltinLooks.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -1054,6 +1055,10 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
     Result big = check(padded);
     expect(big.problems.size() == 1 && big.problems[0].code == "too-big",
            "a file of " + std::to_string(MaxFileBytes + 1) + " bytes is refused (too-big)");
+
+    // The built-in Shorthair and Orange & white are looks too, inside the same limits.
+    expect(check(builtin_looks::shorthair).look.has_value(), "the built-in Shorthair look loads, inside the limits");
+    expect(check(builtin_looks::orangeWhite).look.has_value(), "the built-in Orange & white look loads, inside the limits");
 
     if (more) log += more(failures);   // the app's own cases (the looks folder), before the summary
     log += failures == 0 ? "ALL PASS\n" : std::to_string(failures) + " FAILED\n";

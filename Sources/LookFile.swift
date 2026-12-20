@@ -941,6 +941,11 @@ enum LookCheck {
         padded.append(0x20)
         expect(LookCheck.check(padded).problems.map(\.code) == ["too-big"], "a file of \(maxFileBytes + 1) bytes is refused (too-big)")
 
+        // The built-in Shorthair and Orange & white are looks too, inside the same limits.
+        for (name, text) in [("Shorthair", BuiltinLooks.shorthair), ("Orange & white", BuiltinLooks.orangeWhite)] {
+            expect(LookCheck.check(Array(text.utf8)).look != nil, "the built-in \(name) look loads, inside the limits")
+        }
+
         print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
     }
