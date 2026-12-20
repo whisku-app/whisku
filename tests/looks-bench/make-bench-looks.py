@@ -6,6 +6,7 @@ every visible part at its limits, after the architecture agent's make-worst-look
 - max-clip-black:  the same, reaching past the grid, so legs and tail are clipped
 - max-stroke-black: every part's points spent on width-12 strokes (strokes count in 3-unit pieces, 6 times)
 - tabby-bar: an empty look on the Shorthair, so "now - before" is what the silver tabby itself costs
+- many-*: as many tiny shapes as the points allow (no shape cap); *-alpha: see-through, a layer per head line
 """
 import json
 import math
@@ -184,3 +185,50 @@ def outlined(look):
 
 write("max-clip-black-outline.whiskulook", outlined(make("Max fills past the grid, outline", {p: fills(p, True) for p in ALL})))
 write("max-stroke-black-outline.whiskulook", outlined(make("Max strokes, outline", {p: strokes(p) for p in ALL})))
+
+
+# No shape cap since 2026-12-19 (a note past the suggested number), so the worst case by shape count is tiny shapes at
+# each part's points limit. A fill triangle of 1 grid unit counts 3 points (one piece per edge even where edges are
+# cut): head/belly/back 100, ears 13, legs/tail 33. A 2-point stroke counts 2 x 6 = 12: 25 / 3 / 8. `big`: belly, back
+# and ear triangles as large as the area limit allows (their straight edges count once). `alpha`: every color at 50%,
+# drawn through a layer each on the head.
+PALETTE = ["#F4F1EA", "#D98C4A", "#6B4A3A", "#E8C9A0", "#B0B0B0", "#FFFFFF", "#3A2F2A", "#C46A5A"]
+
+
+def many_shapes(name, shape, alpha=False, big=False, parts=ALL):
+    def color(i):
+        return PALETTE[i % len(PALETTE)] + ("80" if alpha else "")
+
+    def spots(part, n):
+        umax = 90 if part == "tail" else 70 if part in LEGS else 95
+        cols = max(1, int(math.ceil(math.sqrt(n))))
+        rows = int(math.ceil(n / cols))
+        return [(5 + (umax - 10) * (i % cols) / max(1, cols - 1), 5 + 88 * (i // cols) / max(1, rows - 1)) for i in range(n)]
+
+    out = {}
+    for part in parts:
+        n = POINTS[kind(part)] // (3 if shape == "tri" else 12)
+        s = math.sqrt(2 * 14900 / n) if big and shape == "tri" and part in ("belly", "back", "leftEar", "rightEar") else 1.0
+        shapes = []
+        for i, (u, v) in enumerate(spots(part, n)):
+            if shape == "tri":
+                u0, v0 = (min(u, 100 - s), min(v, 100 - s)) if s > 1 else (u, v)
+                shapes.append({"fill": color(i), "smooth": False, "points": [[round(u0, 2), round(v0, 2)],
+                               [round(u0 + s, 2), round(v0, 2)], [round(u0, 2), round(v0 + s, 2)]]})
+            else:
+                shapes.append({"stroke": color(i), "width": 3, "smooth": False,
+                               "points": [[round(u, 2), round(v, 2)], [round(u + 1, 2), round(v, 2)]]})
+        out[part] = shapes
+    return make(name, out)
+
+
+def see_through(shapes):
+    return [{**s, "stroke": s["stroke"] + "80"} if "stroke" in s else {**s, "fill": s["fill"] + "80"} for s in shapes]
+
+
+write("many-tri-black.whiskulook", many_shapes("Many tiny triangles", "tri"))
+write("many-tri-big-black.whiskulook", many_shapes("Many triangles, big", "tri", big=True))
+write("many-stroke-alpha-black.whiskulook", many_shapes("Many see-through strokes", "stroke", alpha=True))
+write("head25-alpha-black.whiskulook", many_shapes("25 see-through head lines", "stroke", alpha=True, parts=["head"]))
+write("max-stroke-alpha-black.whiskulook", make("Max strokes, see-through", {p: see_through(strokes(p)) for p in ALL}))
+write("head6-alpha-black.whiskulook", make("6 see-through head lines", {"head": see_through(strokes("head"))}))
