@@ -1154,6 +1154,13 @@ private:
             if (rightPawTucked) toes.AddEllipse(pawR);
             GraphicsState ts = g.Save();
             g.SetClip(&toes, CombineModeIntersect);
+            // The sitting front legs are in front of the toes too (in body units here: the transform is on).
+            const float bc = std::cos(bTilt), bs = std::sin(bTilt);
+            GraphicsPath legs;
+            if (addSittingLegOutlines(legs, physics, seatX, seatY, [&](PointF q) {
+                    const float dx = q.X - seatX, dy = q.Y - seatY;
+                    return PointF((dx * bc + dy * bs) / sx, (dy * bc - dx * bs) / sy); }))
+                g.SetClip(&legs, CombineModeExclude);
             drawingLook->drawPawPaint(g);
             g.Restore(ts);
         }
@@ -1196,12 +1203,14 @@ private:
             float sy = physics.bodySquash.value, sx = 1.0f + (1.0f - sy) * 0.55f;
             float c = std::cos(physics.bodyTilt.value), s = std::sin(physics.bodyTilt.value);
             Matrix m(sx * c, sx * s, -sy * s, sy * c, seatX, seatY);
-            // The head covers the body: belly paint goes round the head ball, not over it.
+            // The head and the sitting front legs cover the body: belly paint goes round them, not over them.
             GraphicsPath ball;
             look::Paint::headCover(ball, PointF(head.x, head.y), physics.headYaw.value * 0.50f, physics.headPitch.value * 0.36f,
                                   physics.headTilt.value);
             GraphicsState bs = g.Save();
             g.SetClip(&ball, CombineModeExclude);
+            GraphicsPath legs;
+            if (addSittingLegOutlines(legs, physics, seatX, seatY, [](PointF q) { return q; })) g.SetClip(&legs, CombineModeExclude);
             float shift = physics.headYaw.value * chestTurnDistance;
             if (shift == 0.0f) drawingLook->drawRigid(g, look::Part::Belly, m);
             else drawingLook->drawShifted(g, look::Part::Belly, m, shift, [](float y) { return chestTurn(y); });
@@ -1474,8 +1483,9 @@ private:
         };
         Pt leftRoot = coverRoot(leftShoulder, lPos, -1.0f), rightRoot = coverRoot(rightShoulder, rPos, 1.0f);
 
-        if (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping) {
-            drawIdleFrontLeg(g, { seatX - 18.0f, seatY - 30.0f }, { seatX - 16.0f, seatY + 12.0f }, true, coat);
+        const auto sits = frontLegsSitting(physics);   // the belly paint's holes use the same test
+        if (sits.first) {
+            drawIdleFrontLeg(g, idleLegTop(seatX, seatY, -1.0f), idleLegBottom(seatX, seatY, -1.0f), true, coat);
         } else {
             Pt mid = physics.isEarbudGesture()
                 ? Pt{ std::min(leftShoulder.x, lPos.x) - 22.0f, (leftShoulder.y + lPos.y) * 0.5f }
@@ -1486,8 +1496,8 @@ private:
                      LimbLook{ look::Part::LeftArmFront, look::Part::LeftArmBack, false });
         }
 
-        if (rDist < 6.0f && !physics.rightPawTyping) {
-            drawIdleFrontLeg(g, { seatX + 18.0f, seatY - 30.0f }, { seatX + 16.0f, seatY + 12.0f }, false, coat);
+        if (sits.second) {
+            drawIdleFrontLeg(g, idleLegTop(seatX, seatY, 1.0f), idleLegBottom(seatX, seatY, 1.0f), false, coat);
         } else {
             Pt mid = physics.isEarbudGesture()
                 ? Pt{ std::max(rightShoulder.x, rPos.x) + 22.0f, (rightShoulder.y + rPos.y) * 0.5f }
@@ -1504,25 +1514,62 @@ private:
         }
     }
 
-    static void drawIdleFrontLeg(Gdiplus::Graphics& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {
-        using namespace Gdiplus;
-        float sign = isLeft ? -1.0f : 1.0f;
-        // The leg's two lines (drawn last) lean from the shoulder to the paw and aren't centered on it: the leg's own
-        // colors and a look's paint lie between them, with the lines running on straight down into the paw.
+    // ---- Sitting front legs (as on the Mac) ----
+    /// drawFrontPaws draws a front leg sitting (drawIdleFrontLeg) while its paw rests and isn't typing or on the mouse;
+    /// otherwise it's a moving arm (drawLimb), filled over the body.
+    static std::pair<bool, bool> frontLegsSitting(const CatPhysics& physics) {
+        const Pt l = physics.leftPaw.point(), r = physics.rightPaw.point();
+        return { std::hypot(l.x - CatPhysics::LeftPawRest.x, l.y - CatPhysics::LeftPawRest.y) < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping,
+                 std::hypot(r.x - CatPhysics::RightPawRest.x, r.y - CatPhysics::RightPawRest.y) < 6.0f && !physics.rightPawTyping };
+    }
+    static Pt idleLegTop(float seatX, float seatY, float sign) { return { seatX + sign * 18.0f, seatY - 30.0f }; }
+    static Pt idleLegBottom(float seatX, float seatY, float sign) { return { seatX + sign * 16.0f, seatY + 12.0f }; }
+    /// A sitting leg's two lines (drawIdleFrontLeg strokes them) lean from the shoulder to the paw and aren't centered
+    /// on it: sampled, they bound the leg's own colors, a look's paint on the leg, and the hole the belly paint leaves.
+    struct IdleLegEdges { std::vector<Gdiplus::PointF> inner, outer; };
+    static IdleLegEdges idleLegEdges(Pt top, Pt bottom, float sign) {
+        IdleLegEdges e;
         const float midY = (top.y + bottom.y) * 0.5f;
-        std::vector<PointF> inner, outer;
         for (int i = 0; i <= 8; ++i) {
             const float t = i / 8.0f;
             Pt o = quadPoint({ top.x + sign * 8.5f, top.y }, { top.x + sign * 9.5f, midY }, { bottom.x + sign * 7.5f, bottom.y - 1.0f }, t);
             Pt n = quadPoint({ top.x - sign * 7.0f, top.y + 4.0f }, { top.x - sign * 6.5f, midY }, { bottom.x - sign * 6.0f, bottom.y - 1.0f }, t);
-            outer.emplace_back(o.x, o.y); inner.emplace_back(n.x, n.y);
+            e.outer.emplace_back(o.x, o.y); e.inner.emplace_back(n.x, n.y);
         }
-        auto between = [&](GraphicsPath& path, float downTo) {
-            std::vector<PointF> pts(outer);
-            pts.emplace_back(outer[8].X, downTo); pts.emplace_back(inner[8].X, downTo);
-            pts.insert(pts.end(), inner.rbegin(), inner.rend());
-            path.AddPolygon(pts.data(), (INT)pts.size());
-        };
+        return e;
+    }
+    /// The space between a sitting leg's lines, running on straight down to `downTo` (points mapped by `map`).
+    template <typename Map>
+    static void addIdleLegOutline(Gdiplus::GraphicsPath& path, const IdleLegEdges& e, float downTo, Map map) {
+        std::vector<Gdiplus::PointF> pts(e.outer);
+        pts.emplace_back(e.outer[8].X, downTo); pts.emplace_back(e.inner[8].X, downTo);
+        pts.insert(pts.end(), e.inner.rbegin(), e.inner.rend());
+        for (auto& q : pts) q = map(q);
+        path.AddPolygon(pts.data(), (INT)pts.size());
+    }
+    static void addIdleLegOutline(Gdiplus::GraphicsPath& path, const IdleLegEdges& e, float downTo) {
+        addIdleLegOutline(path, e, downTo, [](Gdiplus::PointF q) { return q; });
+    }
+    /// The sitting legs' outlines, down into their paws: they're in front of the belly, so its paint goes round them.
+    /// Canvas points, mapped by `map`; false if no leg sits.
+    template <typename Map>
+    static bool addSittingLegOutlines(Gdiplus::GraphicsPath& path, const CatPhysics& physics, float seatX, float seatY, Map map) {
+        const auto sits = frontLegsSitting(physics);
+        for (float sign : { -1.0f, 1.0f }) {
+            if (!(sign < 0 ? sits.first : sits.second)) continue;
+            addIdleLegOutline(path, idleLegEdges(idleLegTop(seatX, seatY, sign), idleLegBottom(seatX, seatY, sign), sign), seatY + 12.0f + 6.0f, map);
+        }
+        return sits.first || sits.second;
+    }
+
+    static void drawIdleFrontLeg(Gdiplus::Graphics& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {
+        using namespace Gdiplus;
+        float sign = isLeft ? -1.0f : 1.0f;
+        // The leg's own colors and a look's paint lie between its two lines (drawn last), running on down into the paw.
+        const IdleLegEdges edges = idleLegEdges(top, bottom, sign);
+        const std::vector<PointF>& inner = edges.inner;
+        const std::vector<PointF>& outer = edges.outer;
+        auto between = [&](GraphicsPath& path, float downTo) { addIdleLegOutline(path, edges, downTo); };
 
         if (coat == CatCoatTheme::Siamese) {
             GraphicsPath lp;

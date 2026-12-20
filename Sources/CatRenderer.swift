@@ -1040,6 +1040,13 @@ enum CatRenderer {
         // A look's belly paint goes on over the toes too (this space is the belly's own).
         if let look = drawingLook, !look.pawPieces.isEmpty {
             ctx.saveGState()
+            let legs = sittingLegOutlines(physics, seatX: seatX, seatY: seatY)
+            if !legs.isEmpty {   // the sitting front legs are in front of the toes too (body units here: only round the paws, a small clip)
+                var toBody = CGAffineTransform(translationX: seatX, y: seatY).rotated(by: bTilt).scaledBy(x: sx, y: sy).inverted()
+                ctx.addRect(CGRect(x: -60, y: -12, width: 120, height: 34))
+                ctx.addPath(legs.copy(using: &toBody) ?? legs)
+                ctx.clip(using: .evenOdd)
+            }
             ctx.addEllipse(in: paws.left)
             if rightPawTucked { ctx.addEllipse(in: paws.right) }
             ctx.clip()
@@ -1125,10 +1132,11 @@ enum CatRenderer {
         if look.has(.belly) {
             let sy = physics.bodySquash.value, sx = 1 + (1 - sy) * 0.55
             let c = cos(physics.bodyTilt.value), s = sin(physics.bodyTilt.value)
-            // The head covers the body: belly paint goes round the head ball, not over it.
+            // The head and the sitting front legs cover the body: belly paint goes round them, not over them.
             ctx.saveGState()
             ctx.addRect(CGRect(x: -1000, y: -1000, width: 3000, height: 3000))
             ctx.addPath(LookPaint.headCover(center: head, yaw: yaw, pitch: pitch, tilt: tilt))
+            ctx.addPath(sittingLegOutlines(physics, seatX: seatX, seatY: seatY))   // and the sitting front legs
             ctx.clip(using: .evenOdd)
             let m = CGAffineTransform(a: sx * c, b: sx * s, c: -sy * s, d: sy * c, tx: seatX, ty: seatY)
             let shift = physics.headYaw.value * chestTurnDistance
@@ -1699,8 +1707,10 @@ enum CatRenderer {
         let leftRoot = coverRoot(leftShoulder, paw: lPos, sign: -1), rightRoot = coverRoot(rightShoulder, paw: rPos, sign: 1)
 
         // Left arm
-        if lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping {
-            drawIdleFrontLeg(in: ctx, top: CGPoint(x: seatX - 18, y: seatY - 30), bottom: CGPoint(x: seatX - 16, y: seatY + 12), isLeft: true, coat: coat)
+        let sits = frontLegsSitting(physics)   // the belly paint's holes use the same test
+        if sits.left {
+            drawIdleFrontLeg(in: ctx, top: idleLegTop(seatX: seatX, seatY: seatY, sign: -1), bottom: idleLegBottom(seatX: seatX, seatY: seatY, sign: -1),
+                             isLeft: true, coat: coat)
         } else {
             let mid = coverElbow(physics.isEarbudGesture
                 ? CGPoint(x: min(leftShoulder.x, lPos.x) - 22, y: (leftShoulder.y + lPos.y) * 0.5)
@@ -1725,8 +1735,9 @@ enum CatRenderer {
         }
 
         // Right arm
-        if rDist < 6.0 && !physics.rightPawTyping {
-            drawIdleFrontLeg(in: ctx, top: CGPoint(x: seatX + 18, y: seatY - 30), bottom: CGPoint(x: seatX + 16, y: seatY + 12), isLeft: false, coat: coat)
+        if sits.right {
+            drawIdleFrontLeg(in: ctx, top: idleLegTop(seatX: seatX, seatY: seatY, sign: 1), bottom: idleLegBottom(seatX: seatX, seatY: seatY, sign: 1),
+                             isLeft: false, coat: coat)
         } else {
             let mid = coverElbow(physics.isEarbudGesture
                 ? CGPoint(x: max(rightShoulder.x, rPos.x) + 22, y: (rightShoulder.y + rPos.y) * 0.5)
@@ -1757,11 +1768,21 @@ enum CatRenderer {
         }
     }
 
-    /// Signature tucked sitting front legs (black with mint lines OR Siamese cream-to-chocolate socks!)
-    private static func drawIdleFrontLeg(in ctx: CGContext, top: CGPoint, bottom: CGPoint, isLeft: Bool, coat: CatCoatTheme) {
-        let sign: CGFloat = isLeft ? -1.0 : 1.0
-        // The leg's two lines (drawn last) lean from the shoulder to the paw and aren't centered on it: the leg's own
-        // colors and a look's paint lie between them, with the lines running on straight down into the paw.
+    // MARK: - Sitting front legs
+
+    /// drawFrontPaws draws a front leg sitting (drawIdleFrontLeg) while its paw rests and isn't typing or on the mouse;
+    /// otherwise it's a moving arm (drawLimb), filled over the body.
+    private static func frontLegsSitting(_ physics: CatPhysics) -> (left: Bool, right: Bool) {
+        let l = physics.leftPaw.point, r = physics.rightPaw.point
+        return (hypot(l.x - CatPhysics.leftPawRest.x, l.y - CatPhysics.leftPawRest.y) < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping,
+                hypot(r.x - CatPhysics.rightPawRest.x, r.y - CatPhysics.rightPawRest.y) < 6.0 && !physics.rightPawTyping)
+    }
+    private static func idleLegTop(seatX: CGFloat, seatY: CGFloat, sign: CGFloat) -> CGPoint { CGPoint(x: seatX + sign * 18, y: seatY - 30) }
+    private static func idleLegBottom(seatX: CGFloat, seatY: CGFloat, sign: CGFloat) -> CGPoint { CGPoint(x: seatX + sign * 16, y: seatY + 12) }
+    /// A sitting leg's two lines (drawIdleFrontLeg strokes them) lean from the shoulder to the paw and aren't centered on
+    /// it: sampled, they bound the leg's own colors, a look's paint on the leg, and the hole the belly paint leaves
+    /// behind it.
+    private static func idleLegEdges(top: CGPoint, bottom: CGPoint, sign: CGFloat) -> (inner: [CGPoint], outer: [CGPoint]) {
         let midY = (top.y + bottom.y) / 2
         var inner: [CGPoint] = [], outer: [CGPoint] = []
         for i in 0...8 {
@@ -1771,12 +1792,33 @@ enum CatRenderer {
             inner.append(quadPoint(CGPoint(x: top.x - sign * 7.0, y: top.y + 4), CGPoint(x: top.x - sign * 6.5, y: midY),
                                    CGPoint(x: bottom.x - sign * 6.0, y: bottom.y - 1), t: t))
         }
-        func between(downTo y: CGFloat) -> CGPath {
-            let path = CGMutablePath()
-            path.addLines(between: outer + [CGPoint(x: outer[8].x, y: y), CGPoint(x: inner[8].x, y: y)] + inner.reversed())
-            path.closeSubpath()
-            return path
+        return (inner, outer)
+    }
+    /// The space between a sitting leg's lines, running on straight down to `downTo`.
+    private static func idleLegOutline(_ edges: (inner: [CGPoint], outer: [CGPoint]), downTo y: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        path.addLines(between: edges.outer + [CGPoint(x: edges.outer[8].x, y: y), CGPoint(x: edges.inner[8].x, y: y)] + edges.inner.reversed())
+        path.closeSubpath()
+        return path
+    }
+    /// The sitting legs' outlines (canvas points), down into their paws: they're in front of the belly, so its paint
+    /// goes round them.
+    private static func sittingLegOutlines(_ physics: CatPhysics, seatX: CGFloat, seatY: CGFloat) -> CGPath {
+        let sits = frontLegsSitting(physics), path = CGMutablePath()
+        for (on, sign) in [(sits.left, CGFloat(-1)), (sits.right, CGFloat(1))] where on {
+            let edges = idleLegEdges(top: idleLegTop(seatX: seatX, seatY: seatY, sign: sign),
+                                     bottom: idleLegBottom(seatX: seatX, seatY: seatY, sign: sign), sign: sign)
+            path.addPath(idleLegOutline(edges, downTo: seatY + 12 + 6))
         }
+        return path
+    }
+
+    /// Signature tucked sitting front legs (black with mint lines OR Siamese cream-to-chocolate socks!)
+    private static func drawIdleFrontLeg(in ctx: CGContext, top: CGPoint, bottom: CGPoint, isLeft: Bool, coat: CatCoatTheme) {
+        let sign: CGFloat = isLeft ? -1.0 : 1.0
+        // The leg's own colors and a look's paint lie between its two lines (drawn last), running on down into the paw.
+        let edges = idleLegEdges(top: top, bottom: bottom, sign: sign), inner = edges.inner, outer = edges.outer
+        func between(downTo y: CGFloat) -> CGPath { idleLegOutline(edges, downTo: y) }
         ctx.saveGState()
 
         if coat == .siamese {

@@ -31,7 +31,10 @@ for name,source in [('LegacyRenderer',subprocess.check_output(['git','-C',str(ro
   cur_fn=current[current.index(fn):]; prelude=cur_fn[cur_fn.index(sign_line)+len(sign_line):cur_fn.index('        ctx.saveGState()\n')]
   at=source.index(sign_line,source.index(fn))+len(sign_line); source=source[:at]+prelude+source[at:]
   box='            let legRect = CGRect(x: bottom.x - 7.5, y: top.y, width: 15.0, height: bottom.y - top.y + 1.0)\n            let legPath = CGPath(roundedRect: legRect, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)\n            ctx.saveGState()\n            ctx.addPath(legPath)\n'
-  assert 'func between' in prelude and source.count(box)==1
+  doc='    /// Signature tucked sitting front legs'
+  helpers=current[current.index('    // MARK: - Sitting front legs'):current.index(doc)]
+  assert 'func between' in prelude and source.count(box)==1 and source.count(doc)==1 and 'func idleLegEdges' in helpers
+  source=source.replace(doc,helpers+doc)
   source=source.replace(box,'            ctx.saveGState()\n            ctx.addPath(between(downTo: bottom.y + 6))\n')
  (out/(name+'.swift')).write_text(source)
 PY
