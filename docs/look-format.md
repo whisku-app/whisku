@@ -105,14 +105,17 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 
 ## Limits
 
-Each part may have only so much paint, so a look costs about as much to draw as Whisku's busiest built-in cat.
+Each part may have only so many drawn points and so much painted area, so a look stays quick to draw. Shapes have no
+limit, but each one costs a little drawing time (more on Windows).
 
-| Part | Shapes | Drawn points |
+| Part | Drawn points | Shapes before a note |
 |---|---|---|
-| `head`, `belly`, `back` | 6 | 300 |
-| `leftEar`, `rightEar` | 3 | 40 |
-| legs and `tail` | 3 | 100 |
+| `head`, `belly`, `back` | 300 | 6 |
+| `leftEar`, `rightEar` | 40 | 3 |
+| legs and `tail` | 100 | 3 |
 
+- **Shapes:** a part with more than the number above gets a note (`many-shapes`): the look loads, and can make Whisku
+  use a little more CPU and battery.
 - **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
   holes included, added up.
 - **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on the head, a
@@ -120,8 +123,9 @@ Each part may have only so much paint, so a look costs about as much to draw as 
   counts as several points. Straight edges of filled shapes on the belly, back and ears count once.
 - **Strokes count 6 times:** lines are much slower to draw than filled shapes, so each drawn point of a stroke counts
   as 6. For stripes, a thin filled shape is cheaper than a stroke.
-- A file over a limit is refused, with every problem listed. `--look-check` prints each part's numbers.
-- To keep a part under its shape limit, put all the paint of one color in one shape: the first ring in `points`, the
+- A file over a limit (drawn points or area) is refused, with every problem listed. `--look-check` prints each part's
+  numbers.
+- Fewer shapes draw faster: put all the paint of one color in one shape: the first ring in `points`, the
   others in `holes` (rings that cross each other draw wrongly; separate islands are fine).
 
 ### Counting exactly

@@ -89,9 +89,9 @@ bad-width-big.whiskulook bad width
 bad-width-string.whiskulook bad type
 bad-smooth-string.whiskulook bad type
 bad-several.whiskulook bad color,number,width,name
-bad-limit-shapes-head.whiskulook bad limit-shapes
-bad-limit-shapes-ear.whiskulook bad limit-shapes
-bad-limit-shapes-leg.whiskulook bad limit-shapes
+ok-many-shapes-head.whiskulook ok -
+ok-many-shapes-ear.whiskulook ok -
+ok-many-shapes-leg.whiskulook ok -
 ok-points-belly-300.whiskulook ok -
 bad-limit-points-belly.whiskulook bad limit-points
 ok-points-head-300.whiskulook ok -

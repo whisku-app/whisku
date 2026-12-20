@@ -354,9 +354,10 @@ add("bad-several.whiskulook", "bad", "color,number,width,name", js({
                        {"stroke": "#000000", "width": 20, "points": [[1, 1], [500, 1]]}]}}))
 
 
-add("bad-limit-shapes-head.whiskulook", "bad", "limit-shapes", js(head(*[FILL] * 7)))
-add("bad-limit-shapes-ear.whiskulook", "bad", "limit-shapes", js(look(parts={"rightEar": [FILL] * 4})))
-add("bad-limit-shapes-leg.whiskulook", "bad", "limit-shapes", js(look(parts={"leftHindBack": [FILL] * 4})))
+# More shapes than suggested load, with a note (many-shapes): there's no limit on shapes, only on points and area.
+add("ok-many-shapes-head.whiskulook", "ok", "-", js(head(*[FILL] * 7)))
+add("ok-many-shapes-ear.whiskulook", "ok", "-", js(look(parts={"rightEar": [FILL] * 4})))
+add("ok-many-shapes-leg.whiskulook", "ok", "-", js(look(parts={"leftHindBack": [FILL] * 4})))
 
 b300 = [poly(50, r=5) for _ in range(6)]   # straight edges are not cut on the belly: 6 × 50
 check_part("belly", b300, 300)

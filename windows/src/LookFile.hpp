@@ -51,9 +51,9 @@ inline Kind kind(Part p) {
     return Kind::Bending;
 }
 
-/// Limits from the speed checks (M1 and Windows CI: a look never costs much more than the silver tabby). Windows
-/// pays per filled shape, so shapes are few; one shape may hold many spots of its color.
-inline size_t maxShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
+/// No limit on shapes (colors), but Windows pays per filled shape: more than this many gets a note (the speed
+/// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color. Points and area are limits.
+inline size_t suggestedShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
 inline size_t maxDrawnPoints(Part p) { return kind(p) == Kind::Surface ? 300 : kind(p) == Kind::Ear ? 40 : 100; }
 
 /// The part's size at rest in cat units, for the whole 0-100 grid (u, v). Used to count drawn points, so it
@@ -659,8 +659,9 @@ public:
                         continue;
                     }
                     const Part part = (Part)found;
-                    if (list.items.size() > maxShapes(part)) {
-                        error("limit-shapes", path, "has " + std::to_string(list.items.size()) + " shapes (at most " + std::to_string(maxShapes(part)) + ")");
+                    if (list.items.size() > suggestedShapes(part)) {
+                        note("many-shapes", path, "has " + std::to_string(list.items.size()) + " shapes (more than "
+                             + std::to_string(suggestedShapes(part)) + " can make Whisku use a little more CPU and battery)");
                     }
                     std::vector<Shape> shapes;
                     for (size_t s = 0; s < list.items.size(); ++s) {
@@ -900,8 +901,8 @@ inline std::string checkReport(const Result& r, int& exitCode) {
             if (it == r.look->parts.end() || it->second.empty()) continue;
             size_t drawn = 0;
             for (const auto& s : it->second) drawn += cost(s, (Part)p);
-            out += std::string("  ") + partName((Part)p) + ": " + std::to_string(it->second.size()) + " of " + std::to_string(maxShapes((Part)p))
-                + " shapes, " + std::to_string(drawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " drawn points, area "
+            out += std::string("  ") + partName((Part)p) + ": " + std::to_string(it->second.size())
+                + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " drawn points, area "
                 + areaText(doubleArea(it->second)) + " of " + std::to_string(MaxAreaPerPart) + "\n";
         }
         exitCode = 0;

@@ -54,9 +54,9 @@ enum LookPart: String, CaseIterable {
         }
     }
 
-    /// Limits from the speed checks (M1 and Windows CI: a look never costs much more than the silver tabby). Windows
-    /// pays per filled shape, so shapes are few; one shape may hold many spots of its color.
-    var maxShapes: Int { kind == .surface ? 6 : 3 }
+    /// No limit on shapes (colors), but Windows pays per filled shape: more than this many gets a note (the speed
+    /// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color.
+    var suggestedShapes: Int { kind == .surface ? 6 : 3 }
     /// Legs and the tail bend, and head paint wraps around the head: every edge is drawn in short pieces.
     var cutsEveryEdge: Bool { kind == .bending || self == .head }
     var maxDrawnPoints: Int { kind == .surface ? 300 : kind == .ear ? 40 : 100 }
@@ -627,8 +627,9 @@ enum LookCheck {
                             error("type", path, "must be a list [ ] of shapes")
                             continue
                         }
-                        if list.count > part.maxShapes {
-                            error("limit-shapes", path, "has \(list.count) shapes (at most \(part.maxShapes))")
+                        if list.count > part.suggestedShapes {
+                            note("many-shapes", path, "has \(list.count) shapes (more than \(part.suggestedShapes) can make Whisku use a "
+                                 + "little more CPU and battery)")
                         }
                         var shapes: [LookShape] = []
                         for (index, item) in list.enumerated() {
@@ -833,7 +834,7 @@ enum LookCheck {
             for part in LookPart.allCases {
                 guard let shapes = look.parts[part], !shapes.isEmpty else { continue }
                 let drawn = shapes.reduce(0) { $0 + cost($1, in: part) }
-                print("  \(part.rawValue): \(shapes.count) of \(part.maxShapes) shapes, \(drawn) of \(part.maxDrawnPoints) "
+                print("  \(part.rawValue): \(shapes.count) \(shapes.count == 1 ? "shape" : "shapes"), \(drawn) of \(part.maxDrawnPoints) "
                       + "drawn points, area \(areaText(doubleArea(shapes))) of \(maxAreaPerPart)")
             }
             printProblems(problems)
