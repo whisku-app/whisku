@@ -1164,6 +1164,13 @@ private:
         if (physics.hindFootActive.value < 0.35f) {
             g.DrawArc(&rimPen, 19.0f, 1.0f, 15.0f, 15.0f, 15.0f, 150.0f);
         }
+        // Two toe lines in each tucked paw's curve, placed like the front paws' (in the curve's color).
+        Pen toePen(coat == CatCoatTheme::Siamese ? siameseCream(140) : creaseColor(coat,148), 1.2f);
+        toePen.SetStartCap(LineCapRound); toePen.SetEndCap(LineCapRound);
+        for (float x : { -26.5f, 26.5f }) {
+            if (x > 0 && physics.hindFootActive.value >= 0.35f) continue;
+            for (float k : { -1.0f, 1.0f }) g.DrawLine(&toePen, x + k * 2.55f, 11.65f, x + k * 2.55f, 14.5f);
+        }
         g.Restore(ps);
         if (pawEdge && !pawsUnder) {   // outside the body: clipped before the paws' transform (GDI+ moves a clip path by it)
             GraphicsState es = g.Save();

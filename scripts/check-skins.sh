@@ -20,6 +20,12 @@ for name,source in [('LegacyRenderer',subprocess.check_output(['git','-C',str(ro
   mint='NSColor(calibratedRed: 0.82, green: 0.92, blue: 0.89, alpha: 0.76)'
   assert source.count(mint)==1
   source=source.replace(mint,'NSColor(calibratedRed: 154.0 / 255, green: 160.0 / 255, blue: 166.0 / 255, alpha: 1)')
+  # The tucked hind paws got two toe lines each on purpose, the same lines as in the current renderer.
+  arc_end='            ctx.addArc(center: CGPoint(x: 26.5, y: 8.5), radius: 7.5, startAngle: 0.25, endAngle: .pi - 0.25, clockwise: false)\n            ctx.strokePath()\n        }\n'
+  current=(root/'Sources/CatRenderer.swift').read_text()
+  start=current.index(arc_end)+len(arc_end); toes=current[start:current.index('        ctx.strokePath()\n',start)+len('        ctx.strokePath()\n')]
+  assert 'toe lines' in toes and source.count(arc_end)==1
+  source=source.replace(arc_end,arc_end+toes)
  (out/(name+'.swift')).write_text(source)
 PY
 swiftc -module-cache-path "$CHECK_DIR/cache" \

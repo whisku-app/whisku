@@ -1058,6 +1058,14 @@ enum CatRenderer {
             ctx.addArc(center: CGPoint(x: 26.5, y: 8.5), radius: 7.5, startAngle: 0.25, endAngle: .pi - 0.25, clockwise: false)
             ctx.strokePath()
         }
+        // Two toe lines in each tucked paw's curve, placed like the front paws' (in the curve's color).
+        ctx.setLineWidth(1.2)
+        for x: CGFloat in physics.hindFootActive.value < 0.35 ? [-26.5, 26.5] : [-26.5] {
+            for k: CGFloat in [-1, 1] {
+                ctx.move(to: CGPoint(x: x + k * 2.55, y: 11.65)); ctx.addLine(to: CGPoint(x: x + k * 2.55, y: 14.5))
+            }
+        }
+        ctx.strokePath()
         ctx.restoreGState()
         if let edge = pawEdge, !pawsUnder {
             ctx.saveGState()
