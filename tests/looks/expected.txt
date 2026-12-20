@@ -94,6 +94,11 @@ ok-many-shapes-ear.whiskulook ok -
 ok-many-shapes-leg.whiskulook ok -
 ok-whole-part.whiskulook ok -
 ok-whole-part-not.whiskulook ok -
+ok-whole-part-bowtie.whiskulook ok -
+ok-base-pattern-points.whiskulook ok -
+bad-base-pattern-points.whiskulook bad limit-points
+ok-base-pattern-area.whiskulook ok -
+bad-base-pattern-area.whiskulook bad limit-area
 ok-points-belly-300.whiskulook ok -
 bad-limit-points-belly.whiskulook bad limit-points
 ok-points-head-300.whiskulook ok -

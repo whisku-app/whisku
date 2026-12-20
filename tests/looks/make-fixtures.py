@@ -67,7 +67,10 @@ def whole_fill(shape, part):
         return False
     us = sorted({centi(p[0]) for p in shape["points"]}); vs = sorted({centi(p[1]) for p in shape["points"]})
     corners = {(centi(p[0]), centi(p[1])) for p in shape["points"]}
-    return len(us) == 2 and len(vs) == 2 and len(corners) == 4 and us[0] <= 0 and us[1] >= 10000 and vs[0] <= 0 and vs[1] >= 10000
+    pts = shape["points"]   # corners in order round the rectangle (not a bow tie)
+    in_order = all(centi(a[0]) == centi(b[0]) or centi(a[1]) == centi(b[1]) for a, b in zip(pts, pts[1:] + pts[:1]))
+    return (len(us) == 2 and len(vs) == 2 and len(corners) == 4 and in_order
+            and us[0] <= 0 and us[1] >= 10000 and vs[0] <= 0 and vs[1] >= 10000)
 
 
 def ring_points(ring, closed, split, size, head=False):
@@ -403,6 +406,26 @@ add("ok-whole-part.whiskulook", "ok", "-", js(look(parts={
     "head": [rect(0, 100, 0, 100), rect(10, 90, 2, 6)], "leftArmFront": [rect(-5, 105, -15, 115)], "tail": [rect(0, 100, 0, 100)]})))
 assert cost(rect(0, 100, 0, 90), "head") > 4
 add("ok-whole-part-not.whiskulook", "ok", "-", js(look(parts={"head": [rect(0, 100, 0, 90)], "tail": [rect(0, 99, 0, 100)]})))
+# The same corners in bow-tie order are two triangles, counted edge by edge.
+BOW_TIE = {"fill": "#000000", "smooth": False, "points": [[0, 0], [100, 100], [100, 0], [0, 100]]}
+assert cost(BOW_TIE, "leftArmFront") > 4
+add("ok-whole-part-bowtie.whiskulook", "ok", "-", js(look(parts={"leftArmFront": [BOW_TIE]})))
+
+# A look on the Shorthair or Orange & white gets the cat's own pattern (shared/looks/) under its paint, and the two count
+# together toward the limits.
+with open(os.path.join(HERE, "..", "..", "shared", "looks", "orangeWhite.whiskulook"), encoding="utf-8") as fh:
+    OW_PARTS = json.load(fh)["parts"]
+ow_head = sum(cost(x, "head") for x in OW_PARTS["head"])
+rest_head = [poly(300 - ow_head, r=4)]
+check_part("head", rest_head, 300 - ow_head)
+add("ok-base-pattern-points.whiskulook", "ok", "-", js(look(base="orangeWhite", parts={"head": rest_head})))
+add("bad-base-pattern-points.whiskulook", "bad", "limit-points",
+    js(look(base="orangeWhite", parts={"head": [poly(301 - ow_head, r=4)]})))
+ow_ear_area2 = part_area2(OW_PARTS["leftEar"])
+assert ow_ear_area2 + part_area2([rect(0, 40, 0, 40)]) <= AREA2_LIMIT < ow_ear_area2 + part_area2([rect(0, 40, 0, 50)])
+add("ok-base-pattern-area.whiskulook", "ok", "-", js(look(base="orangeWhite", parts={"leftEar": [rect(0, 40, 0, 40)]})))
+add("bad-base-pattern-area.whiskulook", "bad", "limit-area",
+    js(look(base="orangeWhite", parts={"leftEar": [rect(0, 40, 0, 50)]})))
 
 b300 = [poly(50, r=5) for _ in range(6)]   # straight edges are not cut on the belly: 6 × 50
 check_part("belly", b300, 300)

@@ -208,7 +208,14 @@ inline bool wholeFill(const Shape& shape, Part part) {
     std::sort(corners.begin(), corners.end());
     const bool distinct = std::unique(corners.begin(), corners.end()) == corners.end();
     const auto u = unique(us), v = unique(vs);
-    return distinct && u.size() == 2 && v.size() == 2 && u[0] <= 0 && u[1] >= 10000 && v[0] <= 0 && v[1] >= 10000;
+    // Corners in order round the rectangle: each one shares u or v with the next (not a bow tie).
+    bool inOrder = true;
+    for (size_t i = 0; i < 4; ++i) {
+        const Point& a = shape.points[i];
+        const Point& b = shape.points[(i + 1) % 4];
+        if (centi(a.u) != centi(b.u) && centi(a.v) != centi(b.v)) inOrder = false;
+    }
+    return distinct && inOrder && u.size() == 2 && v.size() == 2 && u[0] <= 0 && u[1] >= 10000 && v[0] <= 0 && v[1] >= 10000;
 }
 
 /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the head, legs and the tail are
@@ -267,6 +274,7 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
 
 /// A shape's rings (a fill's outline and holes, or a stroke's line) cut into the points they're drawn with.
 inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part) {
+    if (wholeFill(shape, part)) return { shape.points };   // drawn as one fill of the part's outline: its 4 corners
     const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
     std::vector<std::vector<Point>> rings;
     const bool head = part == Part::Head;
@@ -305,6 +313,9 @@ inline std::string areaText(int64_t doubled) {
     const int64_t tenths = (doubled + 1000) / 2000;
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
 }
+
+/// The base cat's own paint on a part: the built-in Shorthair's or Orange & white's (builtinLook), else none.
+inline const std::vector<Shape>& builtinPart(Base base, Part part);
 
 inline void appendUtf8(std::string& out, uint32_t cp) {
     if (cp < 0x80) {
@@ -714,16 +725,22 @@ public:
                     for (size_t s = 0; s < list.items.size(); ++s) {
                         if (auto sh = shape(list.items[s], path + "[" + std::to_string(s) + "]")) shapes.push_back(std::move(*sh));
                     }
-                    // Counted on the shapes without errors (the others are refused anyway).
-                    size_t drawn = 0;
+                    // Counted on the shapes without errors (the others are refused anyway), with the base cat's own
+                    // paint (the Shorthair's, the Orange & white's) drawn under them.
+                    static const std::vector<Shape> none;
+                    const std::vector<Shape>& underneath = look.base == Base::Black ? none : builtinPart(look.base, part);
+                    size_t drawn = 0, baseDrawn = 0;
                     for (const auto& sh : shapes) drawn += cost(sh, part);
-                    if (drawn > maxDrawnPoints(part)) {
-                        error("limit-points", path, "is drawn with " + std::to_string(drawn) + " points (at most " + std::to_string(maxDrawnPoints(part))
+                    for (const auto& sh : underneath) baseDrawn += cost(sh, part);
+                    if (drawn + baseDrawn > maxDrawnPoints(part)) {
+                        const std::string withBase = baseDrawn > 0 ? ", " + std::to_string(baseDrawn) + " of them the base cat's own pattern" : "";
+                        error("limit-points", path, "is drawn with " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (at most " + std::to_string(maxDrawnPoints(part))
                             + "; smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, and a stroke's points count 6 times)");
                     }
-                    const int64_t area = doubleArea(shapes);
+                    const int64_t baseArea = doubleArea(underneath), area = doubleArea(shapes) + baseArea;
                     if (area > MaxAreaPerPart * 2 * 10000) {
-                        error("limit-area", path, "paints an area of " + areaText(area) + " (at most " + std::to_string(MaxAreaPerPart)
+                        const std::string withBase = baseArea > 0 ? ", " + areaText(baseArea) + " of it the base cat's own pattern" : "";
+                        error("limit-area", path, "paints an area of " + areaText(area) + withBase + " (at most " + std::to_string(MaxAreaPerPart)
                             + ", 1.5 times the part's grid; holes count too)");
                     }
                     if (!list.items.empty() && !shownToday((Part)found)) {
@@ -920,6 +937,26 @@ inline Result check(const std::string& bytes) {
     return result;
 }
 
+/// The built-in Shorthair and Orange & white as looks (fur + paint, base black; shared/BuiltinLooks.hpp), read once. A
+/// look on either base gets their paint under its own, and the two count together toward the limits.
+inline const Look* builtinLook(Base base) {
+    static const std::map<Base, Look> looks = [] {
+        std::map<Base, Look> out;
+        if (auto r = check(builtin_looks::shorthair); r.look) out[Base::Shorthair] = *r.look;
+        if (auto r = check(builtin_looks::orangeWhite); r.look) out[Base::OrangeWhite] = *r.look;
+        return out;
+    }();
+    auto it = looks.find(base);
+    return it == looks.end() ? nullptr : &it->second;
+}
+inline const std::vector<Shape>& builtinPart(Base base, Part part) {
+    static const std::vector<Shape> none;
+    const Look* look = builtinLook(base);
+    if (!look) return none;
+    auto it = look->parts.find(part);
+    return it == look->parts.end() ? none : it->second;
+}
+
 inline Result cantRead() {
     Result r;
     r.problems.push_back({ Problem::Error, "file", "", "can't read the file" });
@@ -946,11 +983,17 @@ inline std::string checkReport(const Result& r, int& exitCode) {
         for (int p = 0; p < (int)Part::Count; ++p) {
             auto it = r.look->parts.find((Part)p);
             if (it == r.look->parts.end() || it->second.empty()) continue;
-            size_t drawn = 0;
+            // With the base cat's own pattern drawn under it (the Shorthair's, the Orange & white's), as checked.
+            const auto& underneath = builtinPart(r.look->base, (Part)p);
+            size_t drawn = 0, baseDrawn = 0;
             for (const auto& s : it->second) drawn += cost(s, (Part)p);
+            for (const auto& s : underneath) baseDrawn += cost(s, (Part)p);
+            const int64_t baseArea = doubleArea(underneath);
+            const std::string withBase = underneath.empty() ? ""
+                : " (the base cat's own pattern: " + std::to_string(baseDrawn) + " points, area " + areaText(baseArea) + ")";
             out += std::string("  ") + partName((Part)p) + ": " + std::to_string(it->second.size())
-                + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " drawn points, area "
-                + areaText(doubleArea(it->second)) + " of " + std::to_string(MaxAreaPerPart) + "\n";
+                + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn + baseDrawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " drawn points, area "
+                + areaText(doubleArea(it->second) + baseArea) + " of " + std::to_string(MaxAreaPerPart) + withBase + "\n";
         }
         exitCode = 0;
         return out + problemLines(r.problems);

@@ -368,6 +368,15 @@ enum LookCheck {
     static let maxFileBytes = 128 * 1024   // room for every limit even pretty-printed (a number per line)
     static let maxNameLength = 40
     static let maxAreaPerPart: Int64 = 15000          // grid units², 1.5 times the part's 100 × 100 grid
+    /// The built-in Shorthair and Orange & white as looks (fur + paint, base black; BuiltinLooks), read once. A look on
+    /// either base gets their paint under its own, and the two count together toward the limits.
+    static let builtinLooks: [LookBase: Look] = {
+        var out: [LookBase: Look] = [:]
+        for (base, text) in [(LookBase.shorthair, BuiltinLooks.shorthair), (.orangeWhite, BuiltinLooks.orangeWhite)] {
+            out[base] = check(Array(text.utf8)).look
+        }
+        return out
+    }()
     static let strokeWeight = 6                       // a stroke's drawn points count 6 times (strokes draw slowly)
     static let minCoordinate = -50.0
     static let maxCoordinate = 150.0
@@ -468,7 +477,13 @@ enum LookCheck {
         guard shape.paint == .fill, part.cutsEveryEdge, shape.holes.isEmpty, shape.points.count == 4 else { return false }
         let us = Set(shape.points.map { centi($0.u) }).sorted(), vs = Set(shape.points.map { centi($0.v) }).sorted()
         let corners = Set(shape.points.map { "\(centi($0.u)),\(centi($0.v))" })
-        return us.count == 2 && vs.count == 2 && corners.count == 4 && us[0] <= 0 && us[1] >= 10000 && vs[0] <= 0 && vs[1] >= 10000
+        // Corners in order round the rectangle: each one shares u or v with the next (not a bow tie).
+        let inOrder = (0..<4).allSatisfy { i in
+            let a = shape.points[i], b = shape.points[(i + 1) % 4]
+            return centi(a.u) == centi(b.u) || centi(a.v) == centi(b.v)
+        }
+        return us.count == 2 && vs.count == 2 && corners.count == 4 && inOrder
+            && us[0] <= 0 && us[1] >= 10000 && vs[0] <= 0 && vs[1] >= 10000
     }
 
     static func drawnPoints(_ shape: LookShape, in part: LookPart) -> Int {
@@ -667,16 +682,22 @@ enum LookCheck {
                         for (index, item) in list.enumerated() {
                             if let shape = self.shape(item, "\(path)[\(index)]") { shapes.append(shape) }
                         }
-                        // Counted on the shapes without errors (the others are refused anyway).
+                        // Counted on the shapes without errors (the others are refused anyway), with the base cat's own
+                        // paint (the Shorthair's, the Orange & white's) drawn under them.
+                        let underneath = (base == .black ? nil : builtinLooks[base]?.parts[part]) ?? []
                         let drawn = shapes.reduce(0) { $0 + cost($1, in: part) }
-                        if drawn > part.maxDrawnPoints {
-                            error("limit-points", path, "is drawn with \(drawn) points (at most \(part.maxDrawnPoints); "
+                        let baseDrawn = underneath.reduce(0) { $0 + cost($1, in: part) }
+                        let withBase = baseDrawn > 0 ? ", \(baseDrawn) of them the base cat's own pattern" : ""
+                        if drawn + baseDrawn > part.maxDrawnPoints {
+                            error("limit-points", path, "is drawn with \(drawn + baseDrawn) points\(withBase) (at most \(part.maxDrawnPoints); "
                                   + "smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, "
                                   + "and a stroke's points count 6 times)")
                         }
-                        let area = doubleArea(shapes)
+                        let baseArea = doubleArea(underneath)
+                        let area = doubleArea(shapes) + baseArea
                         if area > maxAreaPerPart * 2 * 10000 {
-                            error("limit-area", path, "paints an area of \(areaText(area)) (at most \(maxAreaPerPart), "
+                            let areaWithBase = baseArea > 0 ? ", \(areaText(baseArea)) of it the base cat's own pattern" : ""
+                            error("limit-area", path, "paints an area of \(areaText(area))\(areaWithBase) (at most \(maxAreaPerPart), "
                                   + "1.5 times the part's grid; holes count too)")
                         }
                         if !list.isEmpty && !part.shownToday {
@@ -865,9 +886,13 @@ enum LookCheck {
             print("OK \"\(look.name)\" (base \(look.base.rawValue))")
             for part in LookPart.allCases {
                 guard let shapes = look.parts[part], !shapes.isEmpty else { continue }
-                let drawn = shapes.reduce(0) { $0 + cost($1, in: part) }
+                // With the base cat's own pattern drawn under it (the Shorthair's, the Orange & white's), as checked.
+                let underneath = builtinLooks[look.base]?.parts[part] ?? []
+                let baseDrawn = underneath.reduce(0) { $0 + cost($1, in: part) }, baseArea = doubleArea(underneath)
+                let drawn = shapes.reduce(0) { $0 + cost($1, in: part) } + baseDrawn
+                let withBase = underneath.isEmpty ? "" : " (the base cat's own pattern: \(baseDrawn) points, area \(areaText(baseArea)))"
                 print("  \(part.rawValue): \(shapes.count) \(shapes.count == 1 ? "shape" : "shapes"), \(drawn) of \(part.maxDrawnPoints) "
-                      + "drawn points, area \(areaText(doubleArea(shapes))) of \(maxAreaPerPart)")
+                      + "drawn points, area \(areaText(doubleArea(shapes) + baseArea)) of \(maxAreaPerPart)\(withBase)")
             }
             printProblems(problems)
             exit(0)
@@ -911,7 +936,9 @@ enum LookCheck {
             // The drawing code cuts shapes into exactly as many points as the limits count.
             if let look {
                 let paint = LookPaint(look)
-                for (part, shapes) in look.parts {
+                let underneath = builtinLooks[look.base]?.parts ?? [:]   // the base cat's own paint is drawn too
+                for part in Set(look.parts.keys).union(underneath.keys) {
+                    let shapes = (underneath[part] ?? []) + (look.parts[part] ?? [])
                     let counted = shapes.reduce(0) { $0 + drawnPoints($1, in: part) }
                     let cut = paint.pieces[part]?.reduce(0) { $0 + $1.rings.reduce(0) { $0 + $1.count } } ?? 0
                     if cut != counted { expect(false, "\(file): \(part.rawValue) is drawn with \(cut) points, the check counts \(counted)") }
