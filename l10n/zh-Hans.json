@@ -142,6 +142,7 @@
   "everyCatIsALook": "每只猫都是一个造型文件，四只内置的猫也一样。",
   "colorRowNote": "点一下颜色就能更换，点 × 可以去掉。改动会保存在你正在用的造型里。",
   "takeItOff": "去掉",
+  "resetColors": "恢复",
   "faceOrange": "橙色",
   "faceLightPink": "浅粉色",
   "faceDarkBrown": "深棕色",

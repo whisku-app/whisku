@@ -340,6 +340,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             }
             if let hex = info["pick"] as? String, let color = LookColor.parse(hex) { LookColorPanel.shared.devPick(color); return }
             if info["closePanel"] != nil { LookColorPanel.shared.close(); return }
+            if info["reset"] != nil { app.resetLookColors(); return }
             if let folder = info["windows"] as? String {   // the cat, Settings and the Colors panel, once each
                 try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
                 let windows: [(String, Int?)] = [("cat", app.overlayWindow?.windowNumber), ("settings", self.window?.windowNumber),
@@ -448,7 +449,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.prohibited)
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         // The Cat tab shows the four built-in looks (in a scratch folder, never the real one), wearing Classic black
-        // with a pink nose.
+        // with an outline, nose and mouth (the row at its widest: every ×, and Reset).
         let library = LookLibrary.shared
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("whisku-render-settings-\(getpid())")
         library.testFolder = scratch
@@ -465,7 +466,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             library.makeBuiltinLooks { $0.defaultEye }
             if let file = library.preferred(for: .classicBlack) {
                 library.selected = file
-                library.setColor(.nose, LookPalette.presets(.nose)[0].color, in: file)
+                for key in [LookColorKey.bodyOutline, .nose, .mouth] { library.setColor(key, LookPalette.presets(key)[1].color, in: file) }
             }
             for tab in SettingsTab.allCases {
                 for linked in tab == .catLink ? [false, true] : [false] {
@@ -606,6 +607,49 @@ struct SettingsTabView: View {
 }
 
 /// Small grey text under a setting.
+/// Its items left to right, wrapping onto another line when they don't fit (the color row in long languages); each line's
+/// items centred on it.
+private struct FlowRow: Layout {
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+
+    private func lines(_ subviews: Subviews, width: CGFloat) -> [[(index: Int, size: CGSize)]] {
+        var lines: [[(index: Int, size: CGSize)]] = [[]]
+        var x: CGFloat = 0
+        for (i, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            if !lines[lines.count - 1].isEmpty && x + size.width > width {
+                lines.append([])
+                x = 0
+            }
+            lines[lines.count - 1].append((i, size))
+            x += size.width + spacing
+        }
+        return lines
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let all = lines(subviews, width: width)
+        let height = all.map { $0.map(\.size.height).max() ?? 0 }.reduce(0, +) + lineSpacing * CGFloat(max(0, all.count - 1))
+        let widest = all.map { line in line.map(\.size.width).reduce(0, +) + spacing * CGFloat(max(0, line.count - 1)) }.max() ?? 0
+        return CGSize(width: proposal.width ?? widest, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in lines(subviews, width: bounds.width) {
+            let height = line.map(\.size.height).max() ?? 0
+            var x = bounds.minX
+            for item in line {
+                subviews[item.index].place(at: CGPoint(x: x, y: y + (height - item.size.height) / 2), proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += height + lineSpacing
+        }
+    }
+}
+
 /// A color in the color row (none: a dashed square with a red line), ringed while the Colors panel picks it.
 private struct ColorSquare: View {
     let color: LookColor?
@@ -638,8 +682,10 @@ private struct ColorSquare: View {
 /// its Color dialog, with the six as its custom colors.
 final class LookColorPanel: NSObject {
     static let shared = LookColorPanel()
-    /// The color being picked, and the newest pick not written yet.
+    /// The color being picked, the look it's picked for (the worn one when the panel opened), and the newest pick not
+    /// written yet.
     private(set) var key: LookColorKey?
+    private(set) var file: String?
     private(set) var pending: LookColor?
     private weak var app: AppDelegate?
     private var timer: Timer?
@@ -648,6 +694,7 @@ final class LookColorPanel: NSObject {
     func open(_ key: LookColorKey, current: LookColor, app: AppDelegate?) {
         commit()
         self.key = key
+        self.file = LookLibrary.shared.selected
         self.app = app
         let panel = NSColorPanel.shared
         panel.setTarget(nil)
@@ -696,9 +743,9 @@ final class LookColorPanel: NSObject {
     }
 
     @objc private func changed(_ sender: NSColorPanel) {
-        guard let key, let color = LookColor(sender.color) else { return }
+        guard let key, let file, let color = LookColor(sender.color) else { return }
         pending = color
-        app?.previewLookColor(key, color)
+        app?.previewLookColor(key, color, in: file)
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in self?.commit() }
         SettingsWindow.shared.looksChanged()
@@ -714,9 +761,9 @@ final class LookColorPanel: NSObject {
     func commit() {
         timer?.invalidate()
         timer = nil
-        guard let key, let color = pending else { return }
+        guard let key, let file, let color = pending else { return }
         pending = nil
-        app?.setLookColor(key, color)
+        app?.setLookColor(key, color, in: file)
     }
 
     /// Closes the panel (writing what was picked), e.g. before another look is put on or Settings closes.
@@ -728,6 +775,7 @@ final class LookColorPanel: NSObject {
         commit()
         guard key != nil else { return }
         key = nil
+        file = nil
         let panel = NSColorPanel.shared
         panel.setTarget(nil)
         panel.setAction(nil)
@@ -821,7 +869,7 @@ private struct CatTab: View {
     /// What the cat shows for `key`: the color being picked, else the worn look's (over its base's own), else for the
     /// eyes its base cat's own eye color. Nil: none.
     private func shownColor(_ key: LookColorKey) -> LookColor? {
-        if panel.key == key, let picking = panel.pending { return picking }
+        if panel.key == key, panel.file == library.selected, let picking = panel.pending { return picking }
         guard let worn else { return key == .eyes ? model.settings.eyeTheme.lookColor : nil }
         return LookPaint.allColors(worn)[key] ?? (key == .eyes ? worn.base.coat.defaultEye.lookColor : nil)
     }
@@ -872,9 +920,12 @@ private struct CatTab: View {
                     Note(Loc.everyCatIsALook)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 18) {
+                    FlowRow(spacing: 18, lineSpacing: 8) {
                         ForEach(LookPalette.keys, id: \.self) { colorItem($0) }
-                        Spacer(minLength: 0)
+                        if let file = library.selected, library.canReset(file) || (panel.file == file && panel.pending != nil) {
+                            Button(Loc.resetColors) { model.app?.resetLookColors() }
+                                .buttonStyle(.link)
+                        }
                     }
                     Note(Loc.colorRowNote)
                 }

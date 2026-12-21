@@ -142,6 +142,7 @@
   "everyCatIsALook": "Chaque chat est un fichier de style, les quatre chats intégrés aussi.",
   "colorRowNote": "Cliquez sur une couleur pour la changer, ou sur × pour l'enlever. C'est enregistré dans le style que porte votre chat.",
   "takeItOff": "Enlever",
+  "resetColors": "Rétablir",
   "faceOrange": "Orange",
   "faceLightPink": "Rose clair",
   "faceDarkBrown": "Marron foncé",

@@ -142,6 +142,7 @@
   "everyCatIsALook": "Every cat is a look file, the four built-in cats too.",
   "colorRowNote": "Click a color to change it, or × to take it off. It's saved in the look you wear.",
   "takeItOff": "Take it off",
+  "resetColors": "Reset",
   "faceOrange": "Orange",
   "faceLightPink": "Light pink",
   "faceDarkBrown": "Dark brown",

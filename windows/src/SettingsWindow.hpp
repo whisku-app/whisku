@@ -26,7 +26,7 @@ inline const wchar_t* tabTitle(int tab) {
 enum Id : int {
     IdTabs = 5000,
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
-    IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEyesColor, IdOutlineColor, IdNoseColor, IdMouthColor, IdOutlineOff, IdNoseOff, IdMouthOff,
+    IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEyesColor, IdOutlineColor, IdNoseColor, IdMouthColor, IdOutlineOff, IdNoseOff, IdMouthOff, IdResetColors,
     IdKeyboard, IdSize,
     IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoWake, IdDemoCover,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
@@ -81,10 +81,10 @@ inline const wchar_t* colorLabel(look::ColorKey key) {
 }
 
 inline std::vector<look::Color> palette(look::ColorKey key) {
-    if (key == look::ColorKey::Eyes) {
-        std::vector<look::Color> six;
-        for (int t = 0; t < 6; ++t) six.push_back(eyeLookColor((EyeColorTheme)t));
-        return six;
+    if (key == look::ColorKey::Eyes) {   // five: not the pale gold-green, which looks the same as the soft amber
+        std::vector<look::Color> five;
+        for (int t = 0; t < 6; ++t) if ((EyeColorTheme)t != EyeColorTheme::ReferenceHazel) five.push_back(eyeLookColor((EyeColorTheme)t));
+        return five;
     }
     if (key == look::ColorKey::BodyOutline)
         return { { 0x9A, 0xA0, 0xA6, 255 }, { 0x5C, 0x5F, 0x66, 255 }, { 0x2A, 0x25, 0x22, 255 },
@@ -108,15 +108,16 @@ inline bool lookSets(look::ColorKey key) {
     return l && l->colors.count(key);
 }
 
-/// The Color dialog, opened in full, with `key`'s six as the first custom colors. None if it was cancelled.
+/// The Color dialog, opened in full, with `key`'s colors (six; five for the eyes) as the first custom colors. None if it
+/// was cancelled.
 inline std::optional<look::Color> pickColor(HWND owner, look::ColorKey key, std::optional<look::Color> current) {
     static COLORREF custom[16] = { RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255),
                                    RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255),
                                    RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255),
                                    RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255) };
-    const std::vector<look::Color> six = palette(key);
-    for (size_t i = 0; i < six.size() && i < 16; ++i) custom[i] = RGB(six[i].r, six[i].g, six[i].b);
-    const look::Color start = current ? *current : six[0];
+    const std::vector<look::Color> colors = palette(key);
+    for (size_t i = 0; i < 6; ++i) custom[i] = i < colors.size() ? RGB(colors[i].r, colors[i].g, colors[i].b) : RGB(255, 255, 255);
+    const look::Color start = current ? *current : colors[0];
     CHOOSECOLORW cc{};
     cc.lStructSize = sizeof(cc);
     cc.hwndOwner = owner;
@@ -179,6 +180,7 @@ inline std::wstring shapeOf(AppState& app) {
     for (const auto& e : looks::entries()) { s += L"look:"; s += e.file; s += L";"; }   // the Look list
     for (const auto& c : ColorRow) if (c.offId && lookSets(c.key)) { s += L"off:"; s += std::to_wstring(c.id); s += L";"; }   // the × buttons
     s += app.lookPaint ? L"worn;" : L"";
+    s += looks::canReset(looks::selected()) ? L"reset;" : L"";   // the Reset link
     return s;
 }
 
@@ -292,6 +294,12 @@ public:
                 next += px(2) + xw;
             }
             x = next + after;
+        }
+        if (looks::canReset(looks::selected())) {   // Reset, as a link at the end of the row
+            const std::wstring text = std::wstring(L"<a>") + Loc::resetColors() + L"</a>";
+            const int w = textWidth(Loc::resetColors()) + px(6);
+            if (x > left() && x + w > left() + width()) { x = left(); y_ += h + px(6); }
+            make(WC_LINK, text, WS_TABSTOP, x, y_ + (h - px(20)) / 2, w, px(20), IdResetColors);
         }
         y_ += h + px(6);
     }
@@ -1107,6 +1115,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             auto* hdr = reinterpret_cast<NMHDR*>(lParam);
             if (hdr->idFrom == IdTabs && hdr->code == TCN_SELCHANGE) {
                 showTab((int)SendMessageW(st.tabs, TCM_GETCURSEL, 0, 0));
+            } else if (hdr->idFrom == IdResetColors && (hdr->code == NM_CLICK || hdr->code == NM_RETURN)) {
+                if (app) { resetLookColors(*app, hwnd); refresh(*app); }
             } else if ((hdr->idFrom == IdLinks || hdr->idFrom == IdCredit) && (hdr->code == NM_CLICK || hdr->code == NM_RETURN)) {
                 auto* link = reinterpret_cast<NMLINK*>(lParam);
                 ShellExecuteW(hwnd, L"open", link->item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);

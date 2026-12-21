@@ -142,6 +142,7 @@
   "everyCatIsALook": "どの猫も見た目のファイルです。最初からいる4匹の猫も同じです。",
   "colorRowNote": "色をクリックすると変更でき、× で取り外せます。いま着ている見た目に保存されます。",
   "takeItOff": "取り外す",
+  "resetColors": "元に戻す",
   "faceOrange": "オレンジ",
   "faceLightPink": "ライトピンク",
   "faceDarkBrown": "こげ茶",
