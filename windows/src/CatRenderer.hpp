@@ -1190,13 +1190,14 @@ private:
         drawEye3D(g, false, yawRad, pitchRad, physics, eyeTheme, coat);
         if (physics.yawnLevel > 0.02f) drawYawnMouth(g, yawRad, pitchRad, physics.yawnLevel);   // a big yawn after a nap
         // A look's nose and mouth (drawn only when the look gives them a color)
-        if (lookColor(look::ColorKey::Nose) || lookColor(look::ColorKey::Mouth)) drawLookNoseAndMouth(g, yawRad, pitchRad, physics.yawnLevel > 0.15f);
+        if (lookColor(look::ColorKey::Nose) || lookColor(look::ColorKey::Mouth)) drawLookNoseAndMouth(g, yawRad, pitchRad, physics.yawnLevel > 0.15f, physics.angerLevel);
         drawWhiskers3D(g, yawRad, pitchRad, physics, coat);
         g.Restore(st);
     }
 
-    /// A small nose on the face below the eyes, and an "ω" mouth under it (hidden while yawning). Head-local.
-    static void drawLookNoseAndMouth(Gdiplus::Graphics& g, float yawRad, float pitchRad, bool yawning) {
+    /// A small nose on the face below the eyes, and an "ω" mouth under it (hidden while yawning; it fades out as the
+    /// cat gets grumpy, `anger` 0-1). Head-local.
+    static void drawLookNoseAndMouth(Gdiplus::Graphics& g, float yawRad, float pitchRad, bool yawning, float anger) {
         using namespace Gdiplus;
         if (auto nose = lookColor(look::ColorKey::Nose)) {
             Pt n = projectHead3D(0.0f, 8.2f, 29.0f, yawRad, pitchRad);
@@ -1208,13 +1209,14 @@ private:
             SolidBrush b(*nose);
             g.FillPath(&b, &path);
         }
-        if (auto mouth = lookColor(look::ColorKey::Mouth); mouth && !yawning) {
+        const float shown = 1.0f - std::clamp(anger, 0.0f, 1.0f);
+        if (auto mouth = lookColor(look::ColorKey::Mouth); mouth && !yawning && shown > 0.01f) {
             Pt l = projectHead3D(-4.4f, 12.4f, 28.4f, yawRad, pitchRad), m = projectHead3D(0.0f, 11.2f, 28.8f, yawRad, pitchRad);
             Pt r = projectHead3D(4.4f, 12.4f, 28.4f, yawRad, pitchRad);
             GraphicsPath path;
             addQuadBezier(path, l, { (l.x + m.x) * 0.5f, l.y + 1.7f }, m);
             addQuadBezier(path, m, { (m.x + r.x) * 0.5f, r.y + 1.7f }, r);
-            Pen pen(*mouth, 1.1f);
+            Pen pen(withAlpha(*mouth, (int)(mouth->GetA() * shown + 0.5f)), 1.1f);
             pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound);
             g.DrawPath(&pen, &path);
         }

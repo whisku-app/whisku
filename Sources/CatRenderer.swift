@@ -1235,7 +1235,8 @@ enum CatRenderer {
 
         // 1c. A look's nose and mouth (drawn only when the look gives them a color)
         if lookColor(.nose) != nil || lookColor(.mouth) != nil {
-            drawLookNoseAndMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, yawning: physics.yawnLevel > 0.15)
+            drawLookNoseAndMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, yawning: physics.yawnLevel > 0.15,
+                                 anger: physics.angerLevel)
         }
 
         // 2. 3D-Projected Whiskers (outer-side whiskers poke out past silhouette when turning!)
@@ -1244,8 +1245,9 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
-    /// A small nose on the face below the eyes, and an "ω" mouth under it (hidden while yawning). Head-local.
-    private static func drawLookNoseAndMouth(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat, yawning: Bool) {
+    /// A small nose on the face below the eyes, and an "ω" mouth under it (hidden while yawning; it fades out as the
+    /// cat gets grumpy, `anger` 0–1). Head-local.
+    private static func drawLookNoseAndMouth(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat, yawning: Bool, anger: CGFloat) {
         func at(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> CGPoint { projectHead3D(x: x, y: y, z: z, yawRad: yawRad, pitchRad: pitchRad).pt }
         ctx.saveGState()
         if let nose = lookColor(.nose) {
@@ -1260,9 +1262,10 @@ enum CatRenderer {
             ctx.addPath(path)
             ctx.fillPath()
         }
-        if let mouth = lookColor(.mouth), !yawning {
+        let shown = 1 - max(0, min(1, anger))
+        if let mouth = lookColor(.mouth), !yawning, shown > 0.01 {
             let l = at(-4.4, 12.4, 28.4), m = at(0, 11.2, 28.8), r = at(4.4, 12.4, 28.4)
-            ctx.setStrokeColor(mouth.cgColor)
+            ctx.setStrokeColor(mouth.withAlphaComponent(mouth.alphaComponent * shown).cgColor)
             ctx.setLineWidth(1.1)
             ctx.setLineCap(.round)
             ctx.move(to: l)
