@@ -2143,7 +2143,10 @@ bool hasUnsavedColors(const AppState& app) { return !app.draft.empty(); }
 /// file as it is.
 void saveColors(AppState& app, HWND owner) {
     if (app.draft.empty()) return;
-    std::vector<std::pair<look::ColorKey, std::optional<look::Color>>> changes(app.draft.begin(), app.draft.end());
+    // In the row's order (as on the Mac), so the same changes always give the same file.
+    std::vector<std::pair<look::ColorKey, std::optional<look::Color>>> changes;
+    for (look::ColorKey key : { look::ColorKey::Eyes, look::ColorKey::BodyOutline, look::ColorKey::Nose, look::ColorKey::Mouth })
+        if (auto it = app.draft.find(key); it != app.draft.end()) changes.push_back(*it);
     const bool saved = looks::setColors(changes, app.draftFile);
     app.draft.clear();
     app.draftFile.clear();

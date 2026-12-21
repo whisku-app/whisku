@@ -574,7 +574,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func saveColors() {
         let draft = ColorDraft.shared
         guard let file = draft.file, !draft.isEmpty else { return }
-        let saved = LookLibrary.shared.setColors(draft.changes.map { ($0.key, $0.value) }, in: file)
+        // In the row's order, so the same changes always give the same file (new keys go at the end in this order).
+        let changes = LookPalette.keys.compactMap { key in draft.changes[key].map { (key, $0) } }
+        let saved = LookLibrary.shared.setColors(changes, in: file)
         draft.clear()
         applySelectedLook(notifyFriend: true)
         SettingsWindow.shared.looksChanged()
