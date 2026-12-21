@@ -56,49 +56,74 @@ final class LookLibrary {
     /// cat and eye color: the pattern still comes from Whisku), named in Whisku's language. AppDelegate.applySelectedLook
     /// does it at the first start, and again whenever the folder has no looks. `eye`: each cat's eye color.
     /// A cat whose file, or another look of only its base (and an eye color), is already there is skipped (Whisku's
-    /// settings may have been reset while the folder stayed).
+    /// settings may have been reset while the folder stayed). Whisku remembers each cat's file (builtinFiles).
     func makeBuiltinLooks(eye: (CatCoatTheme) -> EyeColorTheme) {
         var all = true
+        var files = builtinFiles
         for coat in CatCoatTheme.allCases {
             let file = coat.lookName + ".whiskulook"
-            let alreadyThere = looks.values.contains { $0.base == coat.lookBase && $0.parts.isEmpty && $0.colors.keys.allSatisfy { $0 == .eyes } }
-            if looks[file] != nil || alreadyThere { continue }
-            if createOwn(base: coat.lookBase, name: coat.lookName, colors: [(.eyes, eye(coat).lookColor)]) == nil { all = false }
+            if let there = looks[file] != nil ? file
+                : entries.first(where: { looks[$0.file].map { Self.isOnlyBase($0, coat) } ?? false })?.file {
+                if files[coat.lookBase.rawValue] == nil { files[coat.lookBase.rawValue] = there }
+                continue
+            }
+            if let made = createOwn(base: coat.lookBase, name: coat.lookName, colors: [(.eyes, eye(coat).lookColor)]) {
+                files[coat.lookBase.rawValue] = made
+            } else {
+                all = false
+            }
         }
+        builtinFiles = files
         if all { builtinsMade = true }
     }
 
-    // MARK: Reset (Settings › Cat's color row)
-
-    /// The color row's colors (eye color, outline, nose, mouth; "" = not set) a look had before its first change in
-    /// Settings, by file: what Reset puts back. Kept in Whisku's settings, not in the file, so a shared file doesn't
-    /// carry them; forgotten on Reset, when the look is deleted, or when its file is gone.
-    private static let originalsKey = "Whisku.LookOriginals"
-    private var testOriginals: [String: [String: String]] = [:]
-    private var originals: [String: [String: String]] {
-        get { testFolder != nil ? testOriginals : (UserDefaults.standard.dictionary(forKey: Self.originalsKey) as? [String: [String: String]] ?? [:]) }
-        set { if testFolder != nil { testOriginals = newValue } else { UserDefaults.standard.set(newValue, forKey: Self.originalsKey) } }
+    private static func isOnlyBase(_ look: Look, _ coat: CatCoatTheme) -> Bool {
+        look.base == coat.lookBase && look.parts.isEmpty && look.colors.keys.allSatisfy { $0 == .eyes }
     }
 
-    func original(_ file: String) -> [LookColorKey: LookColor?]? {
-        guard let saved = originals[file] else { return nil }
-        var out: [LookColorKey: LookColor?] = [:]
-        for key in LookPalette.keys { out[key] = saved[key.rawValue].flatMap(LookColor.parse) }
-        return out
+    // MARK: The built-in cats' defaults (Settings › Cat's Return to default)
+
+    /// The file of each built-in cat's look, by base ("black", "siamese", …), so Whisku knows which looks have a default
+    /// to go back to. Kept in Whisku's settings.
+    private static let builtinFilesKey = "Whisku.BuiltinLookFiles"
+    private var testBuiltinFiles: [String: String] = [:]
+    private var builtinFiles: [String: String] {
+        get { testFolder != nil ? testBuiltinFiles : (UserDefaults.standard.dictionary(forKey: Self.builtinFilesKey) as? [String: String] ?? [:]) }
+        set { if testFolder != nil { testBuiltinFiles = newValue } else { UserDefaults.standard.set(newValue, forKey: Self.builtinFilesKey) } }
     }
 
-    /// Whether Reset has something to put back in this look.
-    func canReset(_ file: String) -> Bool {
-        guard let original = original(file), let look = looks[file] else { return false }
-        return LookPalette.keys.contains { look.colors[$0] != (original[$0] ?? nil) }
+    /// The built-in cats saved before Whisku kept their files (a test copy of the first build) are found by name.
+    func findBuiltinLooks() {
+        var files = builtinFiles
+        for coat in CatCoatTheme.allCases where files[coat.lookBase.rawValue].flatMap({ looks[$0] }) == nil {
+            let file = coat.lookName + ".whiskulook"
+            if looks[file]?.base == coat.lookBase { files[coat.lookBase.rawValue] = file }
+        }
+        if files != builtinFiles { builtinFiles = files }
     }
 
-    /// Puts back the color row's colors the look had before its first change in Settings. False if it couldn't be written.
+    /// The built-in cat whose look is in `file`, if it's one of the four.
+    func builtinCoat(of file: String) -> CatCoatTheme? {
+        CatCoatTheme.allCases.first { builtinFiles[$0.lookBase.rawValue] == file && looks[file]?.base == $0.lookBase }
+    }
+
+    /// Whether `file` is a built-in cat's look that isn't as it came (its base cat and own eye color, nothing else).
+    func canReturnToDefault(_ file: String) -> Bool {
+        guard let coat = builtinCoat(of: file), let look = looks[file] else { return false }
+        return !look.parts.isEmpty || look.colors != [.eyes: coat.defaultEye.lookColor]
+    }
+
+    /// Writes a built-in cat's default back into its file (keeping the look's name). False if it couldn't be written.
     @discardableResult
-    func resetColors(in file: String) -> Bool {
-        guard let original = original(file) else { return false }
-        guard setColors(LookPalette.keys.map { ($0, original[$0] ?? nil) }, in: file) else { return false }
-        originals[file] = nil
+    func returnToDefault(_ file: String) -> Bool {
+        guard let coat = builtinCoat(of: file), let look = looks[file] else { return false }
+        let members: [(key: String, value: LookJSON.Value)] = [
+            (key: "whiskuLook", value: .number(1)), (key: "name", value: .string(look.name)), (key: "base", value: .string(coat.lookBase.rawValue)),
+            (key: "colors", value: .object([(key: LookColorKey.eyes.rawValue, value: .string(coat.defaultEye.lookColor.hex))]))]
+        let data = Data(LookJSON.write(members).utf8)
+        guard LookCheck.check(Array(data)).look != nil,
+              (try? data.write(to: folder.appendingPathComponent(file), options: .atomic)) != nil else { return false }
+        reload()
         return true
     }
 
@@ -119,8 +144,6 @@ final class LookLibrary {
     /// Reads the folder again. Files that aren't looks, or have errors, are left out.
     func reload() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let stale = originals.keys.filter { !names.contains($0) }   // Reset's colors for files that are gone
-        if !stale.isEmpty { originals = originals.filter { !stale.contains($0.key) } }
         var list: [Entry] = [], loaded: [String: Look] = [:]
         var read = 0
         for name in names.sorted() where Self.isLookFile(name) && !name.hasPrefix(".") {
@@ -173,20 +196,13 @@ final class LookLibrary {
         }
     }
 
-    /// Settings › Cat's color row: `key` set to `color` (nil: taken out) in a look's file, everything else in it kept.
-    /// The new file must still be a valid look. False if it couldn't be written.
-    /// The first change in a look keeps its color row's colors for Reset.
+    /// Settings › Cat's color row (Save): `changes` (nil: taken out) in a look's file, everything else in it kept (a
+    /// changed color keeps its place). The new file must still be a valid look. False if it couldn't be written.
     @discardableResult
-    func setColor(_ key: LookColorKey, _ color: LookColor?, in file: String) -> Bool {
-        if originals[file] == nil, let look = looks[file] {
-            var saved: [String: String] = [:]
-            for k in LookPalette.keys { saved[k.rawValue] = look.colors[k]?.hex ?? "" }
-            originals[file] = saved
-        }
-        return setColors([(key, color)], in: file)
-    }
+    func setColor(_ key: LookColorKey, _ color: LookColor?, in file: String) -> Bool { setColors([(key, color)], in: file) }
 
-    private func setColors(_ changes: [(LookColorKey, LookColor?)], in file: String) -> Bool {
+    @discardableResult
+    func setColors(_ changes: [(LookColorKey, LookColor?)], in file: String) -> Bool {
         let url = folder.appendingPathComponent(file)
         guard let bytes = LookCheck.readBytes(path: url.path).bytes, case .success(var members) = LookJSON.parse(bytes) else { return false }
         var colors: [(key: String, value: LookJSON.Value)] = []
@@ -239,7 +255,7 @@ final class LookLibrary {
     func delete(_ file: String) {
         try? FileManager.default.trashItem(at: folder.appendingPathComponent(file), resultingItemURL: nil)
         if selected == file { selected = nil }
-        originals[file] = nil
+        if builtinFiles.values.contains(file) { builtinFiles = builtinFiles.filter { $0.value != file } }
         reload()
     }
 
@@ -350,31 +366,33 @@ final class LookLibrary {
         fresh.makeBuiltinLooks { $0.defaultEye }
         expect(fresh.entries.count == count && fresh.builtinsMade, "making them again skips the cats already there (no \" 2\" copies)")
 
-        // Reset: the color row's colors a look had before its first change in Settings.
-        let black = fresh.preferred(for: .classicBlack) ?? ""
-        func kept(_ key: LookColorKey) -> String { fresh.original(black).map { ($0[key] ?? nil)?.hex ?? "none" } ?? "nothing kept" }
-        expect(!fresh.canReset(black) && kept(.eyes) == "nothing kept", "a look nobody changed has nothing to reset")
-        fresh.setColor(.nose, rose, in: black)
-        fresh.setColor(.eyes, color(0xFF4FA0FF), in: black)
-        fresh.setColor(.nose, color(0x2A2522FF), in: black)
-        expect(fresh.canReset(black) && kept(.eyes) == "#C9F240" && kept(.nose) == "none" && kept(.mouth) == "none",
-               "the first change keeps the colors from before it")
-        expect(fresh.resetColors(in: black) && fresh.look(black)?.colors == [.eyes: EyeColorTheme.neonChartreuse.lookColor]
-               && !fresh.canReset(black) && kept(.eyes) == "nothing kept", "Reset puts them back and forgets them")
-        fresh.setColor(.mouth, rose, in: black)
-        fresh.setColor(.mouth, nil, in: black)
-        expect(!fresh.canReset(black) && kept(.mouth) == "none", "changed and changed back: nothing to reset")
-        fresh.setColor(.mouth, rose, in: black)
-        try? fm.removeItem(at: builtins.appendingPathComponent(black))
-        fresh.reload()
-        expect(kept(.mouth) == "nothing kept", "Reset's colors go when the file goes")
-        // a changed color keeps its place, so Reset gives back the very same file
+        // Return to default: Whisku knows the built-in cats' files and their defaults.
+        let black = fresh.preferred(for: .classicBlack) ?? "", siameseFile = fresh.preferred(for: .siamese) ?? ""
+        expect(fresh.builtinCoat(of: black) == .classicBlack && fresh.builtinCoat(of: siameseFile) == .siamese
+               && fresh.builtinCoat(of: "a-mochi.whiskulook") == nil, "Whisku knows which files are the built-in cats")
+        expect(!fresh.canReturnToDefault(black) && fresh.canReturnToDefault(siameseFile) && !fresh.canReturnToDefault("a-mochi.whiskulook"),
+               "a built-in cat that isn't as it came can return to default (the Siamese with ice blue eyes), others not")
+        let siameseName = fresh.look(siameseFile)?.name
+        expect(fresh.returnToDefault(siameseFile) && fresh.look(siameseFile)?.colors == [.eyes: EyeColorTheme.siameseBlue.lookColor]
+               && fresh.look(siameseFile)?.name == siameseName && !fresh.canReturnToDefault(siameseFile),
+               "Return to default writes its default back, keeping its name")
+        fresh.setColors([(.nose, rose), (.mouth, rose)], in: black)
+        expect(fresh.canReturnToDefault(black), "saved color changes count as changed")
+        let found = LookLibrary()
+        found.testFolder = builtins
+        found.reload()
+        let before = found.builtinCoat(of: black)
+        found.findBuiltinLooks()
+        expect(before == nil && found.builtinCoat(of: black) == .classicBlack && found.builtinCoat(of: siameseFile) == .siamese,
+               "built-in cats saved before Whisku kept their files are found by name")
+        // a changed color keeps its place, so changing it back gives the very same file
         let mochiBytes = fm.contents(atPath: dir.appendingPathComponent(mochi).path)
         fresh.testFolder = dir
         fresh.reload()
-        _ = fresh.setColor(.nose, color(0x2A2522FF), in: mochi) ? fresh.setColor(.mouth, rose, in: mochi) : false
-        expect(fresh.resetColors(in: mochi) && fm.contents(atPath: dir.appendingPathComponent(mochi).path) == mochiBytes,
-               "Reset gives back the very same file (a changed color keeps its place)")
+        let mochiNose = fresh.look(mochi)?.colors[.nose]
+        fresh.setColors([(.nose, color(0x2A2522FF)), (.mouth, rose)], in: mochi)
+        expect(fresh.setColors([(.nose, mochiNose), (.mouth, nil)], in: mochi) && fm.contents(atPath: dir.appendingPathComponent(mochi).path) == mochiBytes,
+               "changing colors and back gives the very same file (a changed color keeps its place)")
         fresh.testFolder = builtins
         fresh.reload()
         expect(LookPalette.presets(.eyes).count == 5 && !LookPalette.presets(.eyes).contains { $0.color == EyeColorTheme.referenceHazel.lookColor }
@@ -442,5 +460,35 @@ extension LookBase {
         case .shorthair: return .shorthair
         case .orangeWhite: return .orangeWhite
         }
+    }
+}
+
+/// Settings › Cat's color row: colors picked but not saved yet (nil: taken off), for one look's file. The cat shows them;
+/// Save writes them into the file (AppDelegate.saveColors), Reset throws them away. Windows: AppState::colorDraft.
+final class ColorDraft {
+    static let shared = ColorDraft()
+    private(set) var file: String?
+    private(set) var changes: [LookColorKey: LookColor?] = [:]
+    var isEmpty: Bool { changes.isEmpty }
+
+    /// `look`: the file's look as it is (picking its own color again is no change).
+    func set(_ key: LookColorKey, _ color: LookColor?, file: String, look: Look) {
+        if self.file != file { changes = [:] }
+        self.file = file
+        if look.colors[key] == color { changes[key] = nil } else { changes.updateValue(color, forKey: key) }
+        if changes.isEmpty { self.file = nil }
+    }
+
+    func clear() {
+        file = nil
+        changes = [:]
+    }
+
+    /// The look with the picked colors on it (if they're for `file`).
+    func applied(to look: Look, file: String) -> Look {
+        guard file == self.file else { return look }
+        var out = look
+        for (key, color) in changes { out.colors[key] = color }
+        return out
     }
 }

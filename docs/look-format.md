@@ -175,14 +175,16 @@ Every checker counts the same way, with whole numbers:
   - Windows: `%APPDATA%\Whisku\Looks\`
 - **Delete** moves the worn look's file to the Trash (Recycle Bin on Windows); the cat then wears another look (one on
   the same base cat if there is one).
-- The color row (**Eye color**, **Outline**, **Nose**, **Mouth**) sets `eyes`, `bodyOutline`, `nose` and `mouth` in the
-  worn look's file; × takes the key out. Each opens the system color picker with colors to start from (six; five for
-  the eyes): on the Mac under the picker, on Windows as the Color dialog's custom colors. Whisku writes the file back
-  with each top-level key on its own line, and each color and part too; every other key, comments included, stays as
-  it was.
-- **Reset**, at the end of the row, puts those four colors back to what the look had before its first change there.
-  Whisku keeps them in its own settings (not in the file, so a shared file doesn't carry them) until Reset, or until
-  the look is deleted or its file is gone.
+- The color row (**Eye color**, **Outline**, **Nose**, **Mouth**) sets `eyes`, `bodyOutline`, `nose` and `mouth`; ×
+  takes a key out. Each opens the system color picker with colors to start from (six; five for the eyes): on the Mac
+  under the picker, on Windows as the Color dialog's custom colors. A change shows on the cat at once, and **Reset**
+  and **Save** appear: Reset throws the changes away (the file never changed), Save writes them into the worn look's
+  file. Leaving the look with changes not saved (another look, Import…, closing Settings) asks Save / Don't Save /
+  Cancel. Whisku writes the file back with each top-level key on its own line, and each color and part too; every
+  other key, comments included, stays as it was, and a changed color keeps its place.
+- **Return to default**, left of the Look list, shows for a built-in cat whose file isn't as it came (its base cat and
+  own eye color, nothing else). After asking, it writes that back into the file, keeping the look's name. Whisku
+  remembers which four files are its built-in cats.
 - A friend over Cat Link sees your look's base cat.
 
 ## Checking a file

@@ -180,7 +180,11 @@ struct AppState {
     CatSettings settings;
     InputEngine input;
     CatPhysics physics;
-    std::unique_ptr<look::Paint> lookPaint;   // the look the cat wears (nil: a built-in coat)
+    std::unique_ptr<look::Paint> lookPaint;   // the look the cat wears (nil: none to wear, the coat setting's cat)
+    /// Settings > Cat's color row: colors picked but not saved yet (none: taken off), for the look in `draftFile`. The
+    /// cat shows them; Save writes them into the file, Reset throws them away (ColorDraft on the Mac).
+    std::wstring draftFile;
+    std::map<look::ColorKey, std::optional<look::Color>> draft;
 
     bool isVisible = true;
     bool hiddenForFullScreen = false;   // a full-screen app is in front (see updateFullScreenHiding)
@@ -1714,9 +1718,6 @@ inline const look::Look* find(const std::wstring& file) {
     return it == loaded().end() ? nullptr : &it->second;
 }
 
-inline std::map<std::wstring, std::wstring> allOriginals();
-inline void setOriginalText(const std::wstring& file, const std::wstring& text);
-
 /// Reads the folder again. Files that aren't looks, or have errors, are left out.
 inline void reload() {
     entries().clear();
@@ -1733,8 +1734,6 @@ inline void reload() {
         FindClose(h);
     }
     std::sort(names.begin(), names.end());
-    for (const auto& [file, text] : allOriginals())   // Reset's colors for files that are gone
-        if (!std::binary_search(names.begin(), names.end(), file)) setOriginalText(file, L"");
     size_t read = 0;
     for (const auto& name : names) {
         // At most MaxListed looks, and at most twice that many files read (broken ones count too).
@@ -1822,64 +1821,6 @@ inline bool writeFile(const std::wstring& name, const std::string& bytes) {
 
 inline look::Value jsonString(const std::string& s) { look::Value v; v.type = look::Value::String; v.str = s; return v; }
 
-// Reset (Settings > Cat's color row): the color row's colors (eye color, outline, nose, mouth) a look had before its
-// first change in Settings, by file, as "eyes=#C9F240;bodyOutline=;nose=;mouth=" ("" = not set). Kept in the registry
-// (HKCU\Software\Whisku\LookOriginals), not in the file, so a shared file doesn't carry them; forgotten on Reset, when
-// the look is deleted, or when its file is gone. LookLibrary.swift does the same with the Mac's settings.
-constexpr look::ColorKey RowKeys[] = { look::ColorKey::Eyes, look::ColorKey::BodyOutline, look::ColorKey::Nose, look::ColorKey::Mouth };
-constexpr const wchar_t* OriginalsKey = L"Software\\Whisku\\LookOriginals";
-inline std::map<std::wstring, std::wstring>& testOriginals() { static std::map<std::wstring, std::wstring> m; return m; }
-
-/// Every look with kept colors and their text.
-inline std::map<std::wstring, std::wstring> allOriginals() {
-    if (!testFolder().empty()) return testOriginals();
-    std::map<std::wstring, std::wstring> out;
-    HKEY k = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, OriginalsKey, 0, KEY_READ, &k) != ERROR_SUCCESS) return out;
-    for (DWORD i = 0;; ++i) {
-        wchar_t name[MAX_PATH] = {}, data[256] = {};
-        DWORD nameLength = MAX_PATH, dataSize = sizeof(data) - sizeof(wchar_t), type = 0;
-        if (RegEnumValueW(k, i, name, &nameLength, nullptr, &type, (BYTE*)data, &dataSize) != ERROR_SUCCESS) break;
-        if (type == REG_SZ) out[name] = data;
-    }
-    RegCloseKey(k);
-    return out;
-}
-
-/// `text` "" forgets the look's kept colors.
-inline void setOriginalText(const std::wstring& file, const std::wstring& text) {
-    if (!testFolder().empty()) {
-        if (text.empty()) testOriginals().erase(file); else testOriginals()[file] = text;
-        return;
-    }
-    HKEY k = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, OriginalsKey, 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS) return;
-    if (text.empty()) RegDeleteValueW(k, file.c_str());
-    else RegSetValueExW(k, file.c_str(), 0, REG_SZ, (const BYTE*)text.c_str(), (DWORD)((text.size() + 1) * sizeof(wchar_t)));
-    RegCloseKey(k);
-}
-
-using RowColors = std::map<look::ColorKey, std::optional<look::Color>>;
-
-inline std::optional<RowColors> original(const std::wstring& file) {
-    auto all = allOriginals();
-    auto it = all.find(file);
-    if (it == all.end()) return std::nullopt;
-    RowColors out;
-    for (look::ColorKey key : RowKeys) out[key] = std::nullopt;
-    std::string text = catlink::narrow(it->second);
-    size_t start = 0;
-    while (start <= text.size()) {
-        size_t end = text.find(';', start);
-        if (end == std::string::npos) end = text.size();
-        std::string item = text.substr(start, end - start);
-        if (size_t eq = item.find('='); eq != std::string::npos)
-            for (look::ColorKey key : RowKeys) if (item.substr(0, eq) == look::colorKeyName(key)) out[key] = look::parseColor(item.substr(eq + 1));
-        start = end + 1;
-    }
-    return out;
-}
-
 inline bool sameColor(const std::optional<look::Color>& a, const std::optional<look::Color>& b) {
     if (!a || !b) return !a && !b;
     return a->r == b->r && a->g == b->g && a->b == b->b && a->a == b->a;
@@ -1890,16 +1831,8 @@ inline std::optional<look::Color> ownColor(const look::Look& l, look::ColorKey k
     return it == l.colors.end() ? std::nullopt : std::optional<look::Color>(it->second);
 }
 
-/// Whether Reset has something to put back in this look.
-inline bool canReset(const std::wstring& file) {
-    auto kept = original(file);
-    const look::Look* l = find(file);
-    if (!kept || !l) return false;
-    for (look::ColorKey key : RowKeys) if (!sameColor(ownColor(*l, key), (*kept)[key])) return true;
-    return false;
-}
-
-/// `changes` (none: taken out) in a look's file, everything else in it kept. The new file must still be a valid look.
+/// Settings > Cat's color row (Save): `changes` (none: taken out) in a look's file, everything else in it kept (a changed
+/// color keeps its place). The new file must still be a valid look.
 inline bool setColors(const std::vector<std::pair<look::ColorKey, std::optional<look::Color>>>& changes, const std::wstring& file) {
     uint64_t size = 0;
     auto bytes = readSmallFile(folder() + L"\\" + file, look::MaxFileBytes, size);
@@ -1937,30 +1870,8 @@ inline bool setColors(const std::vector<std::pair<look::ColorKey, std::optional<
     return true;
 }
 
-/// Settings > Cat's color row: `key` set to `color` (none: taken out) in a look's file. The first change in a look keeps
-/// its color row's colors for Reset. False if it couldn't be written.
 inline bool setColor(look::ColorKey key, const std::optional<look::Color>& color, const std::wstring& file) {
-    const look::Look* l = find(file);
-    if (l && !original(file)) {
-        std::string text;
-        for (look::ColorKey k : RowKeys) {
-            auto c = ownColor(*l, k);
-            text += std::string(text.empty() ? "" : ";") + look::colorKeyName(k) + "=" + (c ? look::colorHex(*c) : "");
-        }
-        setOriginalText(file, utf8ToWide(text));
-    }
     return setColors({ { key, color } }, file);
-}
-
-/// Puts back the color row's colors the look had before its first change in Settings. False if it couldn't be written.
-inline bool resetColors(const std::wstring& file) {
-    auto kept = original(file);
-    if (!kept) return false;
-    std::vector<std::pair<look::ColorKey, std::optional<look::Color>>> changes;
-    for (look::ColorKey key : RowKeys) changes.push_back({ key, (*kept)[key] });
-    if (!setColors(changes, file)) return false;
-    setOriginalText(file, L"");
-    return true;
 }
 
 /// A new look of just `base` and `colors` (a built-in cat's: makeBuiltinLooks), saved in the folder under `name`
@@ -2015,26 +1926,108 @@ inline std::string builtinName(CatCoatTheme coat) {
     return name;
 }
 
+// The file of each built-in cat's look, by base ("black", "siamese", ...), so Whisku knows which looks have a default
+// to go back to (Settings > Cat's Return to default). In HKCU\Software\Whisku\BuiltinLooks.
+constexpr const wchar_t* BuiltinLooksKey = L"Software\\Whisku\\BuiltinLooks";
+inline std::map<std::wstring, std::wstring>& testBuiltinFiles() { static std::map<std::wstring, std::wstring> m; return m; }
+
+inline std::wstring builtinFile(CatCoatTheme coat) {
+    const std::wstring base = utf8ToWide(look::baseName(baseOf(coat)));
+    if (!testFolder().empty()) { auto it = testBuiltinFiles().find(base); return it == testBuiltinFiles().end() ? L"" : it->second; }
+    wchar_t buf[MAX_PATH] = {};
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, BuiltinLooksKey, base.c_str(), RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) return L"";
+    return buf;
+}
+
+/// `file` "" forgets it.
+inline void setBuiltinFile(CatCoatTheme coat, const std::wstring& file) {
+    const std::wstring base = utf8ToWide(look::baseName(baseOf(coat)));
+    if (!testFolder().empty()) {
+        if (file.empty()) testBuiltinFiles().erase(base); else testBuiltinFiles()[base] = file;
+        return;
+    }
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, BuiltinLooksKey, 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS) return;
+    if (file.empty()) RegDeleteValueW(k, base.c_str());
+    else RegSetValueExW(k, base.c_str(), 0, REG_SZ, (const BYTE*)file.c_str(), (DWORD)((file.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(k);
+}
+
+inline bool isOnlyBase(const look::Look& l, CatCoatTheme coat) {
+    for (const auto& [key, color] : l.colors) if (key != look::ColorKey::Eyes) return false;
+    return l.base == baseOf(coat) && l.parts.empty();
+}
+
 /// Every cat is a look file: the four built-in cats are saved in the folder as looks of their own (only their base cat
 /// and eye color: the pattern still comes from Whisku), named in Whisku's language. applySelectedLook does it at the
 /// first start, and again whenever the folder has no looks. `eye`: each cat's eye color. A cat whose file, or another
 /// look of only its base (and an eye color), is already there is skipped (the registry may have been reset while the
-/// folder stayed).
+/// folder stayed). Whisku remembers each cat's file (builtinFile).
 inline void makeBuiltinLooks(const std::function<EyeColorTheme(CatCoatTheme)>& eye) {
     bool all = true;
     for (int c = 0; c < 4; ++c) {
         const CatCoatTheme coat = (CatCoatTheme)c;
         const std::string name = builtinName(coat);
-        bool there = find(utf8ToWide(name) + L".whiskulook") != nullptr;
-        for (const auto& [file, l] : loaded()) {
-            bool onlyEyes = true;
-            for (const auto& [key, color] : l.colors) if (key != look::ColorKey::Eyes) onlyEyes = false;
-            if (l.base == baseOf(coat) && l.parts.empty() && onlyEyes) there = true;
+        std::wstring there = find(utf8ToWide(name) + L".whiskulook") ? utf8ToWide(name) + L".whiskulook" : L"";
+        for (const auto& e : entries()) if (there.empty()) if (const look::Look* l = find(e.file); l && isOnlyBase(*l, coat)) there = e.file;
+        if (!there.empty()) {
+            if (builtinFile(coat).empty()) setBuiltinFile(coat, there);
+            continue;
         }
-        if (there) continue;
-        if (createOwn(baseOf(coat), name, { { look::ColorKey::Eyes, eyeLookColor(eye(coat)) } }).empty()) all = false;
+        const std::wstring made = createOwn(baseOf(coat), name, { { look::ColorKey::Eyes, eyeLookColor(eye(coat)) } });
+        if (made.empty()) all = false; else setBuiltinFile(coat, made);
     }
     if (all) setBuiltinsMade();
+}
+
+/// The built-in cats saved before Whisku kept their files (a test build) are found by name.
+inline void findBuiltinLooks() {
+    for (int c = 0; c < 4; ++c) {
+        const CatCoatTheme coat = (CatCoatTheme)c;
+        const std::wstring known = builtinFile(coat);
+        if (!known.empty() && find(known)) continue;
+        const std::wstring file = utf8ToWide(builtinName(coat)) + L".whiskulook";
+        if (const look::Look* l = find(file); l && l->base == baseOf(coat)) setBuiltinFile(coat, file);
+    }
+}
+
+/// The built-in cat whose look is in `file`, if it's one of the four.
+inline std::optional<CatCoatTheme> builtinCoat(const std::wstring& file) {
+    for (int c = 0; c < 4; ++c) {
+        const CatCoatTheme coat = (CatCoatTheme)c;
+        const look::Look* l = find(file);
+        if (!file.empty() && builtinFile(coat) == file && l && l->base == baseOf(coat)) return coat;
+    }
+    return std::nullopt;
+}
+
+/// Whether `file` is a built-in cat's look that isn't as it came (its base cat and own eye color, nothing else).
+inline bool canReturnToDefault(const std::wstring& file) {
+    auto coat = builtinCoat(file);
+    const look::Look* l = find(file);
+    if (!coat || !l) return false;
+    return !l->parts.empty() || l->colors.size() != 1 || !sameColor(ownColor(*l, look::ColorKey::Eyes), eyeLookColor(defaultEyeFor(*coat)));
+}
+
+/// Writes a built-in cat's default back into its file (keeping the look's name). False if it couldn't be written.
+inline bool returnToDefault(const std::wstring& file) {
+    auto coat = builtinCoat(file);
+    const look::Look* l = find(file);
+    if (!coat || !l) return false;
+    look::Value root, number, colors;
+    root.type = look::Value::Object;
+    number.type = look::Value::Number;
+    number.number = 1;
+    colors.type = look::Value::Object;
+    colors.keys = { look::colorKeyName(look::ColorKey::Eyes) };
+    colors.items = { jsonString(look::colorHex(eyeLookColor(defaultEyeFor(*coat)))) };
+    root.keys = { "whiskuLook", "name", "base", "colors" };
+    root.items = { number, jsonString(l->name), jsonString(look::baseName(baseOf(*coat))), colors };
+    const std::string out = look::jsonWrite(root);
+    if (!look::check(out).look || !writeFile(file, out)) return false;
+    reload();
+    return true;
 }
 
 /// The look to wear when the worn one is gone: a plain look on `coat`'s base (its built-in look, unless that was
@@ -2061,7 +2054,7 @@ inline void remove(const std::wstring& file) {
     op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
     SHFileOperationW(&op);
     if (selected() == file) setSelected(L"");
-    setOriginalText(file, L"");
+    for (int c = 0; c < 4; ++c) if (builtinFile((CatCoatTheme)c) == file) setBuiltinFile((CatCoatTheme)c, L"");
     reload();
 }
 
@@ -2097,6 +2090,15 @@ void setLook(AppState& app, const std::wstring& file) {
 /// the folder has no looks.
 /// `notifyFriend`: save and tell Cat Link if the base cat or eye color changed (from Settings; at launch Cat Link isn't
 /// set up yet and sends the profile when it starts).
+/// The look with the colors picked but not saved yet on it.
+look::Look drafted(const AppState& app, const look::Look& l) {
+    look::Look out = l;
+    for (const auto& [key, color] : app.draft) {
+        if (color) out.colors[key] = *color; else out.colors.erase(key);
+    }
+    return out;
+}
+
 void applySelectedLook(AppState& app, bool notifyFriend = false) {
     looks::reload();
     const bool worn = looks::find(looks::selected()) != nullptr;
@@ -2106,38 +2108,105 @@ void applySelectedLook(AppState& app, bool notifyFriend = false) {
         const EyeColorTheme eye = app.settings.eyeTheme;
         looks::makeBuiltinLooks([&](CatCoatTheme c) { return keep && c == coat ? eye : defaultEyeFor(c); });
     }
+    looks::findBuiltinLooks();
     if (!looks::find(looks::selected())) looks::setSelected(looks::preferred(app.settings.coatTheme));
     if (const look::Look* l = looks::find(looks::selected())) {
         wear(app, *l, notifyFriend);
         if (!notifyFriend) app.settings.saveToRegistry();
+        // Colors picked but not saved stay on the cat (only for this look).
+        if (app.draftFile == looks::selected()) app.lookPaint = std::make_unique<look::Paint>(drafted(app, *l));
+        else { app.draftFile.clear(); app.draft.clear(); }
     } else {   // nothing to wear (the folder can't be written): the coat setting's cat
         looks::setSelected(L"");
         app.lookPaint.reset();
     }
 }
 
-/// Settings > Cat's color row: `color` (none: taken off) is written into the worn look's file. If it can't be, the cat
-/// stays as the file is and Whisku says so.
-void setLookColor(AppState& app, HWND owner, look::ColorKey key, const std::optional<look::Color>& color) {
+// ---- Settings > Cat's color row: unsaved colors, Save, Reset, Return to default ----
+
+/// A picked color (none: taken off) shows on the cat at once; the file changes only on Save.
+void draftColor(AppState& app, look::ColorKey key, const std::optional<look::Color>& color) {
     const std::wstring file = looks::selected();
     const look::Look* l = looks::find(file);
     if (!l) return;
-    auto it = l->colors.find(key);
-    const bool same = it == l->colors.end() ? !color
-                    : color && it->second.r == color->r && it->second.g == color->g && it->second.b == color->b && it->second.a == color->a;
-    if (!same && !looks::setColor(key, color, file)) {
-        MessageBoxW(owner, Loc::cantSaveLookDetail(), Loc::cantSaveLook(), MB_OK | MB_ICONWARNING);
-        return;
-    }
-    applySelectedLook(app, true);
+    if (app.draftFile != file) app.draft.clear();
+    app.draftFile = file;
+    if (looks::sameColor(looks::ownColor(*l, key), color)) app.draft.erase(key);   // its own color again: no change
+    else app.draft[key] = color;
+    if (app.draft.empty()) app.draftFile.clear();
+    app.lookPaint = std::make_unique<look::Paint>(drafted(app, *l));
 }
 
-/// Settings > Cat's Reset: the color row's colors go back to what the worn look had before its first change there.
-void resetLookColors(AppState& app, HWND owner) {
-    const std::wstring file = looks::selected();
-    if (!looks::canReset(file)) return;
-    if (!looks::resetColors(file)) MessageBoxW(owner, Loc::cantSaveLookDetail(), Loc::cantSaveLook(), MB_OK | MB_ICONWARNING);
+bool hasUnsavedColors(const AppState& app) { return !app.draft.empty(); }
+
+/// Save: the picked colors go into the look's file. If it can't be written, Whisku says so and the cat goes back to the
+/// file as it is.
+void saveColors(AppState& app, HWND owner) {
+    if (app.draft.empty()) return;
+    std::vector<std::pair<look::ColorKey, std::optional<look::Color>>> changes(app.draft.begin(), app.draft.end());
+    const bool saved = looks::setColors(changes, app.draftFile);
+    app.draft.clear();
+    app.draftFile.clear();
     applySelectedLook(app, true);
+    if (!saved) MessageBoxW(owner, Loc::cantSaveLookDetail(), Loc::cantSaveLook(), MB_OK | MB_ICONWARNING);
+}
+
+/// Reset: the picked colors are thrown away; the cat goes back to the file (which never changed).
+void discardColors(AppState& app) {
+    app.draft.clear();
+    app.draftFile.clear();
+    applySelectedLook(app);
+}
+
+/// A question with buttons of our own (a task dialog), or Yes/No/Cancel (or OK/Cancel) if there's no task dialog (an exe
+/// without the common-controls 6 manifest). Returns the pressed button's index, or -1 for Cancel.
+int askWithButtons(HWND owner, const std::wstring& question, const std::vector<std::wstring>& buttons) {
+    std::vector<TASKDIALOG_BUTTON> list;
+    for (size_t i = 0; i < buttons.size(); ++i) list.push_back({ (int)(100 + i), buttons[i].c_str() });
+    TASKDIALOGCONFIG dialog{};
+    dialog.cbSize = sizeof(dialog);
+    dialog.hwndParent = owner;
+    dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+    dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    dialog.pszWindowTitle = L"Whisku";
+    dialog.pszMainInstruction = question.c_str();
+    dialog.cButtons = (UINT)list.size();
+    dialog.pButtons = list.data();
+    dialog.nDefaultButton = 100;
+    using TaskDialogFn = HRESULT (WINAPI*)(const TASKDIALOGCONFIG*, int*, int*, BOOL*);
+    HMODULE controls = GetModuleHandleW(L"comctl32.dll");
+    auto taskDialog = controls ? reinterpret_cast<TaskDialogFn>(reinterpret_cast<void*>(GetProcAddress(controls, "TaskDialogIndirect"))) : nullptr;
+    int pressed = 0;
+    if (taskDialog && SUCCEEDED(taskDialog(&dialog, &pressed, nullptr, nullptr))) return pressed >= 100 ? pressed - 100 : -1;
+    const int answer = MessageBoxW(owner, question.c_str(), L"Whisku", (buttons.size() > 1 ? MB_YESNOCANCEL : MB_OKCANCEL) | MB_ICONQUESTION);
+    return answer == IDYES || answer == IDOK ? 0 : answer == IDNO ? 1 : -1;
+}
+
+/// Before leaving the worn look (another look, Import..., closing Settings) with colors not saved: Save, Don't Save or
+/// Cancel. False for Cancel.
+bool confirmUnsavedColors(AppState& app, HWND owner) {
+    if (app.draft.empty()) return true;
+    const look::Look* l = looks::find(app.draftFile);
+    const std::wstring name = l ? utf8ToWide(l->name) : app.draftFile;
+    switch (askWithButtons(owner, Loc::saveColorChanges(name), { Loc::save(), Loc::dontSave() })) {
+        case 0: saveColors(app, owner); return true;
+        case 1: discardColors(app); return true;
+        default: return false;
+    }
+}
+
+/// Settings > Cat's Return to default (a built-in cat's look that was changed): after asking, its default goes back into
+/// its file.
+void returnLookToDefault(AppState& app, HWND owner) {
+    const std::wstring file = looks::selected();
+    const look::Look* l = looks::find(file);
+    if (!l || !looks::canReturnToDefault(file)) return;
+    if (askWithButtons(owner, Loc::returnToDefaultQuestion(utf8ToWide(l->name)), { Loc::returnToDefault() }) != 0) return;
+    app.draft.clear();
+    app.draftFile.clear();
+    const bool written = looks::returnToDefault(file);
+    applySelectedLook(app, true);
+    if (!written) MessageBoxW(owner, Loc::cantSaveLookDetail(), Loc::cantSaveLook(), MB_OK | MB_ICONWARNING);
 }
 
 /// Settings > Cat > Import...: pick a look file, check it, copy it into the looks folder and put it on.
@@ -2206,6 +2275,8 @@ bool deleteLook(AppState& app, HWND owner) {
     if (!l) return false;
     std::wstring text = Loc::deleteLookQuestion(utf8ToWide(l->name)) + L"\n\n" + Loc::lookGoesToRecycleBin();
     if (MessageBoxW(owner, text.c_str(), Loc::deleteLook(), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return false;
+    app.draft.clear();   // colors not saved go with the look
+    app.draftFile.clear();
     looks::remove(file);
     applySelectedLook(app, true);   // another look (the four built-in cats come back if none is left)
     return true;
@@ -3980,41 +4051,34 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
     looks::makeBuiltinLooks([](CatCoatTheme c) { return defaultEyeFor(c); });
     expect(looks::entries().size() == count && looks::builtinsMade(), "making them again skips the cats already there (no \" 2\" copies)");
 
-    // Reset: the color row's colors a look had before its first change in Settings.
-    const std::wstring black = looks::preferred(CatCoatTheme::ClassicBlack);
-    auto kept = [&](look::ColorKey key) -> std::string {
-        auto o = looks::original(black);
-        if (!o) return "nothing kept";
-        auto c = (*o)[key];
-        return c ? look::colorHex(*c) : "none";
-    };
-    expect(!looks::canReset(black) && kept(look::ColorKey::Eyes) == "nothing kept", "a look nobody changed has nothing to reset");
-    looks::setColor(look::ColorKey::Nose, rose, black);
-    looks::setColor(look::ColorKey::Eyes, color(0xFF4FA0FF), black);
-    looks::setColor(look::ColorKey::Nose, color(0x2A2522FF), black);
-    expect(looks::canReset(black) && kept(look::ColorKey::Eyes) == "#C9F240" && kept(look::ColorKey::Nose) == "none" && kept(look::ColorKey::Mouth) == "none",
-           "the first change keeps the colors from before it");
-    const look::Look* resetLook = nullptr;
-    const bool reset = looks::resetColors(black);
-    resetLook = looks::find(black);
-    expect(reset && resetLook && resetLook->colors.size() == 1 && colorOf(black, look::ColorKey::Eyes) == "#C9F240"
-           && !looks::canReset(black) && kept(look::ColorKey::Eyes) == "nothing kept", "Reset puts them back and forgets them");
-    looks::setColor(look::ColorKey::Mouth, rose, black);
-    looks::setColor(look::ColorKey::Mouth, std::nullopt, black);
-    expect(!looks::canReset(black) && kept(look::ColorKey::Mouth) == "none", "changed and changed back: nothing to reset");
-    looks::setColor(look::ColorKey::Mouth, rose, black);
-    DeleteFileW((builtins + L"\\" + black).c_str());
-    looks::reload();
-    expect(kept(look::ColorKey::Mouth) == "nothing kept", "Reset's colors go when the file goes");
-    // a changed color keeps its place, so Reset gives back the very same file
+    // Return to default: Whisku knows the built-in cats' files and their defaults.
+    const std::wstring black = looks::preferred(CatCoatTheme::ClassicBlack), siameseFile = looks::preferred(CatCoatTheme::Siamese);
+    expect(looks::builtinCoat(black) == CatCoatTheme::ClassicBlack && looks::builtinCoat(siameseFile) == CatCoatTheme::Siamese
+           && !looks::builtinCoat(L"a-mochi.whiskulook"), "Whisku knows which files are the built-in cats");
+    expect(!looks::canReturnToDefault(black) && looks::canReturnToDefault(siameseFile) && !looks::canReturnToDefault(L"a-mochi.whiskulook"),
+           "a built-in cat that isn't as it came can return to default (the Siamese with ice blue eyes), others not");
+    const std::string siameseName = looks::find(siameseFile) ? looks::find(siameseFile)->name : "";
+    const bool returned = looks::returnToDefault(siameseFile);
+    const look::Look* defaultSiamese = looks::find(siameseFile);
+    expect(returned && defaultSiamese && defaultSiamese->colors.size() == 1 && colorOf(siameseFile, look::ColorKey::Eyes) == "#5EC7FA"
+           && defaultSiamese->name == siameseName && !looks::canReturnToDefault(siameseFile), "Return to default writes its default back, keeping its name");
+    looks::setColors({ { look::ColorKey::Nose, rose }, { look::ColorKey::Mouth, rose } }, black);
+    expect(looks::canReturnToDefault(black), "saved color changes count as changed");
+    looks::testBuiltinFiles().clear();
+    const bool forgotten = !looks::builtinCoat(black);
+    looks::findBuiltinLooks();
+    expect(forgotten && looks::builtinCoat(black) == CatCoatTheme::ClassicBlack && looks::builtinCoat(siameseFile) == CatCoatTheme::Siamese,
+           "built-in cats saved before Whisku kept their files are found by name");
+    // a changed color keeps its place, so changing it back gives the very same file
     looks::testFolder() = dir;
     looks::reload();
     uint64_t mochiSize = 0;
     const auto mochiBytes = readSmallFile(dir + L"\\" + mochi, look::MaxFileBytes, mochiSize);
-    if (looks::setColor(look::ColorKey::Nose, color(0x2A2522FF), mochi)) looks::setColor(look::ColorKey::Mouth, rose, mochi);
-    const bool resetMochi = looks::resetColors(mochi);
-    expect(resetMochi && mochiBytes && readSmallFile(dir + L"\\" + mochi, look::MaxFileBytes, mochiSize) == mochiBytes,
-           "Reset gives back the very same file (a changed color keeps its place)");
+    const std::optional<look::Color> mochiNose = looks::find(mochi) ? looks::ownColor(*looks::find(mochi), look::ColorKey::Nose) : std::nullopt;
+    looks::setColors({ { look::ColorKey::Nose, color(0x2A2522FF) }, { look::ColorKey::Mouth, rose } }, mochi);
+    const bool back = looks::setColors({ { look::ColorKey::Nose, mochiNose }, { look::ColorKey::Mouth, std::nullopt } }, mochi);
+    expect(back && mochiBytes && readSmallFile(dir + L"\\" + mochi, look::MaxFileBytes, mochiSize) == mochiBytes,
+           "changing colors and back gives the very same file (a changed color keeps its place)");
     looks::testFolder() = builtins;
     looks::reload();
     const auto eyePalette = settingsui::palette(look::ColorKey::Eyes);
@@ -5786,6 +5850,28 @@ int runSettingsSelfTest() {
               "Cat: the Siamese comes with its blue eyes");
         check(IsWindowEnabled(GetDlgItem(w, ui::IdEyesColor)) && GetDlgItem(w, ui::IdMouthColor) && !GetDlgItem(w, ui::IdMouthOff),
               "Cat: the color row is there (no x where the look sets no color)");
+        {   // Save and Reset: a picked color shows on the cat; only Save writes it into the file
+            auto fileHas = [&](look::ColorKey key) { const look::Look* l = looks::find(looks::selected()); return l && l->colors.count(key) > 0; };
+            draftColor(app, look::ColorKey::Nose, look::Color{ 0xE8, 0xA0, 0xA8, 255 });
+            ui::refresh(app);
+            check(GetDlgItem(w, ui::IdSaveColors) && GetDlgItem(w, ui::IdResetColors) && GetDlgItem(w, ui::IdNoseOff) && !fileHas(look::ColorKey::Nose),
+                  "Cat: a picked color shows Reset and Save, and isn't in the file yet");
+            SendMessageW(GetDlgItem(w, ui::IdSaveColors), BM_CLICK, 0, 0);
+            pump(50);
+            check(fileHas(look::ColorKey::Nose) && !GetDlgItem(w, ui::IdSaveColors) && GetDlgItem(w, ui::IdReturnToDefault),
+                  "Cat: Save writes it; the changed built-in cat offers Return to default");
+            draftColor(app, look::ColorKey::Mouth, look::Color{ 0x4A, 0x33, 0x2C, 255 });
+            ui::refresh(app);
+            check(!GetDlgItem(w, ui::IdReturnToDefault), "Cat: Return to default hides while a color isn't saved");
+            NMHDR reset{ GetDlgItem(w, ui::IdResetColors), (UINT_PTR)ui::IdResetColors, (UINT)NM_CLICK };
+            SendMessageW(w, WM_NOTIFY, ui::IdResetColors, (LPARAM)&reset);
+            pump(50);
+            check(!fileHas(look::ColorKey::Mouth) && !GetDlgItem(w, ui::IdSaveColors) && !hasUnsavedColors(app), "Cat: Reset throws the change away; the file stays");
+            looks::returnToDefault(looks::selected());   // (the button asks first)
+            applySelectedLook(app, true);
+            ui::refresh(app);
+            check(!fileHas(look::ColorKey::Nose) && !GetDlgItem(w, ui::IdReturnToDefault), "Cat: back to default, the button goes");
+        }
         SendMessageW(coat, CB_SETCURSEL, black, 0);
         SendMessageW(w, WM_COMMAND, MAKEWPARAM(ui::IdCoat, CBN_SELCHANGE), (LPARAM)coat);
         ui::showTab(ui::CatLink);

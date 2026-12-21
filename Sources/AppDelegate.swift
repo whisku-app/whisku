@@ -531,14 +531,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Looks
 
-    /// Every cat is a look file (the four built-in cats too). Puts on the look in `file`: the coat setting becomes the
-    /// look's base cat, and the eye color setting the closest of the six to the look's (what Cat Link sends).
+    /// Every cat is a look file (the four built-in cats too). Puts on the look in `file` (after asking about colors not
+    /// saved yet): the coat setting becomes the look's base cat, and the eye color setting the closest of the six to the
+    /// look's (what Cat Link sends).
     func setLook(_ file: String) {
-        guard LookLibrary.shared.look(file) != nil else { return }
-        LookColorPanel.shared.close()   // a color still being picked goes into the look it was picked for
-        guard let look = LookLibrary.shared.look(file) else { return }
-        LookLibrary.shared.selected = file
-        wear(look, notifyFriend: true)
+        guard LookLibrary.shared.look(file) != nil, file != LookLibrary.shared.selected else { return }
+        confirmUnsavedColors { [weak self] in
+            guard let self, let look = LookLibrary.shared.look(file) else { return }
+            LookColorPanel.shared.close()
+            LookLibrary.shared.selected = file
+            self.wear(look, notifyFriend: true)
+            SettingsWindow.shared.looksChanged()
+        }
     }
 
     private func wear(_ look: Look, notifyFriend: Bool) {
@@ -552,24 +556,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if notifyFriend { catLink.profileChanged() }
     }
 
-    /// Settings › Cat's color row: `color` (nil: taken off) is written into a look's file (`file`: the one the Colors
-    /// panel was opened for; else the worn one). If it can't be, the cat stays as the file is and Whisku says so.
-    func setLookColor(_ key: LookColorKey, _ color: LookColor?, in file: String? = nil) {
+    // MARK: The color row: unsaved colors, Save, Reset, Return to default
+
+    var hasUnsavedColors: Bool { !ColorDraft.shared.isEmpty }
+
+    /// Settings › Cat's color row: a picked color (nil: taken off) shows on the cat at once; the file changes only on Save.
+    func draftColor(_ key: LookColorKey, _ color: LookColor?) {
         let library = LookLibrary.shared
-        guard let file = file ?? library.selected, let look = library.look(file) else { return }
-        if look.colors[key] != color && !library.setColor(key, color, in: file) { showCantSaveLook() }
-        applySelectedLook(notifyFriend: true)
+        guard let file = library.selected, let look = library.look(file) else { return }
+        ColorDraft.shared.set(key, color, file: file, look: look)
+        CatRenderer.activeLook = LookPaint(ColorDraft.shared.applied(to: look, file: file))
         SettingsWindow.shared.looksChanged()
     }
 
-    /// Settings › Cat's Reset: the color row's colors go back to what the worn look had before its first change there.
-    func resetLookColors() {
-        LookColorPanel.shared.close()   // a color still being picked is written first
-        let library = LookLibrary.shared
-        guard let file = library.selected, library.canReset(file) else { return }
-        if !library.resetColors(in: file) { showCantSaveLook() }
+    /// Save: the picked colors go into the look's file. If it can't be written, Whisku says so and the cat goes back to
+    /// the file as it is.
+    func saveColors() {
+        let draft = ColorDraft.shared
+        guard let file = draft.file, !draft.isEmpty else { return }
+        let saved = LookLibrary.shared.setColors(draft.changes.map { ($0.key, $0.value) }, in: file)
+        draft.clear()
         applySelectedLook(notifyFriend: true)
         SettingsWindow.shared.looksChanged()
+        if !saved { showCantSaveLook() }
+    }
+
+    /// Reset: the picked colors are thrown away; the cat goes back to the file (which never changed).
+    func discardColors() {
+        LookColorPanel.shared.close()
+        ColorDraft.shared.clear()
+        applySelectedLook()
+        SettingsWindow.shared.looksChanged()
+    }
+
+    /// Before leaving the worn look (another look, Import…, closing Settings) with colors not saved: Save, Don't Save
+    /// or Cancel. `then` runs unless it's Cancel.
+    func confirmUnsavedColors(_ then: @escaping () -> Void) {
+        let draft = ColorDraft.shared
+        guard let file = draft.file, !draft.isEmpty else { then(); return }
+        let alert = NSAlert()
+        alert.messageText = Loc.saveColorChanges(LookLibrary.shared.look(file)?.name ?? file)
+        alert.addButton(withTitle: Loc.save)
+        alert.addButton(withTitle: Loc.dontSave)
+        alert.addButton(withTitle: Loc.cancel).keyEquivalent = "\u{1b}"
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self else { return }
+            switch response {
+            case .alertFirstButtonReturn: self.saveColors(); then()
+            case .alertSecondButtonReturn: self.discardColors(); then()
+            default: SettingsWindow.shared.looksChanged()   // the Look list shows the worn look again
+            }
+        }
+        if let window = SettingsWindow.shared.visibleWindow { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
+    }
+
+    /// Settings › Cat's Return to default (a built-in cat's look that was changed): after asking, its default goes back
+    /// into its file.
+    func returnLookToDefault() {
+        let library = LookLibrary.shared
+        guard let file = library.selected, library.canReturnToDefault(file), let look = library.look(file) else { return }
+        let alert = NSAlert()
+        alert.messageText = Loc.returnToDefaultQuestion(look.name)
+        alert.addButton(withTitle: Loc.returnToDefault)
+        alert.addButton(withTitle: Loc.cancel).keyEquivalent = "\u{1b}"
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            LookColorPanel.shared.close()
+            ColorDraft.shared.clear()
+            let written = library.returnToDefault(file)
+            self.applySelectedLook(notifyFriend: true)
+            SettingsWindow.shared.looksChanged()
+            if !written { self.showCantSaveLook() }
+        }
+        if let window = SettingsWindow.shared.visibleWindow { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
     }
 
     private func showCantSaveLook() {
@@ -579,14 +638,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = Loc.cantSaveLookDetail
         alert.addButton(withTitle: Loc.ok)
         if let window = SettingsWindow.shared.visibleWindow { alert.beginSheetModal(for: window) } else { alert.runModal() }
-    }
-
-    /// While a color is being picked in the Colors panel: the cat shows it at once (if it still wears `file`), and the
-    /// file is written when the picking stops (setLookColor).
-    func previewLookColor(_ key: LookColorKey, _ color: LookColor, in file: String) {
-        guard LookLibrary.shared.selected == file, var look = LookLibrary.shared.look(file) else { return }
-        look.colors[key] = color
-        CatRenderer.activeLook = LookPaint(look)
     }
 
     /// At launch, and each time Settings opens (after the folder is read again): wear the chosen look as its file is now
@@ -603,17 +654,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let eye = settings.eyeTheme
             library.makeBuiltinLooks { $0 == keep ? eye : $0.defaultEye }
         }
+        library.findBuiltinLooks()
         if library.selected.flatMap({ library.look($0) }) == nil { library.selected = library.preferred(for: settings.coatTheme) }
         if let file = library.selected, let look = library.look(file) {
             wear(look, notifyFriend: notifyFriend)
+            // Colors picked but not saved stay on the cat (only for this look).
+            if ColorDraft.shared.file == file { CatRenderer.activeLook = LookPaint(ColorDraft.shared.applied(to: look, file: file)) }
+            else if ColorDraft.shared.file != nil { ColorDraft.shared.clear() }
         } else {   // nothing to wear (the folder can't be written): the coat setting's cat
             library.selected = nil
             CatRenderer.activeLook = nil
         }
     }
 
-    /// Settings › Cat › Import…: pick a look file, check it, copy it into the looks folder and put it on.
+    /// Settings › Cat › Import…: pick a look file, check it, copy it into the looks folder and put it on (after asking
+    /// about colors not saved yet).
     func importLook(from window: NSWindow?) {
+        confirmUnsavedColors { [weak self] in self?.pickLookFile(from: window) }
+    }
+
+    private func pickLookFile(from window: NSWindow?) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "whiskulook"), .json].compactMap { $0 }
         panel.allowsMultipleSelection = false
@@ -656,6 +716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
             LookColorPanel.shared.close()
+            ColorDraft.shared.clear()   // colors not saved go with the look
             LookLibrary.shared.delete(file)
             self.applySelectedLook(notifyFriend: true)   // another look (the four built-in cats come back if none is left)
             SettingsWindow.shared.looksChanged()

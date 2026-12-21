@@ -26,7 +26,7 @@ inline const wchar_t* tabTitle(int tab) {
 enum Id : int {
     IdTabs = 5000,
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
-    IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEyesColor, IdOutlineColor, IdNoseColor, IdMouthColor, IdOutlineOff, IdNoseOff, IdMouthOff, IdResetColors,
+    IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEyesColor, IdOutlineColor, IdNoseColor, IdMouthColor, IdOutlineOff, IdNoseOff, IdMouthOff, IdResetColors, IdSaveColors, IdReturnToDefault,
     IdKeyboard, IdSize,
     IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoWake, IdDemoCover,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
@@ -102,10 +102,13 @@ inline std::optional<look::Color> shownColor(AppState& app, look::ColorKey key) 
     return std::nullopt;
 }
 
-/// Whether the worn look's own file sets `key` (then × can take it off).
-inline bool lookSets(look::ColorKey key) {
+/// Whether the worn look sets `key` (then × can take it off), with the colors not saved yet.
+inline bool lookSets(AppState& app, look::ColorKey key) {
     const look::Look* l = looks::find(looks::selected());
-    return l && l->colors.count(key);
+    if (!l) return false;
+    if (app.draftFile == looks::selected())   // a color picked but not saved yet (or taken off)
+        if (auto it = app.draft.find(key); it != app.draft.end()) return it->second.has_value();
+    return l->colors.count(key) > 0;
 }
 
 /// The Color dialog, opened in full, with `key`'s colors (six; five for the eyes) as the first custom colors. None if it
@@ -178,9 +181,10 @@ inline std::wstring shapeOf(AppState& app) {
     s += !app.availableUpdateVersion.empty() ? L"update;" : L"";
     s += app.isUpdating ? L"updating;" : L"";
     for (const auto& e : looks::entries()) { s += L"look:"; s += e.file; s += L";"; }   // the Look list
-    for (const auto& c : ColorRow) if (c.offId && lookSets(c.key)) { s += L"off:"; s += std::to_wstring(c.id); s += L";"; }   // the × buttons
+    for (const auto& c : ColorRow) if (c.offId && lookSets(app, c.key)) { s += L"off:"; s += std::to_wstring(c.id); s += L";"; }   // the × buttons
     s += app.lookPaint ? L"worn;" : L"";
-    s += looks::canReset(looks::selected()) ? L"reset;" : L"";   // the Reset link
+    s += hasUnsavedColors(app) ? L"unsaved;" : L"";   // Reset and Save
+    s += looks::canReturnToDefault(looks::selected()) ? L"default;" : L"";   // Return to default
     return s;
 }
 
@@ -227,6 +231,18 @@ public:
         for (auto& item : items) SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)item.c_str());
         SendMessageW(c, CB_SETCURSEL, selected, 0);
         y_ += px(32);
+        return c;
+    }
+
+    /// A label on the left and a drop-down list on the right, with a button just left of the list if `button` isn't empty
+    /// (the Look list's Return to default).
+    HWND choiceWithButton(const std::wstring& label, int id, const std::vector<std::wstring>& items, int selected,
+                          const std::wstring& button, int buttonId) {
+        HWND c = choice(label, id, items, selected);
+        if (!button.empty()) {
+            const int bw = buttonWidth(button);
+            make(L"BUTTON", button, BS_PUSHBUTTON | WS_TABSTOP, valueLeft() - px(8) - bw, y_ - px(32) - px(1), bw, px(26), buttonId);
+        }
         return c;
     }
 
@@ -281,7 +297,7 @@ public:
         int x = left();
         for (const auto& c : ColorRow) {
             const std::wstring label = colorLabel(c.key);
-            const bool off = c.offId && lookSets(c.key);
+            const bool off = c.offId && lookSets(app, c.key);
             const int lw = textWidth(label), xw = px(22);
             const int w = lw + gap + square + (off ? px(2) + xw : 0);
             if (x > left() && x + w > left() + width()) { x = left(); y_ += h + px(6); }
@@ -295,11 +311,12 @@ public:
             }
             x = next + after;
         }
-        if (looks::canReset(looks::selected())) {   // Reset, as a link at the end of the row
+        if (hasUnsavedColors(app)) {   // colors picked but not saved: Reset (a link) throws them away, Save writes them
             const std::wstring text = std::wstring(L"<a>") + Loc::resetColors() + L"</a>";
-            const int w = textWidth(Loc::resetColors()) + px(6);
-            if (x > left() && x + w > left() + width()) { x = left(); y_ += h + px(6); }
-            make(WC_LINK, text, WS_TABSTOP, x, y_ + (h - px(20)) / 2, w, px(20), IdResetColors);
+            const int lw = textWidth(Loc::resetColors()) + px(6), bw = buttonWidth(Loc::save());
+            if (x > left() && x + lw + px(12) + bw > left() + width()) { x = left(); y_ += h + px(6); }
+            make(WC_LINK, text, WS_TABSTOP, x, y_ + (h - px(20)) / 2, lw, px(20), IdResetColors);
+            make(L"BUTTON", Loc::save(), BS_DEFPUSHBUTTON | WS_TABSTOP, x + lw + px(12), y_ + (h - px(26)) / 2, bw, px(26), IdSaveColors);
         }
         y_ += h + px(6);
     }
@@ -457,13 +474,14 @@ inline void buildCat(AppState& app, Builder& b) {
     b.group(Loc::catAndKeyboard(), [&] {
         std::vector<std::wstring> items;   // every cat is a look file, the four built-in cats too
         for (const auto& e : looks::entries()) items.push_back(utf8ToWide(e.name));
-        b.choice(Loc::look(), IdCoat, items, lookChoice(app));
+        // Return to default: a built-in cat whose file was changed (hidden while colors aren't saved: Reset and Save show then).
+        const bool canDefault = looks::canReturnToDefault(looks::selected()) && !hasUnsavedColors(app);
+        b.choiceWithButton(Loc::look(), IdCoat, items, lookChoice(app), canDefault ? Loc::returnToDefault() : L"", IdReturnToDefault);
         std::vector<HWND> row;
         b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::deleteLook(), IdDeleteLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
         if (row.size() > 1) EnableWindow(row[1], app.lookPaint != nullptr);
         b.note(Loc::everyCatIsALook());
         b.colorRow(app);
-        b.note(Loc::colorRowNote());
         b.choice(Loc::keyboardColors(), IdKeyboard, {
             Loc::classicCreamWarmYellow(), Loc::midnightHackerBlack(),
             Loc::retroCreamGrey() },
@@ -863,21 +881,24 @@ inline void onCommand(AppState& app, int id, int notification) {
             app.settings.posY = -99999;
             applyWindowScaleAndPosition(app, false);
             break;
-        case IdCoat: {   // a look (every cat is one)
+        case IdCoat: {   // a look (every cat is one), after asking about colors not saved yet
             int i = chosen(id);
-            if (i >= 0 && i < (int)looks::entries().size()) setLook(app, looks::entries()[(size_t)i].file);
-            break;
+            const std::wstring file = i >= 0 && i < (int)looks::entries().size() ? looks::entries()[(size_t)i].file : L"";
+            if (!file.empty() && file != looks::selected() && confirmUnsavedColors(app, st.hwnd)) setLook(app, file);
+            break;   // after Cancel, refresh shows the worn look in the list again
         }
         case IdEyesColor: case IdOutlineColor: case IdNoseColor: case IdMouthColor: case IdOutlineOff: case IdNoseOff: case IdMouthOff: {
-            for (const auto& c : ColorRow) {
-                if (id == c.offId) setLookColor(app, st.hwnd, c.key, std::nullopt);
+            for (const auto& c : ColorRow) {   // shown on the cat; written into the file only on Save
+                if (id == c.offId) draftColor(app, c.key, std::nullopt);
                 if (id != c.id) continue;
-                if (auto picked = pickColor(st.hwnd, c.key, shownColor(app, c.key))) setLookColor(app, st.hwnd, c.key, picked);
+                if (auto picked = pickColor(st.hwnd, c.key, shownColor(app, c.key))) draftColor(app, c.key, picked);
             }
             break;
         }
+        case IdSaveColors: saveColors(app, st.hwnd); break;
+        case IdReturnToDefault: returnLookToDefault(app, st.hwnd); break;
         case IdImportLook:
-            if (importLook(app, st.hwnd)) { rebuild(app); showTab(st.tab); }
+            if (confirmUnsavedColors(app, st.hwnd) && importLook(app, st.hwnd)) { rebuild(app); showTab(st.tab); }
             break;
         case IdDeleteLook:
             if (deleteLook(app, st.hwnd)) { rebuild(app); showTab(st.tab); }
@@ -1116,7 +1137,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (hdr->idFrom == IdTabs && hdr->code == TCN_SELCHANGE) {
                 showTab((int)SendMessageW(st.tabs, TCM_GETCURSEL, 0, 0));
             } else if (hdr->idFrom == IdResetColors && (hdr->code == NM_CLICK || hdr->code == NM_RETURN)) {
-                if (app) { resetLookColors(*app, hwnd); refresh(*app); }
+                if (app) { discardColors(*app); refresh(*app); }
             } else if ((hdr->idFrom == IdLinks || hdr->idFrom == IdCredit) && (hdr->code == NM_CLICK || hdr->code == NM_RETURN)) {
                 auto* link = reinterpret_cast<NMLINK*>(lParam);
                 ShellExecuteW(hwnd, L"open", link->item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
@@ -1159,6 +1180,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_CLOSE:
+            if (app && !confirmUnsavedColors(*app, hwnd)) return 0;   // colors not saved: Save, Don't Save or Cancel
             if (app) saveNickname(*app);
             DestroyWindow(hwnd);
             return 0;
