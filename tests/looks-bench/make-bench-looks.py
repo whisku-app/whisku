@@ -14,7 +14,11 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # Sources/LookFile.swift LookPart.suggestedShapes
-POINTS = {"surface": 300, "ear": 40, "bending": 100}   # LookPart.maxDrawnPoints
+POINTS = {"surface": 500, "ear": 60, "bending": 150}   # LookPart.maxDrawnPoints
+CHARGE = 7   # each shape counts this many more (LookCheck.shapePoints)
+# This file counts head edges by their flat-map length, more than the checker's length on the head ball, so the head's
+# fills get a bigger budget to come near its limit (they reach about 462 of 500; --look-check passes every file).
+HEAD_BOOST = 1.15
 SIZE = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}
 LEGS = ["leftArmFront", "leftArmBack", "rightArmFront", "rightArmBack", "leftHindFront", "leftHindBack",
@@ -78,7 +82,7 @@ def fit(part, cx, cy, rx, ry, budget):
 
 def fills(part, past_grid):
     k = kind(part)
-    count, budget = SHAPES[k], POINTS[k]
+    count, budget = SHAPES[k], (int(POINTS[k] * HEAD_BOOST) if part == "head" else POINTS[k])
     if k == "surface":
         r = math.sqrt(14900 / count / math.pi)                    # about 14,900 painted of 15,000
         centers = [(25, 25), (50, 25), (75, 25), (25, 75), (50, 75), (75, 75)][:count]
@@ -98,9 +102,9 @@ def fills(part, past_grid):
     for i, (cx, cy) in enumerate(centers):
         ring, sx, sy = None, rx, ry
         while ring is None:   # where every edge is cut (the head too), a shape must be small enough for its share
-            ring = fit(part, cx, cy, sx, sy, left // (count - i))
+            ring = fit(part, cx, cy, sx, sy, left // (count - i) - CHARGE)
             sx, sy = sx * 0.95, sy * 0.95
-        left -= drawn(ring, True, cuts(part), part)
+        left -= drawn(ring, True, cuts(part), part) + CHARGE
         out.append({"fill": COLORS[i], "smooth": False, "points": ring})
     return out
 
@@ -108,10 +112,10 @@ def fills(part, past_grid):
 def strokes(part):
     """Width-12 straight strokes spending the part's points (each drawn point counts 6 times)."""
     k = kind(part)
-    count, budget = SHAPES[k], POINTS[k] // 6
-    out, left = [], budget
+    count = SHAPES[k]
+    out, left = [], POINTS[k]
     for i in range(count):
-        want = left // (count - i)
+        want = (left // (count - i) - CHARGE) // 6
         best = None
         for c in range(1, 20001):
             pts = [[5.0, 10 + i * 25 % 90], [round(5 + c / 100, 2), 10 + i * 25 % 90]]
@@ -121,7 +125,7 @@ def strokes(part):
                 break
         if best is None:
             break
-        left -= drawn(best, False, True, part)
+        left -= 6 * drawn(best, False, True, part) + CHARGE
         out.append({"stroke": COLORS[i], "width": 12, "smooth": False, "points": best})
     return out
 
@@ -189,7 +193,8 @@ write("max-stroke-black-outline.whiskulook", outlined(make("Max strokes, outline
 
 # No shape cap since 2026-12-19 (a note past the suggested number), so the worst case by shape count is tiny shapes at
 # each part's points limit. A fill triangle of 1 grid unit counts 3 points (one piece per edge even where edges are
-# cut): head/belly/back 100, ears 13, legs/tail 33. A 2-point stroke counts 2 x 6 = 12: 25 / 3 / 8. `big`: belly, back
+# cut), plus 7 for the shape: head/belly/back 50, ears 6, legs/tail 15. A 2-point stroke counts 2 x 6 + 7 = 19:
+# 26 / 3 / 7. `big`: belly, back
 # and ear triangles as large as the area limit allows (their straight edges count once). `alpha`: every color at 50%,
 # drawn through a layer each on the head.
 PALETTE = ["#F4F1EA", "#D98C4A", "#6B4A3A", "#E8C9A0", "#B0B0B0", "#FFFFFF", "#3A2F2A", "#C46A5A"]
@@ -207,7 +212,7 @@ def many_shapes(name, shape, alpha=False, big=False, parts=ALL):
 
     out = {}
     for part in parts:
-        n = POINTS[kind(part)] // (3 if shape == "tri" else 12)
+        n = POINTS[kind(part)] // ((3 if shape == "tri" else 12) + CHARGE)
         s = math.sqrt(2 * 14900 / n) if big and shape == "tri" and part in ("belly", "back", "leftEar", "rightEar") else 1.0
         shapes = []
         for i, (u, v) in enumerate(spots(part, n)):
