@@ -265,6 +265,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        LookColorPanel.shared.close()
         model?.stopRefreshing()
         guard let window else { return }
         UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: window.frame.minX, y: window.frame.maxY)), forKey: topLeftKey)
@@ -323,6 +324,31 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                             try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
                         }
                     }
+                }
+                return
+            }
+            // Looks: wear one, set a color in it, or open the Colors panel, pick in it and take pictures of it.
+            if let file = info["wear"] as? String { app.setLook(file); self.looksChanged(); return }
+            if let spec = info["lookColor"] as? String, let at = spec.firstIndex(of: "="),
+               let key = LookColorKey(rawValue: String(spec[..<at])) {
+                app.setLookColor(key, LookColor.parse(String(spec[spec.index(after: at)...])))
+                return
+            }
+            if let name = info["colorPanel"] as? String, let key = LookColorKey(rawValue: name) {
+                LookColorPanel.shared.open(key, current: LookPalette.presets(key)[0].color, app: app)
+                return
+            }
+            if let hex = info["pick"] as? String, let color = LookColor.parse(hex) { LookColorPanel.shared.devPick(color); return }
+            if info["closePanel"] != nil { LookColorPanel.shared.close(); return }
+            if let folder = info["windows"] as? String {   // the cat, Settings and the Colors panel, once each
+                try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                let windows: [(String, Int?)] = [("cat", app.overlayWindow?.windowNumber), ("settings", self.window?.windowNumber),
+                                                 ("colors", NSColorPanel.sharedColorPanelExists ? NSColorPanel.shared.windowNumber : nil)]
+                for (name, number) in windows {
+                    guard let number, number > 0,
+                          let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(number), [.boundsIgnoreFraming]) else { continue }
+                    let path = (folder as NSString).appendingPathComponent(name + ".png")
+                    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
                 }
                 return
             }
@@ -421,9 +447,26 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        // The Cat tab shows the four built-in looks (in a scratch folder, never the real one), wearing Classic black
+        // with a pink nose.
+        let library = LookLibrary.shared
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("whisku-render-settings-\(getpid())")
+        library.testFolder = scratch
+        defer {
+            try? FileManager.default.removeItem(at: scratch)
+            library.testFolder = nil
+            library.reload()
+        }
         for code in Loc.languages {   // every language with text ("zh" = Simplified Chinese, as before)
             let suffix = code == "zh-Hans" ? "zh" : code
             L10n.setForRendering(language: code)
+            try? FileManager.default.removeItem(at: scratch)
+            library.reload()
+            library.makeBuiltinLooks { $0.defaultEye }
+            if let file = library.preferred(for: .classicBlack) {
+                library.selected = file
+                library.setColor(.nose, LookPalette.presets(.nose)[0].color, in: file)
+            }
             for tab in SettingsTab.allCases {
                 for linked in tab == .catLink ? [false, true] : [false] {
                     let model = SettingsModel(app: nil)
@@ -563,6 +606,161 @@ struct SettingsTabView: View {
 }
 
 /// Small grey text under a setting.
+/// A color in the color row (none: a dashed square with a red line), ringed while the Colors panel picks it.
+private struct ColorSquare: View {
+    let color: LookColor?
+    let picking: Bool
+    var body: some View {
+        ZStack {
+            if let color {
+                RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: color.nsColor))
+                RoundedRectangle(cornerRadius: 5).strokeBorder(Color.black.opacity(0.25), lineWidth: 1)
+            } else {
+                RoundedRectangle(cornerRadius: 5).fill(Color.white)
+                RoundedRectangle(cornerRadius: 5).strokeBorder(Color.gray, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                Path { p in
+                    p.move(to: CGPoint(x: 5, y: 17))
+                    p.addLine(to: CGPoint(x: 17, y: 5))
+                }
+                .stroke(Color.red, lineWidth: 1.5)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .padding(3)
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2).opacity(picking ? 1 : 0))
+        .contentShape(Rectangle())
+    }
+}
+
+/// Settings › Cat's color row: the system Colors panel, with that color's six under the picker (its accessory view: the
+/// panel's own palettes can't be opened on a list of ours). The cat shows a color while it's picked; the look's file is
+/// written half a second after the picking stops, or when the panel closes (or another look is put on). Windows uses
+/// its Color dialog, with the six as its custom colors.
+final class LookColorPanel: NSObject {
+    static let shared = LookColorPanel()
+    /// The color being picked, and the newest pick not written yet.
+    private(set) var key: LookColorKey?
+    private(set) var pending: LookColor?
+    private weak var app: AppDelegate?
+    private var timer: Timer?
+    private var closing: NSObjectProtocol?
+
+    func open(_ key: LookColorKey, current: LookColor, app: AppDelegate?) {
+        commit()
+        self.key = key
+        self.app = app
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)
+        panel.setAction(nil)
+        panel.accessoryView = paletteView(LookPalette.presets(key))
+        panel.showsAlpha = false
+        panel.isContinuous = true
+        panel.color = current.nsColor
+        panel.title = LookPalette.label(key)
+        panel.setTarget(self)
+        panel.setAction(#selector(changed(_:)))
+        if closing == nil {
+            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: panel, queue: .main) { [weak self] _ in
+                self?.closed()
+            }
+        }
+        panel.makeKeyAndOrderFront(nil)
+        SettingsWindow.shared.looksChanged()
+    }
+
+    /// "Whisku" and a row of the six colors.
+    private func paletteView(_ presets: [(name: String, color: LookColor)]) -> NSView {
+        let squares = presets.map { preset -> NSView in
+            let square = PaletteSquare(color: preset.color, name: preset.name)
+            square.target = self
+            square.action = #selector(picked(_:))
+            return square
+        }
+        let row = NSStackView(views: squares)
+        row.spacing = 6
+        let label = NSTextField(labelWithString: "Whisku")
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = .secondaryLabelColor
+        let box = NSStackView(views: [label, row])
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 4
+        box.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 8, right: 10)
+        box.frame = NSRect(x: 0, y: 0, width: 230, height: 58)
+        return box
+    }
+
+    @objc private func picked(_ sender: PaletteSquare) {
+        NSColorPanel.shared.color = sender.color.nsColor
+        changed(NSColorPanel.shared)
+    }
+
+    @objc private func changed(_ sender: NSColorPanel) {
+        guard let key, let color = LookColor(sender.color) else { return }
+        pending = color
+        app?.previewLookColor(key, color)
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in self?.commit() }
+        SettingsWindow.shared.looksChanged()
+    }
+
+    /// Test copies (SettingsWindow.startDevHooks): a pick in the panel, as if clicked.
+    func devPick(_ color: LookColor) {
+        NSColorPanel.shared.color = color.nsColor
+        changed(NSColorPanel.shared)
+    }
+
+    /// Writes the newest pick into the worn look's file.
+    func commit() {
+        timer?.invalidate()
+        timer = nil
+        guard let key, let color = pending else { return }
+        pending = nil
+        app?.setLookColor(key, color)
+    }
+
+    /// Closes the panel (writing what was picked), e.g. before another look is put on or Settings closes.
+    func close() {
+        if key != nil, NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible { NSColorPanel.shared.close() } else { closed() }
+    }
+
+    private func closed() {
+        commit()
+        guard key != nil else { return }
+        key = nil
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)
+        panel.setAction(nil)
+        panel.accessoryView = nil
+        SettingsWindow.shared.looksChanged()
+    }
+}
+
+/// One of the six colors under the Colors panel's picker.
+private final class PaletteSquare: NSControl {
+    let color: LookColor
+    init(color: LookColor, name: String) {
+        self.color = color
+        super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
+        toolTip = name
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(name)
+        widthAnchor.constraint(equalToConstant: 26).isActive = true
+        heightAnchor.constraint(equalToConstant: 26).isActive = true
+    }
+    required init?(coder: NSCoder) { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        let square = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 5, yRadius: 5)
+        color.nsColor.setFill()
+        square.fill()
+        NSColor.black.withAlphaComponent(0.25).setStroke()
+        square.lineWidth = 1
+        square.stroke()
+    }
+    override func mouseDown(with event: NSEvent) { sendAction(action, to: target) }
+    override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
+}
+
 private struct Note: View {
     let text: String
     init(_ text: String) { self.text = text }
@@ -612,47 +810,45 @@ private struct GeneralTab: View {
     }
 }
 
-/// Settings › Cat's Look list: a built-in coat, or a look from the looks folder.
-private enum LookChoice: Hashable {
-    case coat(CatCoatTheme)
-    case look(String)   // its file in the looks folder
-}
 
 private struct CatTab: View {
     @ObservedObject var model: SettingsModel
     private var library: LookLibrary { .shared }
+    private var panel: LookColorPanel { .shared }
 
-    private var currentLook: LookChoice {
-        if let file = library.selected, library.look(file) != nil { return .look(file) }
-        return .coat(model.settings.coatTheme)
+    private var worn: Look? { library.selected.flatMap { library.look($0) } }
+
+    /// What the cat shows for `key`: the color being picked, else the worn look's (over its base's own), else for the
+    /// eyes its base cat's own eye color. Nil: none.
+    private func shownColor(_ key: LookColorKey) -> LookColor? {
+        if panel.key == key, let picking = panel.pending { return picking }
+        guard let worn else { return key == .eyes ? model.settings.eyeTheme.lookColor : nil }
+        return LookPaint.allColors(worn)[key] ?? (key == .eyes ? worn.base.coat.defaultEye.lookColor : nil)
     }
-    private var isLookWorn: Bool {
-        if case .look = currentLook { return true }
-        return false
-    }
-    private func choose(_ choice: LookChoice) {
-        switch choice {
-        case .coat(let coat): model.app?.setCoat(coat)
-        case .look(let file): model.app?.setLook(file)
+
+    /// A label and a color square that opens the Colors panel; × takes off a color the look's file sets (not the eyes).
+    private func colorItem(_ key: LookColorKey) -> some View {
+        let shown = shownColor(key)
+        return HStack(spacing: 6) {
+            Text(LookPalette.label(key))
+            Button {
+                LookColorPanel.shared.open(key, current: shown ?? LookPalette.presets(key)[0].color, app: model.app)
+            } label: {
+                ColorSquare(color: shown, picking: panel.key == key)
+            }
+            .buttonStyle(.plain)
+            .disabled(worn == nil)
+            .help(LookPalette.label(key))
+            .accessibilityLabel(LookPalette.label(key))
+            if key != .eyes, worn?.colors[key] != nil {
+                Button { model.app?.setLookColor(key, nil) } label: { Text("×").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .help(Loc.takeItOff)
+                    .accessibilityLabel(Loc.takeItOff + " " + LookPalette.label(key))
+            }
         }
     }
-    /// The worn look's own color for `key` (nil: none, or a built-in cat with no look).
-    private func faceColor(_ key: LookColorKey) -> LookColor? {
-        guard case .look(let file) = currentLook else { return nil }
-        return library.look(file)?.colors[key]
-    }
-    /// Outline, Nose or Mouth: none (the Blank cat's outline: its own gray), the preset colors, and the look's own color
-    /// if it's none of them.
-    private func faceRow(_ key: LookColorKey) -> some View {
-        let presets = LookFace.presets(key), current = faceColor(key)
-        var blankOutline = false
-        if key == .bodyOutline, case .look(let file) = currentLook, library.look(file)?.base == .blank { blankOutline = true }
-        return Picker(LookFace.label(key), selection: model.binding({ faceColor(key) }, { model.app?.setFaceColor(key, $0) })) {
-            Text(blankOutline ? Loc.faceAsTheCat : Loc.faceOff).tag(LookColor?.none)
-            ForEach(presets.indices, id: \.self) { i in Text(presets[i].name).tag(LookColor?.some(presets[i].color)) }
-            if let current, !presets.contains(where: { $0.color == current }) { Text(Loc.faceLooksOwn).tag(LookColor?.some(current)) }
-        }
-    }
+
     static var sizes: [(String, CGFloat)] {
         [(Loc.sizeMini, 0.65), (Loc.sizeSmall, 0.85), (Loc.sizeStandard, 1.0), (Loc.sizeLarge, 1.25), (Loc.sizeExtraLarge, 1.5)]
     }
@@ -661,27 +857,27 @@ private struct CatTab: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
-                    Picker(Loc.look, selection: model.binding({ currentLook }, { choose($0) })) {
-                        ForEach(CatCoatTheme.allCases, id: \.self) { Text($0.displayName).tag(LookChoice.coat($0)) }
-                        if !library.entries.isEmpty { Divider() }
-                        ForEach(library.entries, id: \.self) { Text($0.name).tag(LookChoice.look($0.file)) }
+                    Picker(Loc.look, selection: model.binding({ library.selected ?? "" }, { if !$0.isEmpty { model.app?.setLook($0) } })) {
+                        ForEach(library.entries, id: \.self) { Text($0.name).tag($0.file) }
                     }
                     HStack(spacing: 8) {
                         Button(Loc.importLook) { model.app?.importLook(from: SettingsWindow.shared.visibleWindow) }
                         Button(Loc.deleteLook) {
-                            if case .look(let file) = currentLook { model.app?.deleteLook(file, from: SettingsWindow.shared.visibleWindow) }
+                            if let file = library.selected { model.app?.deleteLook(file, from: SettingsWindow.shared.visibleWindow) }
                         }
-                        .disabled(!isLookWorn)
+                        .disabled(worn == nil)
                         Spacer()
                         Link(Loc.makeYourOwnCat, destination: URL(string: "https://whisku.app/look/")!)
                     }
-                    Note(Loc.aNewLookComes)
+                    Note(Loc.everyCatIsALook)
                 }
-                Picker(Loc.eyeColor, selection: model.binding({ model.settings.eyeTheme }, { model.app?.setEyeTheme($0) })) {
-                    ForEach(EyeColorTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 18) {
+                        ForEach(LookPalette.keys, id: \.self) { colorItem($0) }
+                        Spacer(minLength: 0)
+                    }
+                    Note(Loc.colorRowNote)
                 }
-                ForEach(LookFace.keys, id: \.self) { key in faceRow(key) }
-                Note(Loc.faceNote)
                 Picker(Loc.keyboardColors, selection: model.binding({ model.settings.keyboardTheme }, { model.app?.setKeyboardTheme($0) })) {
                     ForEach(KeyboardTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }

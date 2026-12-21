@@ -30,13 +30,41 @@ final class LookLibrary {
             .appendingPathComponent("Looks", isDirectory: true)
     }
 
-    /// The file of the look the cat wears, or nil when it wears a built-in coat.
+    /// The file of the look the cat wears (nil only if there's none to wear: the folder can't be written).
     var selected: String? {
-        get { UserDefaults.standard.string(forKey: Self.selectedKey) }
+        get { testFolder != nil ? testSelected : UserDefaults.standard.string(forKey: Self.selectedKey) }
         set {
-            if let newValue { UserDefaults.standard.set(newValue, forKey: Self.selectedKey) }
+            if testFolder != nil { testSelected = newValue }
+            else if let newValue { UserDefaults.standard.set(newValue, forKey: Self.selectedKey) }
             else { UserDefaults.standard.removeObject(forKey: Self.selectedKey) }
         }
+    }
+    private var testSelected: String?
+
+    /// Whether the four built-in cats have been saved as looks (makeBuiltinLooks).
+    var builtinsMade: Bool {
+        get { testFolder != nil ? testBuiltinsMade : UserDefaults.standard.bool(forKey: Self.builtinsKey) }
+        set { if testFolder != nil { testBuiltinsMade = newValue } else { UserDefaults.standard.set(newValue, forKey: Self.builtinsKey) } }
+    }
+    private var testBuiltinsMade = false
+    private static let builtinsKey = "Whisku.BuiltinLooksMade"
+
+    /// Every cat is a look file: the four built-in cats are saved in the folder as looks of their own (only their base
+    /// cat and eye color: the pattern still comes from Whisku), named in Whisku's language. AppDelegate.applySelectedLook
+    /// does it at the first start, and again whenever the folder has no looks. `eye`: each cat's eye color.
+    func makeBuiltinLooks(eye: (CatCoatTheme) -> EyeColorTheme) {
+        var all = true
+        for coat in CatCoatTheme.allCases where createOwn(base: coat.lookBase, name: coat.lookName, colors: [(.eyes, eye(coat).lookColor)]) == nil {
+            all = false
+        }
+        if all { builtinsMade = true }
+    }
+
+    /// The look to wear when the worn one is gone: a plain look on `coat`'s base (its built-in look, unless that was
+    /// deleted), else any look on that base, else the first in the list.
+    func preferred(for coat: CatCoatTheme) -> String? {
+        let onBase = entries.filter { looks[$0.file]?.base == coat.lookBase }
+        return (onBase.first { looks[$0.file]?.parts.isEmpty == true } ?? onBase.first ?? entries.first)?.file
     }
 
     func look(_ file: String) -> Look? { looks[file] }
@@ -101,8 +129,8 @@ final class LookLibrary {
         }
     }
 
-    /// Settings › Cat's Outline, Nose and Mouth: `key` set to `color` (nil: taken out) in a look's file, everything else
-    /// in it kept. The new file must still be a valid look. False if it couldn't be written.
+    /// Settings › Cat's color row: `key` set to `color` (nil: taken out) in a look's file, everything else in it kept.
+    /// The new file must still be a valid look. False if it couldn't be written.
     @discardableResult
     func setColor(_ key: LookColorKey, _ color: LookColor?, in file: String) -> Bool {
         let url = folder.appendingPathComponent(file)
@@ -124,8 +152,8 @@ final class LookLibrary {
         return true
     }
 
-    /// A built-in cat's own look, for Settings › Cat's Outline, Nose and Mouth: `base` with `colors`, saved in the
-    /// folder under `name` (" 2", " 3"… if the file name is taken). Its file, or nil if it couldn't be written.
+    /// A new look of just `base` and `colors` (a built-in cat's: makeBuiltinLooks), saved in the folder under `name`
+    /// (" 2", " 3"… if the file name is taken). Its file, or nil if it couldn't be written.
     func createOwn(base: LookBase, name: String, colors: [(LookColorKey, LookColor)]) -> String? {
         var members: [(key: String, value: LookJSON.Value)] = [
             (key: "whiskuLook", value: .number(1)), (key: "name", value: .string(name)), (key: "base", value: .string(base.rawValue))]
@@ -197,7 +225,7 @@ final class LookLibrary {
         library.reload()
         expect(library.entries.count == 3, "broken files and other files in the folder aren't listed")
 
-        // Settings › Cat's Outline, Nose and Mouth write into the look's file and keep everything else in it.
+        // Settings › Cat's color row writes into the look's file and keeps everything else in it.
         func json(_ file: String) -> [(key: String, value: LookJSON.Value)] {
             guard let b = fm.contents(atPath: dir.appendingPathComponent(file).path), case .success(let m) = LookJSON.parse(Array(b)) else { return [] }
             return m
@@ -240,24 +268,83 @@ final class LookLibrary {
                && library.createOwn(base: .black, name: "A/B: c", colors: [(.mouth, rose)]) == "AB c.whiskulook" && library.entries.count == 7,
                "a taken name gets \" 2\", and the file name is made safe")
 
+        // Every cat is a look file: the four built-in cats, saved in a folder of their own.
+        let builtins = scratch.appendingPathComponent("Builtins")
+        let fresh = LookLibrary()
+        fresh.testFolder = builtins
+        expect(!fresh.builtinsMade && fresh.preferred(for: .siamese) == nil, "an empty folder has no look to wear")
+        fresh.makeBuiltinLooks { $0 == .siamese ? .iceCyan : $0.defaultEye }
+        let bases = fresh.entries.compactMap { fresh.look($0.file) }.map { "\($0.base.rawValue):\($0.colors[.eyes]?.hex ?? "-"):\($0.parts.count)" }.sorted()
+        expect(fresh.builtinsMade && fresh.entries.count == 4
+               && bases == ["black:#C9F240:0", "orangeWhite:#C9F240:0", "shorthair:#D9AD55:0", "siamese:#73EBF5:0"],
+               "the four built-in cats are saved as looks: base cat and eye color only (\(bases.joined(separator: " ")))")
+        expect(fresh.entries.map(\.name).sorted() == CatCoatTheme.allCases.map(\.lookName).sorted()
+               && !fresh.entries.contains { $0.name.contains("(") }, "they're named after the cats, without \"(…)\"")
+        expect(fresh.preferred(for: .siamese).flatMap { fresh.look($0) }?.base == .siamese, "the look to wear is the one on the same cat")
+        try? fm.copyItem(at: fixtures.appendingPathComponent("ok-mochi.whiskulook"), to: builtins.appendingPathComponent("a-mochi.whiskulook"))
+        fresh.reload()
+        expect(fresh.preferred(for: .classicBlack).flatMap { fresh.look($0) }?.parts.isEmpty == true, "a plain look comes before a painted one on the same cat")
+        expect(EyeColorTheme.allCases.allSatisfy { EyeColorTheme.exact($0.lookColor) == $0 && EyeColorTheme.nearest($0.lookColor) == $0 }
+               && EyeColorTheme.exact(LookColor(r: 0xC9, g: 0xF2, b: 0x41, a: 255)) == nil
+               && EyeColorTheme.nearest(LookColor(r: 0x60, g: 0xC0, b: 0xFF, a: 255)) == .siameseBlue,
+               "each of the six eye colors is itself; another color goes to the closest one")
+
         try? fm.removeItem(at: scratch)
         print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
     }
 }
 
-/// Settings › Cat's Outline, Nose and Mouth: the colors they offer. A choice is written into the worn look's file
-/// (AppDelegate.setFaceColor). The same colors as windows/src/SettingsWindow.hpp.
-enum LookFace {
-    static let keys: [LookColorKey] = [.bodyOutline, .nose, .mouth]
+/// Settings › Cat's color row: eye color, outline, nose and mouth, each with six colors to start from under the Colors
+/// panel's picker (any other color can be picked too). The same colors as windows/src/SettingsWindow.hpp.
+enum LookPalette {
+    static let keys: [LookColorKey] = [.eyes, .bodyOutline, .nose, .mouth]
     static func label(_ key: LookColorKey) -> String {
-        key == .bodyOutline ? Loc.lookOutline : key == .nose ? Loc.lookNose : Loc.lookMouth
+        switch key {
+        case .eyes: return Loc.eyeColor
+        case .bodyOutline: return Loc.lookOutline
+        case .nose: return Loc.lookNose
+        default: return Loc.lookMouth
+        }
     }
     static func presets(_ key: LookColorKey) -> [(name: String, color: LookColor)] {
         func c(_ hex: Int) -> LookColor { LookColor(r: UInt8(hex >> 16 & 255), g: UInt8(hex >> 8 & 255), b: UInt8(hex & 255), a: 255) }
-        if key == .bodyOutline {
-            return [(Loc.faceGray, c(0x9AA0A6)), (Loc.faceDarkGray, c(0x5C5F66)), (Loc.faceLight, c(0xF4F1EA)), (Loc.faceBrown, c(0x6B4426))]
+        switch key {
+        case .eyes:
+            return EyeColorTheme.allCases.map { ($0.displayName, $0.lookColor) }
+        case .bodyOutline:
+            return [(Loc.faceGray, c(0x9AA0A6)), (Loc.faceDarkGray, c(0x5C5F66)), (Loc.faceBlack, c(0x2A2522)),
+                    (Loc.faceLight, c(0xF4F1EA)), (Loc.faceBrown, c(0x6B4426)), (Loc.faceOrange, c(0xB8743C))]
+        default:
+            return [(Loc.facePink, c(0xE8A0A8)), (Loc.faceLightPink, c(0xF4C6C6)), (Loc.faceRose, c(0xC97C7C)),
+                    (Loc.faceBrown, c(0x7A5A50)), (Loc.faceDarkBrown, c(0x4A332C)), (Loc.faceBlack, c(0x2A2522))]
         }
-        return [(Loc.facePink, c(0xE8A0A8)), (Loc.faceRose, c(0xC97C7C)), (Loc.faceBrown, c(0x7A5A50)), (Loc.faceBlack, c(0x2A2522))]
+    }
+}
+
+extension CatCoatTheme {
+    var lookBase: LookBase {
+        switch self {
+        case .classicBlack: return .black
+        case .siamese: return .siamese
+        case .shorthair: return .shorthair
+        case .orangeWhite: return .orangeWhite
+        }
+    }
+    /// The name of its built-in look: the coat's name without "(…)".
+    var lookName: String {
+        String(displayName.replacingOccurrences(of: #"\s*[(（].*[)）]\s*$"#, with: "", options: .regularExpression).prefix(40))
+    }
+}
+
+extension LookBase {
+    /// The cat a look on this base is (the coat setting, what a friend sees over Cat Link).
+    var coat: CatCoatTheme {
+        switch self {
+        case .black, .blank: return .classicBlack
+        case .siamese: return .siamese
+        case .shorthair: return .shorthair
+        case .orangeWhite: return .orangeWhite
+        }
     }
 }

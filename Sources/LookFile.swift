@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 // MARK: - Look files (.whiskulook)
 //
@@ -8,6 +8,17 @@ import Foundation
 
 struct LookColor: Hashable {
     var r: UInt8, g: UInt8, b: UInt8, a: UInt8
+
+    var nsColor: NSColor {
+        NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: CGFloat(a) / 255)
+    }
+    /// A color picked in the Colors panel, in sRGB (opaque).
+    init?(_ color: NSColor) {
+        guard let c = color.usingColorSpace(.sRGB) else { return nil }
+        func byte(_ x: CGFloat) -> UInt8 { UInt8(max(0, min(255, (x * 255).rounded()))) }
+        self.init(r: byte(c.redComponent), g: byte(c.greenComponent), b: byte(c.blueComponent), a: 255)
+    }
+    init(r: UInt8, g: UInt8, b: UInt8, a: UInt8) { self.r = r; self.g = g; self.b = b; self.a = a }
 
     /// "#RRGGBB", or "#RRGGBBAA" when it's see-through.
     var hex: String {

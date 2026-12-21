@@ -67,6 +67,29 @@ enum EyeColorTheme: String, CaseIterable {
         raw == "淡金青绿（参考图）" ? .referenceHazel : (Self(rawValue: raw) ?? .neonChartreuse)
     }
 
+    /// The color as a look file writes it (the same six on Windows). A look whose eyes are exactly one of these is
+    /// drawn with that eye color's glow (and the pale gold-green's ring); any other color is drawn as it is.
+    var lookColor: LookColor {
+        switch self {
+        case .neonChartreuse: return LookColor(r: 0xC9, g: 0xF2, b: 0x40, a: 255)
+        case .siameseBlue: return LookColor(r: 0x5E, g: 0xC7, b: 0xFA, a: 255)
+        case .warmAmber: return LookColor(r: 0xFA, g: 0xC2, b: 0x38, a: 255)
+        case .iceCyan: return LookColor(r: 0x73, g: 0xEB, b: 0xF5, a: 255)
+        case .softAmber: return LookColor(r: 0xD9, g: 0xAD, b: 0x55, a: 255)
+        case .referenceHazel: return LookColor(r: 0xDA, g: 0xB2, b: 0x57, a: 255)
+        }
+    }
+    static func exact(_ color: LookColor) -> Self? { allCases.first { $0.lookColor == color } }
+    /// The closest of the six: what a friend sees over Cat Link, which sends one of them.
+    static func nearest(_ color: LookColor) -> Self {
+        func distance(_ theme: Self) -> Int {
+            let c = theme.lookColor
+            let r = Int(c.r) - Int(color.r), g = Int(c.g) - Int(color.g), b = Int(c.b) - Int(color.b)
+            return r * r + g * g + b * b
+        }
+        return allCases.min { distance($0) < distance($1) } ?? .neonChartreuse
+    }
+
     var primaryColor: NSColor {
         switch self {
         case .neonChartreuse: return NSColor(calibratedRed: 0.79, green: 0.95, blue: 0.25, alpha: 1.0) // #C9F240

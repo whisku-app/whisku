@@ -67,7 +67,16 @@ public:
         using namespace Gdiplus;
         const look::Paint* paint = lookPaint ? lookPaint : look::Paint::builtin(settings.coatTheme);
         drawingLook = paint;
-        struct Reset { ~Reset() { drawingLook = nullptr; } } reset;
+        drawingEyes.reset();
+        struct Reset { ~Reset() { drawingLook = nullptr; drawingEyes.reset(); } } reset;
+        // The user's look sets its own eye color: one of the six is drawn as that eye color, any other as it is.
+        EyeColorTheme eyeTheme = settings.eyeTheme;
+        if (lookPaint) if (auto eyes = lookPaint->color(look::ColorKey::Eyes)) {
+            drawingEyes = *eyes;
+            for (int t = 0; t < 6; ++t) {
+                if (eyePrimary((EyeColorTheme)t).GetValue() == eyes->GetValue()) { eyeTheme = (EyeColorTheme)t; drawingEyes.reset(); break; }
+            }
+        }
         const CatCoatTheme coat = paint ? paint->coat : settings.coatTheme;
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
@@ -86,7 +95,7 @@ public:
         drawMouse(g, physics, settings.keyboardTheme);
 
         // 2. Mini 65% Mechanical Keyboard (facing cat) + Backlit Glow
-        drawKeyboard(g, physics, settings.keyboardTheme, settings.eyeTheme, settings.showKeyLegends);
+        drawKeyboard(g, physics, settings.keyboardTheme, eyeTheme, settings.showKeyLegends);
 
         // 3. Tail
         drawTail(g, seatX, seatY, physics, coat);
@@ -110,7 +119,7 @@ public:
         if (physics.yarn.active) drawYarnBall(g, { physics.yarn.x, CatPhysics::YarnY }, physics.yarn.spin);
 
         // 7. 2.5D Eyes & Whiskers
-        drawHeadFeatures(g, headCenter, physics, settings.eyeTheme, coat);
+        drawHeadFeatures(g, headCenter, physics, eyeTheme, coat);
 
         // 8. Front Paws (Idle Sitting & Dynamic Reaching)
         drawFrontPaws(g, seatX, seatY, breath, physics, coat);
@@ -124,7 +133,7 @@ public:
         }
 
         // 10. Subtle Petting Sparkles & Sleep Z
-        drawSparkles(g, physics, settings.eyeTheme);
+        drawSparkles(g, physics, eyeTheme);
         if (physics.angerLevel > 0.02f) {   // grumpy: a red 💢 by the head
             drawAngerMark(g, { headCenter.x + 41.0f, headCenter.y - 39.0f },
                           15.0f * (1.0f + 0.08f * std::sin(physics.time * 9.0f)), physics.angerLevel);
@@ -138,6 +147,11 @@ private:
     static inline const look::Paint* drawingLook = nullptr;
     /// A look's color for this part of the cat, if it sets one (only while drawing the user's own cat).
     static std::optional<Gdiplus::Color> lookColor(look::ColorKey k) { return drawingLook ? drawingLook->color(k) : std::nullopt; }
+    /// The user's look's own eye color, while drawing, when it's none of the six eye colors (they keep their own glow).
+    static inline std::optional<Gdiplus::Color> drawingEyes;
+    static Gdiplus::Color eyeColor(EyeColorTheme t, BYTE a = 255) {
+        return drawingEyes ? withAlpha(*drawingEyes, drawingEyes->GetA() * a / 255) : eyePrimary(t, a);
+    }
     // A look's outline: a line round the head and body, the ears, the tail and the tucked hind paws (the legs have their
     // own lines), as wide as the Siamese's line round its body, which the outline replaces on a Siamese.
     static constexpr float edgeWidth = 1.5f;
@@ -668,7 +682,7 @@ private:
             GraphicsPath kp;
             addQuadPoly(kp, kTL, kTR, kBR, kBL);
             Color fill = cap.isAmberAccent ? accentCol : keyCol;
-            if (glow > 0.02f) fill = blendColor(fill, eyePrimary(eyeTheme, 215), glow * 0.55f);
+            if (glow > 0.02f) fill = blendColor(fill, eyeColor(eyeTheme, 215), glow * 0.55f);
 
             SolidBrush kb(fill);
             g.FillPath(&kb, &kp);
@@ -711,7 +725,7 @@ private:
     /// Radiant backlit glow halos over pressed keys.
     static void drawKeyHalos(Gdiplus::Graphics& g, const std::unordered_map<PhysicalKey, float>& keyGlow, EyeColorTheme eyeTheme) {
         using namespace Gdiplus;
-        Color glowCol = eyePrimary(eyeTheme, 215);
+        Color glowCol = eyeColor(eyeTheme, 215);
         for (const auto& kv : keyGlow) {
             if (kv.second <= 0.05f) continue;
             Pt c = KeyboardLayout::canvasPointForKey(kv.first);
@@ -1225,7 +1239,7 @@ private:
     static void drawEye3D(Gdiplus::Graphics& g, bool isLeft, float yawRad, float pitchRad, const CatPhysics& physics, EyeColorTheme eyeTheme, CatCoatTheme coat) {
         using namespace Gdiplus;
         float sign = isLeft ? -1.0f : 1.0f;
-        Color eyeCol = lookColor(look::ColorKey::Eyes).value_or(eyePrimary(eyeTheme));
+        Color eyeCol = eyeColor(eyeTheme);
         Pt proj = projectHead3D(sign * 17.2f, -2.0f, 27.5f, yawRad, pitchRad);
 
         float eyeNormal = yawRad + sign * 0.34f;
@@ -1333,7 +1347,7 @@ private:
         float pupilH = normalH + (huntDiam - normalH) * hunt;
 
         // Reference iris colors, blended only in a narrow ring around the moving pupil.
-        if (eyeTheme == EyeColorTheme::ReferenceHazel && !lookColor(look::ColorKey::Eyes)) {
+        if (eyeTheme == EyeColorTheme::ReferenceHazel && !drawingEyes) {
             for (int i = 0; i <= 24; ++i) {
                 float t = i / 24.0f, mix = t*t*(3-2*t), rim = (1-t)*2.2f;
                 SolidBrush ring(Color(255, (BYTE)std::lround(218-77*mix),
@@ -2195,7 +2209,7 @@ private:
 
     static void drawSparkles(Gdiplus::Graphics& g, const CatPhysics& physics, EyeColorTheme eyeTheme) {
         using namespace Gdiplus;
-        Color baseCol = eyePrimary(eyeTheme);
+        Color baseCol = eyeColor(eyeTheme);
         const FontFamily* ff = textcache::family(L"Segoe UI", false);
 
         for (const auto& sp : physics.sparkles) {

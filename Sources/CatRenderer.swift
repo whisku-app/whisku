@@ -18,6 +18,11 @@ enum CatRenderer {
     }
     /// A look's color for this part of the cat, if it sets one (only while drawing the user's own cat).
     private static func lookColor(_ key: LookColorKey) -> NSColor? { drawingLook?.colors[key] }
+    /// The user's look's own eye color, while drawing, when it's none of the six eye colors (they keep their own glow).
+    private static var drawingEyes: NSColor?
+    private static func glowColor(_ theme: EyeColorTheme) -> NSColor {
+        drawingEyes.map { $0.withAlphaComponent($0.alphaComponent * 0.85) } ?? theme.glowColor
+    }
     /// A look's outline: a line round the head and body, the ears, the tail and the tucked hind paws (the legs have
     /// their own lines), as wide as the Siamese's line round its body, which the outline replaces on a Siamese.
     private static let edgeWidth: CGFloat = 1.5
@@ -143,7 +148,13 @@ enum CatRenderer {
         defer { drawingLook = nil }
         let coat = look?.coat ?? ownCoat
         let keyboardTheme = physics.appearance?.keyboard ?? pictureThemes?.keyboard ?? settings.keyboardTheme
-        let eyeTheme = physics.appearance?.eye ?? pictureThemes?.eye ?? settings.eyeTheme
+        var eyeTheme = physics.appearance?.eye ?? pictureThemes?.eye ?? settings.eyeTheme
+        // The user's look sets its own eye color: one of the six is drawn as that eye color, any other as it is.
+        drawingEyes = nil
+        defer { drawingEyes = nil }
+        if physics.appearance == nil, let eyes = look?.eyes {
+            if let theme = EyeColorTheme.exact(eyes) { eyeTheme = theme } else { drawingEyes = eyes.nsColor }
+        }
         let breath = sin(physics.time * 2.1) * 1.6
         let seatX = CatPhysics.seatAnchor.x + physics.bodyShiftX.value
         let seatY = CatPhysics.seatAnchor.y
@@ -367,7 +378,7 @@ enum CatRenderer {
             paste(litKeys, at: saved.deviceRect, in: ctx, toDevice: grid.toDevice) { $0.clip(to: areas) }
         }
         // Glow for every lit key, also the few that have no key on this small keyboard (fn, `, right Control).
-        if !keyGlow.isEmpty { drawKeyHalos(in: ctx, keyGlow: keyGlow, color: eyeTheme.glowColor) }
+        if !keyGlow.isEmpty { drawKeyHalos(in: ctx, keyGlow: keyGlow, color: glowColor(eyeTheme)) }
     }
 
     /// A key's corners, pressed down by `glow` (fully lit keys sink 1.9 points).
@@ -694,7 +705,7 @@ enum CatRenderer {
         }
 
         // Individual keycaps — tight clean mechanical spacing matching the reference video
-        let glowBaseColor = eyeTheme.glowColor
+        let glowBaseColor = glowColor(eyeTheme)
 
         for cap in KeyboardLayout.keycaps {
             let glow = keyGlow[cap.key] ?? 0
@@ -1352,7 +1363,7 @@ enum CatRenderer {
         coat: CatCoatTheme
     ) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
-        let eyeColor = lookColor(.eyes) ?? eyeTheme.primaryColor
+        let eyeColor = drawingEyes ?? eyeTheme.primaryColor
 
         // Eye sits on the front surface of the 3D head sphere at (±17.5, -2.0, +28.0)
         let proj = projectHead3D(x: sign * 17.2, y: -2.0, z: 27.5, yawRad: yawRad, pitchRad: pitchRad)
@@ -1483,7 +1494,7 @@ enum CatRenderer {
         let pupilRect = CGRect(x: px - pupilW * 0.5, y: py - pupilH * 0.5, width: pupilW, height: pupilH)
         // Photo-sampled hazel: #DAB257 outside, a narrow #8D9180 ring by the pupil.
         // Paint inside the existing lid clip and follow the animated pupil position/size.
-        if eyeTheme == .referenceHazel && lookColor(.eyes) == nil {
+        if eyeTheme == .referenceHazel && drawingEyes == nil {
             for i in 0...24 {
                 let t = CGFloat(i) / 24
                 let mix = t * t * (3 - 2 * t)
@@ -2480,7 +2491,7 @@ enum CatRenderer {
             if let note = sp.note {
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.systemFont(ofSize: 12 + p * 2, weight: .bold),
-                    .foregroundColor: eyeTheme.primaryColor
+                    .foregroundColor: (drawingEyes ?? eyeTheme.primaryColor)
                 ]
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
@@ -2489,7 +2500,7 @@ enum CatRenderer {
             } else if sp.isSleepZ {
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.systemFont(ofSize: 11 + p * 3, weight: .bold),
-                    .foregroundColor: eyeTheme.primaryColor
+                    .foregroundColor: (drawingEyes ?? eyeTheme.primaryColor)
                 ]
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
@@ -2499,7 +2510,7 @@ enum CatRenderer {
                 // Tiny glowing chartreuse 4-point star
                 let r: CGFloat = 3.5 + p * 1.5
                 ctx.translateBy(x: sp.position.x, y: sp.position.y)
-                ctx.setFillColor(eyeTheme.primaryColor.cgColor)
+                ctx.setFillColor((drawingEyes ?? eyeTheme.primaryColor).cgColor)
                 let star = CGMutablePath()
                 star.move(to: CGPoint(x: 0, y: -r))
                 star.addQuadCurve(to: CGPoint(x: r, y: 0), control: CGPoint(x: 0.8, y: -0.8))

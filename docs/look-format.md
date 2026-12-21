@@ -40,7 +40,10 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
   orange-and-white cat's white). The Siamese keeps its dark points, and the Shorthair and orange-and-white cats their
   patterns, which are paint.
 - `nose`, `mouth`: the cats have neither by default; setting a color adds a small nose, or an "ω" mouth under it.
-- `whiskers`, `pads` (the pad on the back of a paw), `eyes` (the iris).
+- `whiskers`, `pads` (the pad on the back of a paw).
+- `eyes`: the iris, the closed eyes' lines, and the glow on the keys and the sparkles. Without it, the base cat's own
+  eye color. The six eye colors of the built-in cats (`#C9F240`, `#5EC7FA`, `#FAC238`, `#73EBF5`, `#D9AD55`, `#DAB257`)
+  keep their own glow, and `#DAB257` its two-tone ring. Over Cat Link a friend sees the closest of these six.
 - `outline`: the lines on the legs and paws (and the Siamese's line round its body, unless `bodyOutline` is set). The
   editor calls it "Leg lines".
 - `bodyOutline`: the cats have none by default; setting a color adds a 1.5-unit line round the head and body, the
@@ -162,16 +165,20 @@ Every checker counts the same way, with whole numbers:
 
 ## Adding a look to Whisku
 
+- Every cat in Settings › Cat › Look is a look file, the four built-in cats too. Whisku saves them in the looks folder
+  at its first start (each only its base cat and `eyes`, named in Whisku's language), and again whenever the folder has
+  no looks. Updating from Whisku 1.5 keeps the cat and eye color worn so far.
 - Settings › Cat › **Import…** checks the file, copies it into the looks folder and puts it on the cat. A file with
   errors isn't added; Whisku lists what's wrong.
 - Or save the file straight into the looks folder: it shows up in Settings › Cat › Look the next time Settings opens.
   - Mac: `~/Library/Application Support/Whisku/Looks/`
   - Windows: `%APPDATA%\Whisku\Looks\`
-- **Delete** moves the worn look's file to the Trash (Recycle Bin on Windows); the cat keeps the look's base cat.
-- **Outline**, **Nose** and **Mouth** set `bodyOutline`, `nose` and `mouth` in the worn look's file ("Off" takes the
-  key out). Whisku writes the file back with each top-level key on its own line, and each color and part too; every
-  other key, comments included, stays as it was. On a built-in cat, the first change saves a new look ("My …") with
-  that cat as its base, and puts it on.
+- **Delete** moves the worn look's file to the Trash (Recycle Bin on Windows); the cat then wears another look (one on
+  the same base cat if there is one).
+- The color row (**Eye color**, **Outline**, **Nose**, **Mouth**) sets `eyes`, `bodyOutline`, `nose` and `mouth` in the
+  worn look's file; × takes the key out. Each opens the system color picker with six colors to start from (on the Mac,
+  under the picker; on Windows, the Color dialog's custom colors). Whisku writes the file back with each top-level key
+  on its own line, and each color and part too; every other key, comments included, stays as it was.
 - A friend over Cat Link sees your look's base cat.
 
 ## Checking a file

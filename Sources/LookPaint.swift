@@ -35,12 +35,22 @@ final class LookPaint {
     private(set) var pawPieces: [Piece] = []
     /// The look's colors (fur, nose, mouth, whiskers, outline, pads, eyes), over its base's own (`baseColors`).
     let colors: [LookColorKey: NSColor]
+    /// The look's eye color, if it sets one (else the cat has its base cat's own).
+    let eyes: LookColor?
     /// A base cat's own colors where it has some besides its coat's: Blank is the black cat in white, with gray whiskers,
     /// leg lines and outline. A look's own colors replace them.
     static let baseColors: [LookBase: [LookColorKey: LookColor]] = [
         .blank: [.fur: LookColor(r: 0xFF, g: 0xFF, b: 0xFF, a: 255), .whiskers: LookColor(r: 0x8A, g: 0x8F, b: 0x96, a: 255),
                  .outline: LookColor(r: 0xB4, g: 0xB9, b: 0xBF, a: 255), .bodyOutline: LookColor(r: 0x9A, g: 0xA0, b: 0xA6, a: 255)],
     ]
+
+    /// A look's colors over its base's own and, on the Shorthair or Orange & white, their built-in look's.
+    static func allColors(_ look: Look) -> [LookColorKey: LookColor] {
+        var all = LookCheck.builtinLooks[look.base]?.colors ?? [:]
+        for (key, c) in baseColors[look.base] ?? [:] { all[key] = c }
+        for (key, c) in look.colors { all[key] = c }
+        return all
+    }
 
     private static let builtinPaints: [CatCoatTheme: LookPaint] = {
         var out: [CatCoatTheme: LookPaint] = [:]
@@ -70,12 +80,9 @@ final class LookPaint {
         let builtin = LookCheck.builtinLooks[look.base]
         self.baseCoat = baseCoat
         coat = builtin != nil || baseCoat == .shorthair || baseCoat == .orangeWhite ? .classicBlack : baseCoat
-        var lookColors = builtin?.colors ?? [:]
-        for (key, c) in LookPaint.baseColors[look.base] ?? [:] { lookColors[key] = c }
-        for (key, c) in look.colors { lookColors[key] = c }
-        colors = lookColors.mapValues {
-            NSColor(srgbRed: CGFloat($0.r) / 255, green: CGFloat($0.g) / 255, blue: CGFloat($0.b) / 255, alpha: CGFloat($0.a) / 255)
-        }
+        let lookColors = LookPaint.allColors(look)
+        colors = lookColors.mapValues(\.nsColor)
+        eyes = lookColors[.eyes]
         var allParts = builtin?.parts ?? [:]
         for (part, shapes) in look.parts { allParts[part, default: []] += shapes }
         for (part, shapes) in allParts where !shapes.isEmpty {

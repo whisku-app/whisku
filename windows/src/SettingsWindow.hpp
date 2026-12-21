@@ -26,7 +26,8 @@ inline const wchar_t* tabTitle(int tab) {
 enum Id : int {
     IdTabs = 5000,
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
-    IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEye, IdOutline, IdNose, IdMouth, IdKeyboard, IdSize,
+    IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEyesColor, IdOutlineColor, IdNoseColor, IdMouthColor, IdOutlineOff, IdNoseOff, IdMouthOff,
+    IdKeyboard, IdSize,
     IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoWake, IdDemoCover,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
     IdBreakMinutes, IdBreakPreview,
@@ -66,45 +67,101 @@ inline State& state() { static State s; return s; }
 
 inline int px(int dip) { return MulDiv(dip, (int)state().dpi, 96); }
 
-/// Outline, Nose and Mouth (LookFace on the Mac): the colors they offer. A choice is written into the worn look's file.
-inline std::vector<std::pair<std::wstring, look::Color>> facePresets(look::ColorKey key) {
+/// Settings > Cat's color row (LookPalette on the Mac): eye color, outline, nose and mouth. Each opens the Color dialog
+/// with its six colors as the custom colors (any other color can be picked too); × takes off a color the look's file
+/// sets (not the eyes).
+struct ColorRowItem { int id, offId; look::ColorKey key; };
+constexpr ColorRowItem ColorRow[] = {
+    { IdEyesColor, 0, look::ColorKey::Eyes }, { IdOutlineColor, IdOutlineOff, look::ColorKey::BodyOutline },
+    { IdNoseColor, IdNoseOff, look::ColorKey::Nose }, { IdMouthColor, IdMouthOff, look::ColorKey::Mouth } };
+
+inline const wchar_t* colorLabel(look::ColorKey key) {
+    return key == look::ColorKey::Eyes ? Loc::eyeColor() : key == look::ColorKey::BodyOutline ? Loc::lookOutline()
+         : key == look::ColorKey::Nose ? Loc::lookNose() : Loc::lookMouth();
+}
+
+inline std::vector<look::Color> palette(look::ColorKey key) {
+    if (key == look::ColorKey::Eyes) {
+        std::vector<look::Color> six;
+        for (int t = 0; t < 6; ++t) six.push_back(eyeLookColor((EyeColorTheme)t));
+        return six;
+    }
     if (key == look::ColorKey::BodyOutline)
-        return { { Loc::faceGray(), { 0x9A, 0xA0, 0xA6, 255 } }, { Loc::faceDarkGray(), { 0x5C, 0x5F, 0x66, 255 } },
-                 { Loc::faceLight(), { 0xF4, 0xF1, 0xEA, 255 } }, { Loc::faceBrown(), { 0x6B, 0x44, 0x26, 255 } } };
-    return { { Loc::facePink(), { 0xE8, 0xA0, 0xA8, 255 } }, { Loc::faceRose(), { 0xC9, 0x7C, 0x7C, 255 } },
-             { Loc::faceBrown(), { 0x7A, 0x5A, 0x50, 255 } }, { Loc::faceBlack(), { 0x2A, 0x25, 0x22, 255 } } };
+        return { { 0x9A, 0xA0, 0xA6, 255 }, { 0x5C, 0x5F, 0x66, 255 }, { 0x2A, 0x25, 0x22, 255 },
+                 { 0xF4, 0xF1, 0xEA, 255 }, { 0x6B, 0x44, 0x26, 255 }, { 0xB8, 0x74, 0x3C, 255 } };
+    return { { 0xE8, 0xA0, 0xA8, 255 }, { 0xF4, 0xC6, 0xC6, 255 }, { 0xC9, 0x7C, 0x7C, 255 },
+             { 0x7A, 0x5A, 0x50, 255 }, { 0x4A, 0x33, 0x2C, 255 }, { 0x2A, 0x25, 0x22, 255 } };
 }
 
-struct FaceRow {
-    std::vector<std::wstring> items;
-    std::vector<std::optional<look::Color>> colors;   // none: taken out of the look
-    int index = 0;
-};
-
-/// A row's items: none (the Blank cat's outline: its own gray), the preset colors, and the worn look's own color if
-/// it's none of them.
-inline FaceRow faceRow(AppState& app, look::ColorKey key) {
-    FaceRow r;
-    const look::Look* l = app.lookPaint ? looks::find(looks::selected()) : nullptr;
-    std::optional<look::Color> current;
-    if (l) if (auto it = l->colors.find(key); it != l->colors.end()) current = it->second;
-    r.items.push_back(key == look::ColorKey::BodyOutline && l && l->base == look::Base::Blank ? Loc::faceAsTheCat() : Loc::faceOff());
-    r.colors.push_back(std::nullopt);
-    for (const auto& [name, color] : facePresets(key)) {
-        if (current && current->r == color.r && current->g == color.g && current->b == color.b && current->a == color.a) r.index = (int)r.items.size();
-        r.items.push_back(name);
-        r.colors.push_back(color);
-    }
-    if (current && r.index == 0) {
-        r.index = (int)r.items.size();
-        r.items.push_back(Loc::faceLooksOwn());
-        r.colors.push_back(current);
-    }
-    return r;
+/// What the cat shows for `key`: the worn look's color (over its base's own), or for the eyes its base cat's own eye
+/// color. None: no color.
+inline std::optional<look::Color> shownColor(AppState& app, look::ColorKey key) {
+    if (!app.lookPaint) return key == look::ColorKey::Eyes ? std::optional<look::Color>(eyeLookColor(app.settings.eyeTheme)) : std::nullopt;
+    if (auto c = app.lookPaint->color(key)) return look::Color{ c->GetR(), c->GetG(), c->GetB(), c->GetA() };
+    if (key == look::ColorKey::Eyes) return eyeLookColor(defaultEyeFor(app.lookPaint->baseCoat));
+    return std::nullopt;
 }
 
-constexpr std::pair<int, look::ColorKey> FaceRows[] = {
-    { IdOutline, look::ColorKey::BodyOutline }, { IdNose, look::ColorKey::Nose }, { IdMouth, look::ColorKey::Mouth } };
+/// Whether the worn look's own file sets `key` (then × can take it off).
+inline bool lookSets(look::ColorKey key) {
+    const look::Look* l = looks::find(looks::selected());
+    return l && l->colors.count(key);
+}
+
+/// The Color dialog, opened in full, with `key`'s six as the first custom colors. None if it was cancelled.
+inline std::optional<look::Color> pickColor(HWND owner, look::ColorKey key, std::optional<look::Color> current) {
+    static COLORREF custom[16] = { RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255),
+                                   RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255),
+                                   RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255),
+                                   RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255) };
+    const std::vector<look::Color> six = palette(key);
+    for (size_t i = 0; i < six.size() && i < 16; ++i) custom[i] = RGB(six[i].r, six[i].g, six[i].b);
+    const look::Color start = current ? *current : six[0];
+    CHOOSECOLORW cc{};
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = owner;
+    cc.lpCustColors = custom;
+    cc.rgbResult = RGB(start.r, start.g, start.b);
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT | CC_ANYCOLOR;
+    if (!ChooseColorW(&cc)) return std::nullopt;
+    return look::Color{ GetRValue(cc.rgbResult), GetGValue(cc.rgbResult), GetBValue(cc.rgbResult), 255 };
+}
+
+/// A color square (an owner-drawn button): the color, or for none a dashed white square with a red line.
+inline bool drawColorSquare(AppState& app, const DRAWITEMSTRUCT* d) {
+    const ColorRowItem* item = nullptr;
+    for (const auto& c : ColorRow) if ((int)d->CtlID == c.id) item = &c;
+    if (!item) return false;
+    HDC dc = d->hDC;
+    RECT r = d->rcItem;
+    FillRect(dc, &r, state().background);
+    const int inset = px(2), round = px(6);
+    RECT sq = { r.left + inset, r.top + inset, r.right - inset, r.bottom - inset };
+    const auto color = shownColor(app, item->key);
+    const bool disabled = (d->itemState & ODS_DISABLED) != 0;
+    HBRUSH fill = CreateSolidBrush(color ? RGB(color->r, color->g, color->b) : RGB(255, 255, 255));
+    LOGBRUSH lb = { BS_SOLID, color ? RGB(140, 140, 140) : RGB(150, 150, 150), 0 };
+    HPEN border = ExtCreatePen(PS_GEOMETRIC | (color ? PS_SOLID : PS_DOT), 1, &lb, 0, nullptr);
+    HGDIOBJ oldBrush = SelectObject(dc, fill), oldPen = SelectObject(dc, border);
+    RoundRect(dc, sq.left, sq.top, sq.right, sq.bottom, round, round);
+    if (!color) {
+        HPEN red = CreatePen(PS_SOLID, std::max(1, px(2) * 3 / 4), disabled ? RGB(200, 160, 160) : RGB(221, 51, 51));
+        SelectObject(dc, red);
+        MoveToEx(dc, sq.left + px(4), sq.bottom - px(4), nullptr);
+        LineTo(dc, sq.right - px(4), sq.top + px(4));
+        SelectObject(dc, border);
+        DeleteObject(red);
+    }
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(fill);
+    DeleteObject(border);
+    if (d->itemState & ODS_FOCUS) {
+        RECT f = r;
+        DrawFocusRect(dc, &f);
+    }
+    return true;
+}
 
 /// The things that change which controls a page has; the window is rebuilt when one of them changes.
 inline std::wstring shapeOf(AppState& app) {
@@ -120,10 +177,8 @@ inline std::wstring shapeOf(AppState& app) {
     s += !app.availableUpdateVersion.empty() ? L"update;" : L"";
     s += app.isUpdating ? L"updating;" : L"";
     for (const auto& e : looks::entries()) { s += L"look:"; s += e.file; s += L";"; }   // the Look list
-    for (const auto& [id, key] : FaceRows) {   // Outline, Nose and Mouth: "As the cat" and "This look's own" come and go
-        FaceRow r = faceRow(app, key);
-        s += r.items.front() + L"," + std::to_wstring(r.items.size()) + L";";
-    }
+    for (const auto& c : ColorRow) if (c.offId && lookSets(c.key)) { s += L"off:"; s += std::to_wstring(c.id); s += L";"; }   // the × buttons
+    s += app.lookPaint ? L"worn;" : L"";
     return s;
 }
 
@@ -215,6 +270,30 @@ public:
             x += bw + px(8);
         }
         y_ += px(34);
+    }
+
+    /// Settings > Cat's color row: each item a label, a color square (an owner-drawn button) and, if `off`, a × after it.
+    /// Wraps onto a second line if the row doesn't fit.
+    void colorRow(AppState& app) {
+        const int square = px(26), gap = px(6), after = px(18), h = px(28);
+        int x = left();
+        for (const auto& c : ColorRow) {
+            const std::wstring label = colorLabel(c.key);
+            const bool off = c.offId && lookSets(c.key);
+            const int lw = textWidth(label), xw = px(22);
+            const int w = lw + gap + square + (off ? px(2) + xw : 0);
+            if (x > left() && x + w > left() + width()) { x = left(); y_ += h + px(6); }
+            make(L"STATIC", label, SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, x, y_, lw, h);
+            HWND b = make(L"BUTTON", label, BS_OWNERDRAW | WS_TABSTOP, x + lw + gap, y_ + (h - square) / 2, square, square, c.id);
+            EnableWindow(b, app.lookPaint != nullptr);
+            int next = x + lw + gap + square;
+            if (off) {
+                make(L"BUTTON", L"\u00D7", BS_PUSHBUTTON | BS_FLAT | WS_TABSTOP, next + px(2), y_ + (h - px(22)) / 2, xw, px(22), c.offId);
+                next += px(2) + xw;
+            }
+            x = next + after;
+        }
+        y_ += h + px(6);
     }
 
     /// Grey text that wraps.
@@ -360,34 +439,23 @@ inline void buildGeneral(AppState& app, Builder& b) {
 
 /// The Look list's row: the four coats, then the looks from the looks folder.
 inline int lookChoice(AppState& app) {
-    if (app.lookPaint) {
-        const std::wstring file = looks::selected();
-        const auto& list = looks::entries();
-        for (size_t i = 0; i < list.size(); ++i) if (list[i].file == file) return 4 + (int)i;
-    }
-    return (int)app.settings.coatTheme;
+    const std::wstring file = looks::selected();
+    const auto& list = looks::entries();
+    for (size_t i = 0; i < list.size(); ++i) if (list[i].file == file) return (int)i;
+    return -1;
 }
 
 inline void buildCat(AppState& app, Builder& b) {
     b.group(Loc::catAndKeyboard(), [&] {
-        std::vector<std::wstring> items = {
-            Loc::classicBlackCatOriginal(), Loc::sealPointSiamese(),
-            Loc::americanShorthairSilverTabby(), Loc::orangeWhite() };
+        std::vector<std::wstring> items;   // every cat is a look file, the four built-in cats too
         for (const auto& e : looks::entries()) items.push_back(utf8ToWide(e.name));
         b.choice(Loc::look(), IdCoat, items, lookChoice(app));
         std::vector<HWND> row;
         b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::deleteLook(), IdDeleteLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
         if (row.size() > 1) EnableWindow(row[1], app.lookPaint != nullptr);
-        b.note(Loc::aNewLookComes());
-        b.choice(Loc::eyeColor(), IdEye, {
-            Loc::classicNeonChartreuseOriginal(), Loc::siameseSapphireBlue(),
-            Loc::amberGold(), Loc::iceBlue(), Loc::softAmber(), Loc::paleGoldGreen() },
-            (int)app.settings.eyeTheme);
-        for (const auto& [id, key] : FaceRows) {
-            FaceRow r = faceRow(app, key);
-            b.choice(id == IdOutline ? Loc::lookOutline() : id == IdNose ? Loc::lookNose() : Loc::lookMouth(), id, r.items, r.index);
-        }
-        b.note(Loc::faceNote());
+        b.note(Loc::everyCatIsALook());
+        b.colorRow(app);
+        b.note(Loc::colorRowNote());
         b.choice(Loc::keyboardColors(), IdKeyboard, {
             Loc::classicCreamWarmYellow(), Loc::midnightHackerBlack(),
             Loc::retroCreamGrey() },
@@ -703,8 +771,7 @@ inline void refresh(AppState& app) {
     setCheck(IdClickThrough, app.settings.fullClickThrough);
     setChoice(IdCoat, lookChoice(app));
     enable(IdDeleteLook, app.lookPaint != nullptr);
-    setChoice(IdEye, (int)app.settings.eyeTheme);
-    for (const auto& [id, key] : FaceRows) setChoice(id, faceRow(app, key).index);
+    for (const auto& c : ColorRow) if (HWND sq = GetDlgItem(st.hwnd, c.id)) InvalidateRect(sq, nullptr, FALSE);
     setChoice(IdKeyboard, (int)app.settings.keyboardTheme);
     setChoice(IdSize, sizeIndex(app.settings.scale));
     setCheck(IdKeyBubbles, app.settings.showKeyBadges);
@@ -755,8 +822,7 @@ inline void onCommand(AppState& app, int id, int notification) {
     State& st = state();
     auto checked = [&](int i) { return SendMessageW(GetDlgItem(st.hwnd, i), BM_GETCHECK, 0, 0) == BST_CHECKED; };
     auto chosen = [&](int i) { return (int)SendMessageW(GetDlgItem(st.hwnd, i), CB_GETCURSEL, 0, 0); };
-    bool isChoice = id == IdLanguage || id == IdCoat || id == IdEye || id == IdOutline || id == IdNose || id == IdMouth
-                 || id == IdKeyboard || id == IdSize || id == IdBreakMinutes;
+    bool isChoice = id == IdLanguage || id == IdCoat || id == IdKeyboard || id == IdSize || id == IdBreakMinutes;
     if (isChoice && notification != CBN_SELCHANGE) return;
     if (id == IdNickname) { if (notification == EN_KILLFOCUS) saveNickname(app); return; }
     if (id == IdJoinCode) return;
@@ -789,10 +855,17 @@ inline void onCommand(AppState& app, int id, int notification) {
             app.settings.posY = -99999;
             applyWindowScaleAndPosition(app, false);
             break;
-        case IdCoat: {   // a coat, or a look (a new one comes with its own eye color)
+        case IdCoat: {   // a look (every cat is one)
             int i = chosen(id);
-            if (i >= 0 && i < 4) setCoat(app, (CatCoatTheme)i);
-            else if (i >= 4 && i - 4 < (int)looks::entries().size()) setLook(app, looks::entries()[(size_t)(i - 4)].file);
+            if (i >= 0 && i < (int)looks::entries().size()) setLook(app, looks::entries()[(size_t)i].file);
+            break;
+        }
+        case IdEyesColor: case IdOutlineColor: case IdNoseColor: case IdMouthColor: case IdOutlineOff: case IdNoseOff: case IdMouthOff: {
+            for (const auto& c : ColorRow) {
+                if (id == c.offId) setLookColor(app, st.hwnd, c.key, std::nullopt);
+                if (id != c.id) continue;
+                if (auto picked = pickColor(st.hwnd, c.key, shownColor(app, c.key))) setLookColor(app, st.hwnd, c.key, picked);
+            }
             break;
         }
         case IdImportLook:
@@ -804,18 +877,6 @@ inline void onCommand(AppState& app, int id, int notification) {
         case IdMakeLook:
             ShellExecuteW(nullptr, L"open", L"https://whisku.app/look/", nullptr, nullptr, SW_SHOWNORMAL);
             break;
-        case IdEye:
-            app.settings.eyeTheme = (EyeColorTheme)std::clamp(chosen(id), 0, 5);
-            app.settings.saveToRegistry();
-            app.link.profileChanged();
-            break;
-        case IdOutline: case IdNose: case IdMouth: {   // written into the worn look (a built-in cat gets one of its own)
-            const look::ColorKey key = id == IdOutline ? look::ColorKey::BodyOutline : id == IdNose ? look::ColorKey::Nose : look::ColorKey::Mouth;
-            FaceRow r = faceRow(app, key);
-            int i = chosen(id);
-            if (i >= 0 && i < (int)r.colors.size() && i != r.index) setFaceColor(app, key, r.colors[(size_t)i]);
-            break;
-        }
         case IdKeyboard:
             app.settings.keyboardTheme = (KeyboardTheme)std::clamp(chosen(id), 0, 2);
             app.settings.saveToRegistry();
@@ -1054,6 +1115,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
+        case WM_DRAWITEM:
+            if (app && drawColorSquare(*app, reinterpret_cast<const DRAWITEMSTRUCT*>(lParam))) return TRUE;
+            break;
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN: {
             HDC dc = (HDC)wParam;

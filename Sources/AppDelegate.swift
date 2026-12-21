@@ -529,62 +529,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catLink.applyScale(scale)
     }
 
-    /// Picking a coat also picks its own eye color (which can still be changed afterwards).
-    func setCoat(_ coat: CatCoatTheme) {
-        LookLibrary.shared.selected = nil
-        CatRenderer.activeLook = nil
-        CatSettings.shared.coatTheme = coat
-        CatSettings.shared.eyeTheme = coat.defaultEye   // still freely changeable afterwards
-        catLink.profileChanged()
-    }
-
     // MARK: Looks
 
-    /// Puts on the look in `file` (from the looks folder). The coat setting becomes the look's base cat, which is
-    /// what a friend sees over Cat Link; the eye color starts as that cat's own, as with a coat.
+    /// Every cat is a look file (the four built-in cats too). Puts on the look in `file`: the coat setting becomes the
+    /// look's base cat, and the eye color setting the closest of the six to the look's (what Cat Link sends).
     func setLook(_ file: String) {
+        guard LookLibrary.shared.look(file) != nil else { return }
+        LookColorPanel.shared.close()   // a color still being picked goes into the look it was picked for
         guard let look = LookLibrary.shared.look(file) else { return }
-        let paint = LookPaint(look)
         LookLibrary.shared.selected = file
-        CatRenderer.activeLook = paint
-        CatSettings.shared.coatTheme = paint.baseCoat   // the Shorthair, not the black cat its look is drawn on
-        CatSettings.shared.eyeTheme = paint.baseCoat.defaultEye
-        catLink.profileChanged()
+        wear(look, notifyFriend: true)
     }
 
-    /// Settings › Cat's Outline, Nose and Mouth: `color` (nil: none) is written into the worn look's file. On a built-in
-    /// cat, the first color makes it a look of its own ("My …", that cat as its base), which it then wears. The eye color
-    /// and the coat setting stay as they are.
-    func setFaceColor(_ key: LookColorKey, _ color: LookColor?) {
+    private func wear(_ look: Look, notifyFriend: Bool) {
+        let paint = LookPaint(look)
+        CatRenderer.activeLook = paint
+        let settings = CatSettings.shared
+        let eye = paint.eyes.map(EyeColorTheme.nearest) ?? paint.baseCoat.defaultEye
+        guard settings.coatTheme != paint.baseCoat || settings.eyeTheme != eye else { return }
+        settings.coatTheme = paint.baseCoat   // the Shorthair, not the black cat its look is drawn on
+        settings.eyeTheme = eye
+        if notifyFriend { catLink.profileChanged() }
+    }
+
+    /// Settings › Cat's color row: `color` (nil: taken off) is written into the worn look's file. If it can't be, the
+    /// cat goes back to the file as it is and Whisku says so.
+    func setLookColor(_ key: LookColorKey, _ color: LookColor?) {
         let library = LookLibrary.shared
-        if let file = library.selected, let look = library.look(file) {
-            guard look.colors[key] != color, library.setColor(key, color, in: file) else { return }
-        } else {
-            guard let color else { return }
-            let coat = CatSettings.shared.coatTheme
-            let base: LookBase = coat == .siamese ? .siamese : coat == .shorthair ? .shorthair : coat == .orangeWhite ? .orangeWhite : .black
-            let short = coat.displayName.replacingOccurrences(of: #"\s*[(（].*[)）]\s*$"#, with: "", options: .regularExpression)
-            guard let file = library.createOwn(base: base, name: String(Loc.myLookName(short).prefix(40)), colors: [(key, color)]) else { return }
-            library.selected = file
+        guard let file = library.selected, let look = library.look(file) else { return }
+        if look.colors[key] != color && !library.setColor(key, color, in: file) {
+            applySelectedLook(notifyFriend: true)
+            SettingsWindow.shared.looksChanged()
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = Loc.cantSaveLook
+            alert.informativeText = Loc.cantSaveLookDetail
+            alert.addButton(withTitle: Loc.ok)
+            if let window = SettingsWindow.shared.visibleWindow { alert.beginSheetModal(for: window) } else { alert.runModal() }
+            return
         }
-        applySelectedLook()
+        applySelectedLook(notifyFriend: true)
         SettingsWindow.shared.looksChanged()
     }
 
-    /// At launch, and each time Settings opens (after the folder is read again): wear the chosen look as its file is
-    /// now (an AI agent may have changed it), or forget it if the file is gone or no longer valid (the cat then keeps
-    /// the look's base cat, which the coat setting already holds).
-    /// `notifyFriend`: tell Cat Link if the base cat changed (from Settings; at launch Cat Link sends it when it starts).
+    /// While a color is being picked in the Colors panel: the cat shows it at once, and the file is written when the
+    /// picking stops (setLookColor).
+    func previewLookColor(_ key: LookColorKey, _ color: LookColor) {
+        guard let file = LookLibrary.shared.selected, var look = LookLibrary.shared.look(file) else { return }
+        look.colors[key] = color
+        CatRenderer.activeLook = LookPaint(look)
+    }
+
+    /// At launch, and each time Settings opens (after the folder is read again): wear the chosen look as its file is now
+    /// (an AI agent may have changed it), or another if it's gone or no longer valid (LookLibrary.preferred). The four
+    /// built-in cats are saved as looks at the first start (an update from 1.5 keeps the cat and eye color worn so far),
+    /// and again whenever the folder has no looks.
+    /// `notifyFriend`: tell Cat Link if the base cat or eye color changed (from Settings; at launch Cat Link sends them
+    /// when it starts).
     func applySelectedLook(notifyFriend: Bool = false) {
-        let library = LookLibrary.shared
+        let library = LookLibrary.shared, settings = CatSettings.shared
+        let worn = library.selected.flatMap { library.look($0) } != nil
+        if !library.builtinsMade || library.entries.isEmpty {
+            let keep: CatCoatTheme? = !library.builtinsMade && !worn ? settings.coatTheme : nil
+            let eye = settings.eyeTheme
+            library.makeBuiltinLooks { $0 == keep ? eye : $0.defaultEye }
+        }
+        if library.selected.flatMap({ library.look($0) }) == nil { library.selected = library.preferred(for: settings.coatTheme) }
         if let file = library.selected, let look = library.look(file) {
-            let paint = LookPaint(look)
-            CatRenderer.activeLook = paint
-            if CatSettings.shared.coatTheme != paint.baseCoat {
-                CatSettings.shared.coatTheme = paint.baseCoat
-                if notifyFriend { catLink.profileChanged() }
-            }
-        } else {
+            wear(look, notifyFriend: notifyFriend)
+        } else {   // nothing to wear (the folder can't be written): the coat setting's cat
             library.selected = nil
             CatRenderer.activeLook = nil
         }
@@ -623,7 +636,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }
 
-    /// Settings › Cat › Delete: after asking, moves the worn look's file to the Trash; the cat keeps its base cat.
+    /// Settings › Cat › Delete: after asking, moves the worn look's file to the Trash; the cat then wears another.
     func deleteLook(_ file: String, from window: NSWindow?) {
         guard let entry = LookLibrary.shared.entries.first(where: { $0.file == file }) else { return }
         let alert = NSAlert()
@@ -633,9 +646,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.addButton(withTitle: Loc.cancel)
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
+            LookColorPanel.shared.close()
             LookLibrary.shared.delete(file)
-            // The cat keeps the look's base cat (already the coat setting) and its eye color.
-            if LookLibrary.shared.selected == nil { CatRenderer.activeLook = nil }
+            self.applySelectedLook(notifyFriend: true)   // another look (the four built-in cats come back if none is left)
             SettingsWindow.shared.looksChanged()
         }
         if let window { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
@@ -643,11 +656,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func setKeyboardTheme(_ theme: KeyboardTheme) {
         CatSettings.shared.keyboardTheme = theme
-        catLink.profileChanged()
-    }
-
-    func setEyeTheme(_ theme: EyeColorTheme) {
-        CatSettings.shared.eyeTheme = theme
         catLink.profileChanged()
     }
 
