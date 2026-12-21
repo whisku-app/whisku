@@ -587,7 +587,8 @@ public:
                 auto path = makePath(piece, rings);
                 paint(g, piece, *path);
                 // Over a whole-head fill, an opaque fill also gets a thin edge in its own color: where it meets the head's
-                // edge, its soft edge would let the fill under it show through as a hairline (as on the Mac).
+                // edge, its soft edge would let the fill under it show through as a hairline (as on the website; the Mac's
+                // clipped layer leaves none).
                 if (whole && piece.color.GetA() == 255) {
                     Gdiplus::Pen edge(piece.color, 0.6f);
                     edge.SetLineJoin(Gdiplus::LineJoinRound);

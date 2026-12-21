@@ -9,6 +9,7 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include "CatPhysics.hpp"
@@ -1514,17 +1515,6 @@ private:
     /// 2026-12-20.)
     static constexpr ArmFades sittingArmFades{ { 0.0f, 0.40f, true }, 0.05f, 0.52f };
     static constexpr ArmFades movingArmFades{ { 0.0f, 0.20f, false }, 0.16f, 0.49f };
-    /// How far a fade has come at share t of the arm (0–1), as the gradients draw it.
-    static float fadeAt(const ArmFade& a, float t) {
-        auto ramp = [](float t, float t0, float a0, float t1, float a1) { return t1 > t0 ? a0 + (a1 - a0) * (t - t0) / (t1 - t0) : a1; };
-        if (t <= a.start) return 0.0f;
-        if (t >= a.end) return 1.0f;
-        if (a.soft) {
-            const float mid = a.start + (a.end - a.start) * (0.37f / 0.65f);
-            return t < mid ? ramp(t, a.start, 0.0f, mid, 230.0f / 255.0f) : ramp(t, mid, 230.0f / 255.0f, a.end, 1.0f);
-        }
-        return ramp(t, a.start, 0.0f, a.end, 1.0f);
-    }
     /// The chest's color behind the arms: the Siamese body's latte, the others' fur.
     static Gdiplus::Color chestColor(CatCoatTheme c) {
         if (c == CatCoatTheme::Siamese) return siameseLatte();
@@ -1580,10 +1570,30 @@ private:
         }
     }
 
+    /// An arm layer's fade: how far it has come at share t of the arm, as the gradients draw it (0 up to `start`, a soft
+    /// fade `midAlpha` at `mid`, 1 from `end`).
+    struct LayerFade {
+        float start, end, mid, midAlpha;
+        bool soft;
+        float operator()(float t) const {
+            if (t <= start) return 0.0f;
+            if (t >= end) return 1.0f;
+            if (soft) return t < mid ? midAlpha * (t - start) / (mid - start) : midAlpha + (1.0f - midAlpha) * (t - mid) / (end - mid);
+            return (t - start) / (end - start);
+        }
+    };
+    /// The fade an arm's layer gets (see ArmLayer): the chest fade; the Siamese's mocha fade.
+    static LayerFade armLayerFade(CatCoatTheme coat, const ArmFades& f) {
+        if (coat == CatCoatTheme::Siamese) return { f.siameseStart, f.siameseEnd, 0.0f, 0.0f, false };
+        const ArmFade& c = f.chest;
+        return { c.start, c.end, c.start + (c.end - c.start) * (0.37f / 0.65f), 230.0f / 255.0f, c.soft };
+    }
+
     /// An arm with a look's paint on it: one layer, as on the Mac and the website. The arm's own colors (solid), its paw
     /// and its paint are drawn on a picture of their own, then faded in from the chest together and laid on, so the
     /// paint fades in like the arm: the chest fade; the Siamese its mocha fade, over its latte chest drawn first. GDI+
-    /// has no layers, so the fade is put on the picture's pixels (each one's alpha times the fade at its middle).
+    /// has no layers, so the fade is put on the picture's pixels (each one's alpha times the fade at its middle), like
+    /// the keyboard's saved pictures (drawOnto, paste).
     class ArmLayer {
     public:
         /// `box`: the arm and its paw (cat units); the picture is only that big.
@@ -1598,28 +1608,23 @@ private:
             x_ = (int)std::floor(x0) - 2; y_ = (int)std::floor(y0) - 2;
             w_ = (int)std::ceil(x1) + 2 - x_; h_ = (int)std::ceil(y1) + 2 - y_;
             if (w_ <= 0 || h_ <= 0 || w_ > 2048 || h_ > 2048) return;   // then it's drawn straight on, without the fade
-            if (!picture || (int)picture->GetWidth() < w_ || (int)picture->GetHeight() < h_) {
-                const int pw = std::max(w_, picture ? (int)picture->GetWidth() : 0), ph = std::max(h_, picture ? (int)picture->GetHeight() : 0);
-                delete picture;
-                picture = new Bitmap(pw, ph, PixelFormat32bppPARGB);
-            }
-            inner_ = std::make_unique<Graphics>(picture);
-            inner_->SetCompositingMode(CompositingModeSourceCopy);
-            SolidBrush clear(Color(0, 0, 0, 0));
-            inner_->FillRectangle(&clear, 0, 0, w_, h_);
-            inner_->SetCompositingMode(CompositingModeSourceOver);
-            inner_->SetClip(Rect(0, 0, w_, h_));
+            pixels().assign((size_t)w_ * h_ * 4, 0);   // the arms take turns with the same memory
+            bitmap_ = std::make_unique<Bitmap>(w_, h_, w_ * 4, PixelFormat32bppPARGB, pixels().data());
+            inner_ = std::make_unique<Graphics>(bitmap_.get());
             inner_->SetSmoothingMode(target.GetSmoothingMode());
             inner_->SetPixelOffsetMode(target.GetPixelOffsetMode());
+            inner_->SetCompositingQuality(target.GetCompositingQuality());
             m.Translate((REAL)-x_, (REAL)-y_, MatrixOrderAppend);
             inner_->SetTransform(&m);
         }
         Gdiplus::Graphics& graphics() { return inner_ ? *inner_ : target_; }
-        /// Fades the picture in along `from` → `to` (`alpha(t)`: how far at share t of the way) and lays it on.
-        template <typename Alpha> void end(Pt from, Pt to, Alpha alpha) {
+        /// Fades the picture in along `from` → `to` (`fade(t)`: how far at share t of the way) and lays it on.
+        template <typename Fade> void end(Pt from, Pt to, const Fade& fade) {
             using namespace Gdiplus;
             if (!inner_) return;
+            inner_->Flush(FlushIntentionSync);
             inner_.reset();
+            bitmap_.reset();
             // t at a pixel's middle: the point back in cat units, along the fade line. It's linear in the pixel.
             Matrix m;
             target_.GetTransform(&m);
@@ -1630,43 +1635,48 @@ private:
             const float dx = to.x - from.x, dy = to.y - from.y, ll = std::max(1e-6f, dx * dx + dy * dy);
             auto share = [&](const PointF& p) { return ((p.X - from.x) * dx + (p.Y - from.y) * dy) / ll; };
             const float t0 = share(q[0]), ti = share(q[1]) - t0, tj = share(q[2]) - t0;
-            Rect r(0, 0, w_, h_);
-            BitmapData bits;
-            if (picture->LockBits(&r, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bits) != Ok) return;
+            BYTE* data = pixels().data();
             for (int j = 0; j < h_; ++j) {
-                BYTE* row = (BYTE*)bits.Scan0 + (ptrdiff_t)j * bits.Stride;
-                for (int i = 0; i < w_; ++i) {
+                BYTE* row = data + (size_t)j * w_ * 4;
+                const float rt = t0 + tj * j;
+                // Only the band between the fade's ends needs each pixel's fade: before it every pixel goes, past it
+                // every pixel stays as it is (most of the arm).
+                int zeroLo = 0, zeroHi = 0, bandLo = 0, bandHi = 0;
+                if (std::fabs(ti) < 1e-9f) {
+                    if (rt <= fade.start) zeroHi = w_;
+                    else if (rt < fade.end) bandHi = w_;
+                } else {
+                    const float iStart = (fade.start - rt) / ti, iEnd = (fade.end - rt) / ti;   // where t is start, end
+                    auto clampI = [&](float v) { return (int)std::clamp(v, 0.0f, (float)w_); };
+                    if (ti > 0) { zeroHi = clampI(std::floor(iStart)); bandLo = zeroHi; bandHi = clampI(std::ceil(iEnd) + 1); }
+                    else { bandLo = clampI(std::floor(iEnd)); bandHi = clampI(std::ceil(iStart) + 1); zeroLo = bandHi; zeroHi = w_; }
+                }
+                if (zeroHi > zeroLo) std::memset(row + zeroLo * 4, 0, (size_t)(zeroHi - zeroLo) * 4);
+                for (int i = bandLo; i < bandHi; ++i) {
                     BYTE* px = row + i * 4;
                     if (px[3] == 0) continue;
-                    const float a = alpha(t0 + ti * i + tj * j);
+                    const float a = fade(rt + ti * i);
                     if (a >= 1.0f) continue;
                     const int k = (int)(std::max(0.0f, a) * 256.0f + 0.5f);   // premultiplied: every channel scales
-                    for (int c = 0; c < 4; ++c) px[c] = (BYTE)((px[c] * k) >> 8);
+                    for (int ch = 0; ch < 4; ++ch) px[ch] = (BYTE)((px[ch] * k) >> 8);
                 }
             }
-            picture->UnlockBits(&bits);
+            // Pasted pixel for pixel, as paste() does.
             GraphicsState st = target_.Save();
             target_.ResetTransform();
             target_.SetInterpolationMode(InterpolationModeNearestNeighbor);
-            target_.DrawImage(picture, Rect(x_, y_, w_, h_), 0, 0, w_, h_, UnitPixel);
+            target_.SetPixelOffsetMode(PixelOffsetModeHalf);
+            Bitmap picture(w_, h_, w_ * 4, PixelFormat32bppPARGB, data);
+            target_.DrawImage(&picture, Rect(x_, y_, w_, h_), 0, 0, w_, h_, UnitPixel);
             target_.Restore(st);
         }
     private:
         Gdiplus::Graphics& target_;
+        std::unique_ptr<Gdiplus::Bitmap> bitmap_;
         std::unique_ptr<Gdiplus::Graphics> inner_;
         int x_ = 0, y_ = 0, w_ = 0, h_ = 0;
-        /// Kept and grown as needed; never freed, as it would otherwise be freed after GDI+ shuts down.
-        static inline Gdiplus::Bitmap* picture = nullptr;
+        static std::vector<BYTE>& pixels() { static std::vector<BYTE> p; return p; }
     };
-    /// The fade an arm's layer gets (see ArmLayer).
-    static std::function<float(float)> armLayerFade(CatCoatTheme coat, const ArmFades& f) {
-        if (coat == CatCoatTheme::Siamese) {
-            const float a = f.siameseStart, b = f.siameseEnd;
-            return [a, b](float t) { return t <= a ? 0.0f : t >= b ? 1.0f : (t - a) / (b - a); };
-        }
-        const ArmFade chest = f.chest;
-        return [chest](float t) { return fadeAt(chest, t); };
-    }
 
     static void drawIdleFrontLeg(Gdiplus::Graphics& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {
         using namespace Gdiplus;

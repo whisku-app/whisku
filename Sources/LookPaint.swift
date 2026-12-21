@@ -325,12 +325,6 @@ final class LookPaint {
                     if seen.count >= 2 { path.addLines(between: seen.map(place)); path.closeSubpath() }
                 }
                 paint(piece, path: path, in: ctx)
-                // Over a whole-head fill, an opaque fill also gets a thin edge in its own color: where it meets the head's
-                // edge, its soft edge would let the fill under it show through as a hairline (the group is cut once).
-                if whole && piece.color.alpha >= 1 {
-                    ctx.addPath(path); ctx.setStrokeColor(piece.color); ctx.setLineWidth(0.6); ctx.setLineJoin(.round)
-                    ctx.strokePath()
-                }
                 continue
             }
             // A line cut where it goes out of sight or off the map ends flat there; its own ends stay round.
