@@ -101,6 +101,52 @@ final class LookLibrary {
         }
     }
 
+    /// Settings › Cat's Outline, Nose and Mouth: `key` set to `color` (nil: taken out) in a look's file, everything else
+    /// in it kept. The new file must still be a valid look. False if it couldn't be written.
+    @discardableResult
+    func setColor(_ key: LookColorKey, _ color: LookColor?, in file: String) -> Bool {
+        let url = folder.appendingPathComponent(file)
+        guard let bytes = LookCheck.readBytes(path: url.path).bytes, case .success(var members) = LookJSON.parse(bytes) else { return false }
+        var colors: [(key: String, value: LookJSON.Value)] = []
+        let at = members.firstIndex { $0.key == "colors" }
+        if let at, case .object(let own) = members[at].value { colors = own }
+        colors.removeAll { $0.key == key.rawValue }
+        if let color { colors.append((key: key.rawValue, value: .string(color.hex))) }
+        if let at {
+            if colors.isEmpty { members.remove(at: at) } else { members[at].value = .object(colors) }
+        } else if !colors.isEmpty {
+            let afterBase = members.firstIndex { $0.key == "base" }.map { $0 + 1 } ?? members.count
+            members.insert((key: "colors", value: .object(colors)), at: afterBase)
+        }
+        let data = Data(LookJSON.write(members).utf8)
+        guard LookCheck.check(Array(data)).look != nil, (try? data.write(to: url, options: .atomic)) != nil else { return false }
+        reload()
+        return true
+    }
+
+    /// A built-in cat's own look, for Settings › Cat's Outline, Nose and Mouth: `base` with `colors`, saved in the
+    /// folder under `name` (" 2", " 3"… if the file name is taken). Its file, or nil if it couldn't be written.
+    func createOwn(base: LookBase, name: String, colors: [(LookColorKey, LookColor)]) -> String? {
+        var members: [(key: String, value: LookJSON.Value)] = [
+            (key: "whiskuLook", value: .number(1)), (key: "name", value: .string(name)), (key: "base", value: .string(base.rawValue))]
+        if !colors.isEmpty { members.append((key: "colors", value: .object(colors.map { (key: $0.0.rawValue, value: .string($0.1.hex)) }))) }
+        let data = Data(LookJSON.write(members).utf8)
+        guard LookCheck.check(Array(data)).look != nil else { return nil }
+        let fm = FileManager.default
+        var stem = name.components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)).joined()
+            .trimmingCharacters(in: .whitespaces)
+        if stem.isEmpty || stem.hasPrefix(".") { stem = "Look" }
+        var file = stem + ".whiskulook"
+        var n = 2
+        while fm.fileExists(atPath: folder.appendingPathComponent(file).path) { file = "\(stem) \(n).whiskulook"; n += 1 }
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: folder.appendingPathComponent(file), options: .atomic)
+        } catch { return nil }
+        reload()
+        return file
+    }
+
     /// Moves a look's file to the Trash.
     func delete(_ file: String) {
         try? FileManager.default.trashItem(at: folder.appendingPathComponent(file), resultingItemURL: nil)
@@ -151,8 +197,67 @@ final class LookLibrary {
         library.reload()
         expect(library.entries.count == 3, "broken files and other files in the folder aren't listed")
 
+        // Settings › Cat's Outline, Nose and Mouth write into the look's file and keep everything else in it.
+        func json(_ file: String) -> [(key: String, value: LookJSON.Value)] {
+            guard let b = fm.contents(atPath: dir.appendingPathComponent(file).path), case .success(let m) = LookJSON.parse(Array(b)) else { return [] }
+            return m
+        }
+        func rest(_ file: String) -> String { LookJSON.compact(.object(json(file).filter { $0.key != "colors" })) }
+        func colors(_ file: String, without key: String) -> String {
+            guard let c = json(file).first(where: { $0.key == "colors" })?.value, case .object(let m) = c else { return "" }
+            return LookJSON.compact(.object(m.filter { $0.key != key }))
+        }
+        func color(_ hex: UInt32) -> LookColor {
+            LookColor(r: UInt8(hex >> 24 & 255), g: UInt8(hex >> 16 & 255), b: UInt8(hex >> 8 & 255), a: UInt8(hex & 255))
+        }
+        let mochi = "ok-mochi.whiskulook", everything = "ok-mochi 2.whiskulook", plain = "ok-minimal.whiskulook"
+        let mochiBefore = LookJSON.compact(.object(json(mochi))), mochiRest = rest(mochi), mochiColors = colors(mochi, without: "mouth")
+        let rose = color(0xC97C7CFF)
+        expect(library.setColor(.mouth, rose, in: mochi) && library.look(mochi)?.colors[.mouth] == rose && rest(mochi) == mochiRest
+               && colors(mochi, without: "mouth") == mochiColors && library.entries.count == 3, "a color set in a look's file keeps the rest of it")
+        expect(library.setColor(.mouth, nil, in: mochi) && library.look(mochi)?.colors[.mouth] == nil
+               && LookJSON.compact(.object(json(mochi))) == mochiBefore, "taking the color out again gives back the same look")
+        let everythingRest = rest(everything), everythingColors = colors(everything, without: "nose")
+        expect(library.setColor(.nose, color(0x2A252280), in: everything) && library.look(everything)?.colors[.nose] == color(0x2A252280)
+               && rest(everything) == everythingRest && colors(everything, without: "nose") == everythingColors && everythingColors.contains("_note"),
+               "comments, unknown keys and see-through colors stay")
+        _ = library.setColor(.bodyOutline, color(0x9AA0A6FF), in: plain)
+        let written = fm.contents(atPath: dir.appendingPathComponent(plain).path).map { String(decoding: $0, as: UTF8.self) }
+        expect(written == "{\n  \"whiskuLook\": 1,\n  \"name\": \"Plain\",\n  \"base\": \"siamese\",\n  \"colors\": {\n    \"bodyOutline\": \"#9AA0A6\"\n  }\n}\n",
+               "new colors go after the base, one member per line")
+        expect(library.setColor(.bodyOutline, nil, in: plain) && json(plain).map(\.key) == ["whiskuLook", "name", "base"],
+               "the colors are taken out when the last one goes")
+        try? fm.copyItem(at: fixtures.appendingPathComponent("ok-numbers.whiskulook"), to: dir.appendingPathComponent("numbers.whiskulook"))
+        let numbersRest = rest("numbers.whiskulook")
+        expect(library.setColor(.nose, rose, in: "numbers.whiskulook") && library.look("numbers.whiskulook") != nil && rest("numbers.whiskulook") == numbersRest,
+               "numbers are written back as the same numbers")
+        expect(!library.setColor(.nose, rose, in: "missing.whiskulook"), "a missing file isn't written")
+        let own = library.createOwn(base: .shorthair, name: "My Shorthair", colors: [(.bodyOutline, color(0x5C5F66FF))])
+        let made = own.flatMap { library.look($0) }
+        expect(own == "My Shorthair.whiskulook" && made?.name == "My Shorthair" && made?.base == .shorthair
+               && made?.colors == [.bodyOutline: color(0x5C5F66FF)], "a built-in cat's own look is saved under its name")
+        expect(library.createOwn(base: .shorthair, name: "My Shorthair", colors: [(.nose, rose)]) == "My Shorthair 2.whiskulook"
+               && library.createOwn(base: .black, name: "A/B: c", colors: [(.mouth, rose)]) == "AB c.whiskulook" && library.entries.count == 7,
+               "a taken name gets \" 2\", and the file name is made safe")
+
         try? fm.removeItem(at: scratch)
         print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
+    }
+}
+
+/// Settings › Cat's Outline, Nose and Mouth: the colors they offer. A choice is written into the worn look's file
+/// (AppDelegate.setFaceColor). The same colors as windows/src/SettingsWindow.hpp.
+enum LookFace {
+    static let keys: [LookColorKey] = [.bodyOutline, .nose, .mouth]
+    static func label(_ key: LookColorKey) -> String {
+        key == .bodyOutline ? Loc.lookOutline : key == .nose ? Loc.lookNose : Loc.lookMouth
+    }
+    static func presets(_ key: LookColorKey) -> [(name: String, color: LookColor)] {
+        func c(_ hex: Int) -> LookColor { LookColor(r: UInt8(hex >> 16 & 255), g: UInt8(hex >> 8 & 255), b: UInt8(hex & 255), a: 255) }
+        if key == .bodyOutline {
+            return [(Loc.faceGray, c(0x9AA0A6)), (Loc.faceDarkGray, c(0x5C5F66)), (Loc.faceLight, c(0xF4F1EA)), (Loc.faceBrown, c(0x6B4426))]
+        }
+        return [(Loc.facePink, c(0xE8A0A8)), (Loc.faceRose, c(0xC97C7C)), (Loc.faceBrown, c(0x7A5A50)), (Loc.faceBlack, c(0x2A2522))]
     }
 }

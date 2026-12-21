@@ -636,6 +636,23 @@ private struct CatTab: View {
         case .look(let file): model.app?.setLook(file)
         }
     }
+    /// The worn look's own color for `key` (nil: none, or a built-in cat with no look).
+    private func faceColor(_ key: LookColorKey) -> LookColor? {
+        guard case .look(let file) = currentLook else { return nil }
+        return library.look(file)?.colors[key]
+    }
+    /// Outline, Nose or Mouth: none (the Blank cat's outline: its own gray), the preset colors, and the look's own color
+    /// if it's none of them.
+    private func faceRow(_ key: LookColorKey) -> some View {
+        let presets = LookFace.presets(key), current = faceColor(key)
+        var blankOutline = false
+        if key == .bodyOutline, case .look(let file) = currentLook, library.look(file)?.base == .blank { blankOutline = true }
+        return Picker(LookFace.label(key), selection: model.binding({ faceColor(key) }, { model.app?.setFaceColor(key, $0) })) {
+            Text(blankOutline ? Loc.faceAsTheCat : Loc.faceOff).tag(LookColor?.none)
+            ForEach(presets.indices, id: \.self) { i in Text(presets[i].name).tag(LookColor?.some(presets[i].color)) }
+            if let current, !presets.contains(where: { $0.color == current }) { Text(Loc.faceLooksOwn).tag(LookColor?.some(current)) }
+        }
+    }
     static var sizes: [(String, CGFloat)] {
         [(Loc.sizeMini, 0.65), (Loc.sizeSmall, 0.85), (Loc.sizeStandard, 1.0), (Loc.sizeLarge, 1.25), (Loc.sizeExtraLarge, 1.5)]
     }
@@ -663,6 +680,8 @@ private struct CatTab: View {
                 Picker(Loc.eyeColor, selection: model.binding({ model.settings.eyeTheme }, { model.app?.setEyeTheme($0) })) {
                     ForEach(EyeColorTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
+                ForEach(LookFace.keys, id: \.self) { key in faceRow(key) }
+                Note(Loc.faceNote)
                 Picker(Loc.keyboardColors, selection: model.binding({ model.settings.keyboardTheme }, { model.app?.setKeyboardTheme($0) })) {
                     ForEach(KeyboardTheme.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }

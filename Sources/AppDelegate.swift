@@ -552,6 +552,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catLink.profileChanged()
     }
 
+    /// Settings › Cat's Outline, Nose and Mouth: `color` (nil: none) is written into the worn look's file. On a built-in
+    /// cat, the first color makes it a look of its own ("My …", that cat as its base), which it then wears. The eye color
+    /// and the coat setting stay as they are.
+    func setFaceColor(_ key: LookColorKey, _ color: LookColor?) {
+        let library = LookLibrary.shared
+        if let file = library.selected, let look = library.look(file) {
+            guard look.colors[key] != color, library.setColor(key, color, in: file) else { return }
+        } else {
+            guard let color else { return }
+            let coat = CatSettings.shared.coatTheme
+            let base: LookBase = coat == .siamese ? .siamese : coat == .shorthair ? .shorthair : coat == .orangeWhite ? .orangeWhite : .black
+            let short = coat.displayName.replacingOccurrences(of: #"\s*[(（].*[)）]\s*$"#, with: "", options: .regularExpression)
+            guard let file = library.createOwn(base: base, name: String(Loc.myLookName(short).prefix(40)), colors: [(key, color)]) else { return }
+            library.selected = file
+        }
+        applySelectedLook()
+        SettingsWindow.shared.looksChanged()
+    }
+
     /// At launch, and each time Settings opens (after the folder is read again): wear the chosen look as its file is
     /// now (an AI agent may have changed it), or forget it if the file is gone or no longer valid (the cat then keeps
     /// the look's base cat, which the coat setting already holds).

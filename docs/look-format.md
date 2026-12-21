@@ -168,6 +168,10 @@ Every checker counts the same way, with whole numbers:
   - Mac: `~/Library/Application Support/Whisku/Looks/`
   - Windows: `%APPDATA%\Whisku\Looks\`
 - **Delete** moves the worn look's file to the Trash (Recycle Bin on Windows); the cat keeps the look's base cat.
+- **Outline**, **Nose** and **Mouth** set `bodyOutline`, `nose` and `mouth` in the worn look's file ("Off" takes the
+  key out). Whisku writes the file back with each top-level key on its own line, and each color and part too; every
+  other key, comments included, stays as it was. On a built-in cat, the first change saves a new look ("My …") with
+  that cat as its base, and puts it on.
 - A friend over Cat Link sees your look's base cat.
 
 ## Checking a file

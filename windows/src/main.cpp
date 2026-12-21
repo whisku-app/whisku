@@ -1762,6 +1762,93 @@ inline std::wstring importFile(const std::wstring& path, std::vector<look::Probl
     return name;
 }
 
+/// Writes a file in the looks folder through a temporary file, so a failed write never leaves half a look.
+inline bool writeFile(const std::wstring& name, const std::string& bytes) {
+    const std::wstring dir = folder();
+    if (dir.empty()) return false;
+    CreateDirectoryW(dir.substr(0, dir.size() - 6).c_str(), nullptr);   // ...\Whisku
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const std::wstring target = dir + L"\\" + name, temp = target + L".tmp";
+    HANDLE f = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    BOOL ok = WriteFile(f, bytes.data(), (DWORD)bytes.size(), &written, nullptr);
+    CloseHandle(f);
+    if (!ok || written != bytes.size() || !MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(temp.c_str());
+        return false;
+    }
+    return true;
+}
+
+inline look::Value jsonString(const std::string& s) { look::Value v; v.type = look::Value::String; v.str = s; return v; }
+
+/// Settings > Cat > Outline, Nose and Mouth: `key` set to `color` (none: taken out) in a look's file, everything else
+/// in it kept. The new file must still be a valid look. False if it couldn't be written.
+inline bool setColor(look::ColorKey key, const std::optional<look::Color>& color, const std::wstring& file) {
+    uint64_t size = 0;
+    auto bytes = readSmallFile(folder() + L"\\" + file, look::MaxFileBytes, size);
+    look::Value root;
+    look::Failure failure;
+    if (!bytes || !look::Reader(*bytes).parse(root, failure)) return false;
+    const std::string name = look::colorKeyName(key);
+    look::Value colors;
+    colors.type = look::Value::Object;
+    size_t at = root.keys.size();
+    for (size_t i = 0; i < root.keys.size(); ++i) if (root.keys[i] == "colors") { at = i; break; }
+    if (at < root.keys.size() && root.items[at].type == look::Value::Object) colors = root.items[at];
+    for (size_t i = 0; i < colors.keys.size();) {
+        if (colors.keys[i] == name) { colors.keys.erase(colors.keys.begin() + i); colors.items.erase(colors.items.begin() + i); }
+        else ++i;
+    }
+    if (color) { colors.keys.push_back(name); colors.items.push_back(jsonString(look::colorHex(*color))); }
+    if (at < root.keys.size()) {
+        if (colors.keys.empty()) { root.keys.erase(root.keys.begin() + at); root.items.erase(root.items.begin() + at); }
+        else root.items[at] = colors;
+    } else if (!colors.keys.empty()) {
+        size_t after = root.keys.size();
+        for (size_t i = 0; i < root.keys.size(); ++i) if (root.keys[i] == "base") { after = i + 1; break; }
+        root.keys.insert(root.keys.begin() + after, "colors");
+        root.items.insert(root.items.begin() + after, colors);
+    }
+    const std::string out = look::jsonWrite(root);
+    if (!look::check(out).look || !writeFile(file, out)) return false;
+    reload();
+    return true;
+}
+
+/// A built-in cat's own look, for Settings > Cat > Outline, Nose and Mouth: `base` with `colors`, saved in the folder
+/// under `name` (UTF-8; " 2", " 3"... if the file name is taken). Its file, or "" if it couldn't be written.
+inline std::wstring createOwn(look::Base base, const std::string& name, const std::vector<std::pair<look::ColorKey, look::Color>>& colors) {
+    look::Value root, number;
+    root.type = look::Value::Object;
+    number.type = look::Value::Number;
+    number.number = 1;
+    root.keys = { "whiskuLook", "name", "base" };
+    root.items = { number, jsonString(name), jsonString(look::baseName(base)) };
+    if (!colors.empty()) {
+        look::Value c;
+        c.type = look::Value::Object;
+        for (const auto& [key, color] : colors) { c.keys.push_back(look::colorKeyName(key)); c.items.push_back(jsonString(look::colorHex(color))); }
+        root.keys.push_back("colors");
+        root.items.push_back(c);
+    }
+    const std::string out = look::jsonWrite(root);
+    if (!look::check(out).look) return L"";
+    std::wstring stem;
+    for (wchar_t c : utf8ToWide(name)) if (c >= 32 && !wcschr(L"/\\:*?\"<>|", c)) stem += c;
+    while (!stem.empty() && stem.back() == L' ') stem.pop_back();
+    while (!stem.empty() && stem.front() == L' ') stem.erase(0, 1);
+    if (stem.empty() || stem[0] == L'.') stem = L"Look";
+    const std::wstring dir = folder();
+    std::wstring file = stem + L".whiskulook";
+    for (int n = 2; GetFileAttributesW((dir + L"\\" + file).c_str()) != INVALID_FILE_ATTRIBUTES; ++n)
+        file = stem + L" " + std::to_wstring(n) + L".whiskulook";
+    if (!writeFile(file, out)) return L"";
+    reload();
+    return file;
+}
+
 /// Moves a look's file to the Recycle Bin.
 inline void remove(const std::wstring& file) {
     std::wstring from = folder() + L"\\" + file;
@@ -1821,6 +1908,36 @@ void applySelectedLook(AppState& app, bool notifyFriend = false) {
         if (!file.empty()) looks::setSelected(L"");
         app.lookPaint.reset();
     }
+}
+
+/// Settings > Cat > Outline, Nose and Mouth: `color` (none: taken out) is written into the worn look's file. On a
+/// built-in cat, the first color makes it a look of its own ("My ...", that cat as its base), which it then wears. The
+/// eye color and the coat setting stay as they are.
+void setFaceColor(AppState& app, look::ColorKey key, const std::optional<look::Color>& color) {
+    const std::wstring file = looks::selected();
+    if (!file.empty() && looks::find(file)) {
+        if (!looks::setColor(key, color, file)) return;
+    } else {
+        if (!color) return;
+        const CatCoatTheme coat = app.settings.coatTheme;
+        const look::Base base = coat == CatCoatTheme::Siamese ? look::Base::Siamese : coat == CatCoatTheme::Shorthair ? look::Base::Shorthair
+                              : coat == CatCoatTheme::OrangeWhite ? look::Base::OrangeWhite : look::Base::Black;
+        // The coat's name without its "(...)": "My Classic black cat".
+        std::wstring cat = coat == CatCoatTheme::Siamese ? Loc::sealPointSiamese() : coat == CatCoatTheme::Shorthair ? Loc::americanShorthairSilverTabby()
+                         : coat == CatCoatTheme::OrangeWhite ? Loc::orangeWhite() : Loc::classicBlackCatOriginal();
+        if (size_t open = cat.find_last_of(L"(\xFF08"); open != std::wstring::npos && !cat.empty() && (cat.back() == L')' || cat.back() == L'\xFF09')) {
+            cat.resize(open);
+            while (!cat.empty() && iswspace(cat.back())) cat.pop_back();
+        }
+        std::vector<uint32_t> points = look::codePoints(catlink::narrow(Loc::myLookName(cat)));
+        if (points.size() > look::MaxNameLength) points.resize(look::MaxNameLength);
+        std::string name;
+        for (uint32_t c : points) look::appendUtf8(name, c);
+        const std::wstring made = looks::createOwn(base, name, { { key, *color } });
+        if (made.empty()) return;
+        looks::setSelected(made);
+    }
+    applySelectedLook(app);
 }
 
 /// Settings > Cat > Import...: pick a look file, check it, copy it into the looks folder and put it on.
@@ -3568,7 +3685,65 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
     looks::reload();
     expect(looks::entries().size() == 3, "broken files and other files in the folder aren't listed");
 
-    for (const wchar_t* f : { L"ok-mochi.whiskulook", L"ok-minimal.whiskulook", L"ok-mochi 2.whiskulook", L"broken.whiskulook", L"notes.txt" })
+    // Settings > Cat > Outline, Nose and Mouth write into the look's file and keep everything else in it.
+    auto json = [&](const std::wstring& file) {
+        uint64_t size = 0;
+        auto bytes = readSmallFile(dir + L"\\" + file, look::MaxFileBytes, size);
+        look::Value v;
+        look::Failure failure;
+        if (!bytes || !look::Reader(*bytes).parse(v, failure)) v = look::Value();
+        return v;
+    };
+    auto without = [](look::Value v, const std::string& key) {
+        for (size_t i = 0; i < v.keys.size(); ++i) if (v.keys[i] == key) { v.keys.erase(v.keys.begin() + i); v.items.erase(v.items.begin() + i); break; }
+        return look::jsonCompact(v);
+    };
+    auto rest = [&](const std::wstring& file) { return without(json(file), "colors"); };
+    auto colors = [&](const std::wstring& file, const std::string& key) {
+        look::Value v = json(file);
+        const look::Value* c = v.get("colors");
+        return c && c->type == look::Value::Object ? without(*c, key) : std::string();
+    };
+    auto color = [](uint32_t hex) { return look::Color{ (uint8_t)(hex >> 24), (uint8_t)(hex >> 16), (uint8_t)(hex >> 8), (uint8_t)hex }; };
+    auto colorOf = [](const std::wstring& file, look::ColorKey key) -> std::string {
+        const look::Look* l = looks::find(file);
+        if (!l) return "no look";
+        auto it = l->colors.find(key);
+        return it == l->colors.end() ? "" : look::colorHex(it->second);
+    };
+    const std::wstring mochi = L"ok-mochi.whiskulook", everything = L"ok-mochi 2.whiskulook", plain = L"ok-minimal.whiskulook";
+    const std::string mochiBefore = look::jsonCompact(json(mochi)), mochiRest = rest(mochi), mochiColors = colors(mochi, "mouth");
+    const look::Color rose = color(0xC97C7CFF);
+    expect(looks::setColor(look::ColorKey::Mouth, rose, mochi) && colorOf(mochi, look::ColorKey::Mouth) == "#C97C7C" && rest(mochi) == mochiRest
+           && colors(mochi, "mouth") == mochiColors && looks::entries().size() == 3, "a color set in a look's file keeps the rest of it");
+    expect(looks::setColor(look::ColorKey::Mouth, std::nullopt, mochi) && colorOf(mochi, look::ColorKey::Mouth).empty()
+           && look::jsonCompact(json(mochi)) == mochiBefore, "taking the color out again gives back the same look");
+    const std::string everythingRest = rest(everything), everythingColors = colors(everything, "nose");
+    expect(looks::setColor(look::ColorKey::Nose, color(0x2A252280), everything) && colorOf(everything, look::ColorKey::Nose) == "#2A252280"
+           && rest(everything) == everythingRest && colors(everything, "nose") == everythingColors && everythingColors.find("_note") != std::string::npos,
+           "comments, unknown keys and see-through colors stay");
+    looks::setColor(look::ColorKey::BodyOutline, color(0x9AA0A6FF), plain);
+    uint64_t writtenSize = 0;
+    auto written = readSmallFile(dir + L"\\" + plain, look::MaxFileBytes, writtenSize);
+    expect(written && *written == "{\n  \"whiskuLook\": 1,\n  \"name\": \"Plain\",\n  \"base\": \"siamese\",\n  \"colors\": {\n    \"bodyOutline\": \"#9AA0A6\"\n  }\n}\n",
+           "new colors go after the base, one member per line");
+    expect(looks::setColor(look::ColorKey::BodyOutline, std::nullopt, plain) && json(plain).keys == std::vector<std::string>{ "whiskuLook", "name", "base" },
+           "the colors are taken out when the last one goes");
+    CopyFileW((fixtures + L"\\ok-numbers.whiskulook").c_str(), (dir + L"\\numbers.whiskulook").c_str(), FALSE);
+    const std::string numbersRest = rest(L"numbers.whiskulook");
+    expect(looks::setColor(look::ColorKey::Nose, rose, L"numbers.whiskulook") && looks::find(L"numbers.whiskulook") && rest(L"numbers.whiskulook") == numbersRest,
+           "numbers are written back as the same numbers");
+    expect(!looks::setColor(look::ColorKey::Nose, rose, L"missing.whiskulook"), "a missing file isn't written");
+    const std::wstring own = looks::createOwn(look::Base::Shorthair, "My Shorthair", { { look::ColorKey::BodyOutline, color(0x5C5F66FF) } });
+    const look::Look* made = looks::find(own);
+    expect(own == L"My Shorthair.whiskulook" && made && made->name == "My Shorthair" && made->base == look::Base::Shorthair
+           && made->colors.size() == 1 && colorOf(own, look::ColorKey::BodyOutline) == "#5C5F66", "a built-in cat's own look is saved under its name");
+    expect(looks::createOwn(look::Base::Shorthair, "My Shorthair", { { look::ColorKey::Nose, rose } }) == L"My Shorthair 2.whiskulook"
+           && looks::createOwn(look::Base::Black, "A/B: c", { { look::ColorKey::Mouth, rose } }) == L"AB c.whiskulook" && looks::entries().size() == 7,
+           "a taken name gets \" 2\", and the file name is made safe");
+
+    for (const wchar_t* f : { L"ok-mochi.whiskulook", L"ok-minimal.whiskulook", L"ok-mochi 2.whiskulook", L"broken.whiskulook", L"notes.txt",
+                              L"numbers.whiskulook", L"My Shorthair.whiskulook", L"My Shorthair 2.whiskulook", L"AB c.whiskulook" })
         DeleteFileW((dir + L"\\" + f).c_str());
     DeleteFileW((other + L"\\ok-mochi.whiskulook").c_str());
     RemoveDirectoryW(dir.c_str());

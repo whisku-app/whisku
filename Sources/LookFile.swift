@@ -6,8 +6,13 @@ import Foundation
 // are in docs/look-format.md. windows/src/LookFile.hpp has the same reader and the same checks, line for line;
 // `--look-selftest tests/looks` runs the same test files in both apps (CI), so the two can't drift apart.
 
-struct LookColor: Equatable {
+struct LookColor: Hashable {
     var r: UInt8, g: UInt8, b: UInt8, a: UInt8
+
+    /// "#RRGGBB", or "#RRGGBBAA" when it's see-through.
+    var hex: String {
+        String(format: "#%02X%02X%02X", r, g, b) + (a == 255 ? "" : String(format: "%02X", a))
+    }
 
     /// "#RRGGBB" or "#RRGGBBAA" (hex, either case).
     static func parse(_ text: String) -> LookColor? {
@@ -128,6 +133,46 @@ enum LookJSON {
     }
 
     static let maxDepth = 16
+
+    /// JSON text for an object (a look file): each member on a line, and each member of an object inside it too (the
+    /// colors, each part); everything deeper on one line. Settings writes a look back this way after changing a color,
+    /// with every other key (notes, keys a newer Whisku knows) kept as it was.
+    static func write(_ members: [(key: String, value: Value)]) -> String {
+        func lines(_ m: [(key: String, value: Value)], _ indent: String, deep: Bool) -> String {
+            m.map { member -> String in
+                if deep, case .object(let inner) = member.value, !inner.isEmpty {
+                    return indent + quote(member.key) + ": {\n" + lines(inner, indent + "  ", deep: false) + "\n" + indent + "}"
+                }
+                return indent + quote(member.key) + ": " + compact(member.value)
+            }.joined(separator: ",\n")
+        }
+        return "{\n" + lines(members, "  ", deep: true) + "\n}\n"
+    }
+    static func compact(_ value: Value) -> String {
+        switch value {
+        case .null: return "null"
+        case .bool(let b): return b ? "true" : "false"
+        case .number(let d): return d == d.rounded() && abs(d) < 1e15 ? String(Int64(d)) : "\(d)"
+        case .string(let s): return quote(s)
+        case .array(let items): return "[" + items.map(compact).joined(separator: ",") + "]"
+        case .object(let m): return "{" + m.map { quote($0.key) + ":" + compact($0.value) }.joined(separator: ",") + "}"
+        }
+    }
+    static func quote(_ s: String) -> String {
+        var out = "\""
+        for u in s.unicodeScalars {
+            switch u {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            default:
+                if u.value < 0x20 { out += String(format: "\\u%04X", u.value) } else { out.unicodeScalars.append(u) }
+            }
+        }
+        return out + "\""
+    }
 
     static func hexValue(_ c: UInt8) -> Int? {
         switch c {

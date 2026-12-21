@@ -292,370 +292,400 @@ enum Loc {
     static var lookCantBeUsed: String { s(129) }
     /// Copy the problems
     static var copyProblems: String { s(130) }
-    /// Delete the look “{name}”?
-    static func deleteLookQuestion(_ name: Any) -> String { f(131, [("name", name)]) }
-    /// It goes to the Trash.
-    static var lookGoesToTrash: String { s(132) }
-    /// It goes to the Recycle Bin.
-    static var lookGoesToRecycleBin: String { s(133) }
-    /// Whisku looks
-    static var lookFiles: String { s(134) }
-    /// Eye color
-    static var eyeColor: String { s(135) }
-    /// Keyboard colors
-    static var keyboardColors: String { s(136) }
-    /// Size
-    static var size: String { s(137) }
-    /// Demo
-    static var demo: String { s(138) }
-    /// Bubbles and keyboard
-    static var bubblesAndKeyboard: String { s(139) }
-    /// Show key bubbles ([S] [W] [⇧])
-    static var showKeyBubblesS: String { s(140) }
-    /// Show key bubbles
-    static var showKeyBubbles: String { s(141) }
-    /// Show mouse click bubbles ([Left] [Right])
-    static var showMouseClickBubbles: String { s(142) }
-    /// Show key labels
-    static var showKeyLabels: String { s(143) }
-    /// The cat's habits
-    static var theCatSHabits: String { s(144) }
-    /// Types when you press keys
-    static var typesWhenYouPress: String { s(145) }
-    /// 3 keys at once: presses one with a foot 🐾
-    static var n3KeysAtOnce: String { s(146) }
-    /// Closes its eyes when petted
-    static var closesItsEyesWhen: String { s(147) }
-    /// Wears AirPods with headphones 🎧
-    static var wearsAirPodsWithHeadphones: String { s(148) }
-    /// A mosquito visits while it sleeps 🦟
-    static var aMosquitoVisitsWhile: String { s(149) }
-    /// Gets grumpy if you keep touching its tail 💢
-    static var getsGrumpyIfYou: String { s(150) }
-    /// Plays with a ball of yarn while you're away 🧶
-    static var playsWithABall: String { s(151) }
-    /// Wakes up after a 30–40 minute nap: stretches and yawns
-    static var wakesUpAfterA: String { s(152) }
-    /// Covers its eyes while you type a password 🙈
-    static var coversItsEyesWhile: String { s(153) }
-    /// AI agent alerts 🤖
-    static var aiAgentAlerts: String { s(154) }
-    /// Alert when a session is done or needs you
-    static var alertWhenASession: String { s(155) }
-    /// Sound
-    static var sound: String { s(156) }
-    /// Try “done”
-    static var tryDone: String { s(157) }
-    /// Try “needs you”
-    static var tryNeedsYou: String { s(158) }
-    /// Set up hooks
-    static var setUpHooks: String { s(159) }
-    /// Copy hook settings
-    static var copyHookSettings: String { s(160) }
-    /// Codex runs a new hook only after you trust it once: Settings → Hooks in the ChatGPT app, or /hooks in the Codex
-    static var codexRunsANewHook: String { s(161) }
-    /// AI agent alerts stay on this computer and never go over Cat Link.
-    static var aiAgentAlertsStay: String { s(162) }
-    /// Break reminder ☕
-    static var breakReminder: String { s(163) }
-    /// Remind me after working
-    static var remindMeAfterWorking: String { s(164) }
+    /// Outline
+    static var lookOutline: String { s(131) }
+    /// Nose
+    static var lookNose: String { s(132) }
+    /// Mouth
+    static var lookMouth: String { s(133) }
     /// Off
-    static var off: String { s(165) }
-    /// Now
-    static var now2: String { s(166) }
-    /// Next reminder
-    static var nextReminder: String { s(167) }
-    /// Preview the reminder
-    static var previewTheReminder: String { s(168) }
-    /// Status
-    static var status: String { s(169) }
-    /// Reason
-    static var reason: String { s(170) }
-    /// Pairing code
-    static var pairingCode: String { s(171) }
-    /// Copy
-    static var copy: String { s(172) }
-    /// Disconnect
-    static var disconnect: String { s(173) }
-    /// New pairing code
-    static var newPairingCode: String { s(174) }
-    /// Create and invite a friend
-    static var createAndInviteA: String { s(175) }
-    /// Paste here: WK-G-…
-    static var pasteHereWkG: String { s(176) }
-    /// Friend's pairing code
-    static var friendSPairingCode: String { s(177) }
-    /// Link
-    static var link: String { s(178) }
-    /// That code isn't right: check that you copied all of it (it starts with WK- and has 5 groups of 4 characters).
-    static var thatCodeIsnT: String { s(179) }
-    /// Reconnect ({saved})
-    static func reconnect(_ saved: Any) -> String { f(180, [("saved", saved)]) }
-    /// Your friend can't see your cat or any of your activity.
-    static var yourFriendCanT: String { s(181) }
-    /// Show my friend's cat
-    static var showMyFriendS: String { s(182) }
-    /// My nickname
-    static var myNickname: String { s(183) }
-    /// Not set
-    static var notSet: String { s(184) }
-    /// Server for new pairing codes
-    static var serverForNewPairing: String { s(185) }
-    /// Your nickname shows above your cat on your friend's screen (up to 16 characters).
-    static var yourNicknameShowsAbove: String { s(186) }
-    /// 🎬 Demo: pretend friend
-    static var demoPretendFriend2: String { s(187) }
-    /// What does my friend see?
-    static var whatDoesMyFriend: String { s(188) }
-    /// Version {version}
-    static func version(_ version: Any) -> String { f(189, [("version", version)]) }
-    ///  (test build, no updates)
-    static var testBuildNoUpdates: String { s(190) }
-    /// ⏳ Downloading {update}…
-    static func downloading(_ update: Any) -> String { f(191, [("update", update)]) }
-    /// 🆕 Update to {update}
-    static func updateTo(_ update: Any) -> String { f(192, [("update", update)]) }
-    /// Check for updates
-    static var checkForUpdates: String { s(193) }
-    /// What's new
-    static var whatSNew: String { s(194) }
-    /// Whisku on GitHub
-    static var whiskuOnGitHub: String { s(195) }
-    /// Found a bug?
-    static var foundABug: String { s(196) }
-    /// Report on GitHub
-    static var reportOnGitHub: String { s(197) }
-    /// Email us
-    static var emailUs: String { s(198) }
-    /// Email: {address}
-    static func emailAddress(_ address: Any) -> String { f(199, [("address", address)]) }
-    /// Buy the cat a treat
-    static var buyTheCatA: String { s(200) }
-    /// Donate
-    static var donate: String { s(201) }
-    /// https://whisku.app/donate/
-    static var httpsWhiskuAppDonate: String { s(202) }
-    /// Whisku is free. If you enjoy it, you can chip in on the website by card, PayPal, WeChat Pay or Alipay. It works
-    static var whiskuIsFreeIf: String { s(203) }
-    /// Whisku started from {project}.
-    static func whiskuStartedFrom(_ project: Any) -> String { f(204, [("project", project)]) }
-    /// Licenses
-    static var licenses: String { s(205) }
-    /// Whisku Licenses
-    static var whiskuLicenses: String { s(206) }
-    /// Enjoy your break
-    static var enjoyYourBreak2: String { s(207) }
-    /// ● Hardware-level listening (Raw Input, typing and games)
-    static var hardwareLevelListeningRaw: String { s(208) }
-    /// ⚠ Raw Input not running
-    static var rawInputNotRunning: String { s(209) }
-    /// Keyboard
-    static var keyboard2: String { s(210) }
-    /// Listening
-    static var listening: String { s(211) }
-    /// Administrator
-    static var administrator: String { s(212) }
-    /// ✓ Running as administrator
-    static var runningAsAdministrator: String { s(213) }
-    /// If keys don't show in a game
-    static var ifKeysDonT: String { s(214) }
-    /// Restart as administrator
-    static var restartAsAdministrator: String { s(215) }
-    /// Always run as administrator
-    static var alwaysRunAsAdministrator: String { s(216) }
-    /// Window
-    static var window: String { s(217) }
-    /// Start with Windows
-    static var startWithWindows: String { s(218) }
-    /// Always on top
-    static var alwaysOnTop: String { s(219) }
-    /// Clicks go through the cat. Ctrl+Alt+Shift+P turns it on or off; hold Alt to right-click or drag the cat anyway.
-    static var clicksGoThroughTheCat: String { s(220) }
-    /// Look
-    static var look: String { s(221) }
-    /// Cat and keyboard
-    static var catAndKeyboard: String { s(222) }
-    /// Classic black cat (original)
-    static var classicBlackCatOriginal: String { s(223) }
-    /// Seal-point Siamese
-    static var sealPointSiamese: String { s(224) }
-    /// American Shorthair (silver tabby & white)
-    static var americanShorthairSilverTabby: String { s(225) }
-    /// Orange & white
-    static var orangeWhite: String { s(226) }
-    /// Classic neon chartreuse (original)
-    static var classicNeonChartreuseOriginal: String { s(227) }
-    /// Siamese sapphire blue
-    static var siameseSapphireBlue: String { s(228) }
-    /// Amber gold
-    static var amberGold: String { s(229) }
-    /// Ice blue
-    static var iceBlue: String { s(230) }
-    /// Soft amber
-    static var softAmber: String { s(231) }
-    /// Pale gold-green
-    static var paleGoldGreen: String { s(232) }
-    /// Classic cream & warm yellow (original)
-    static var classicCreamWarmYellow: String { s(233) }
-    /// Midnight hacker black
-    static var midnightHackerBlack: String { s(234) }
-    /// Retro cream grey
-    static var retroCreamGrey: String { s(235) }
+    static var faceOff: String { s(134) }
+    /// As the cat
+    static var faceAsTheCat: String { s(135) }
+    /// This look's own
+    static var faceLooksOwn: String { s(136) }
+    /// Gray
+    static var faceGray: String { s(137) }
+    /// Dark gray
+    static var faceDarkGray: String { s(138) }
+    /// Light
+    static var faceLight: String { s(139) }
+    /// Brown
+    static var faceBrown: String { s(140) }
+    /// Pink
+    static var facePink: String { s(141) }
+    /// Rose
+    static var faceRose: String { s(142) }
+    /// Black
+    static var faceBlack: String { s(143) }
+    /// My {cat}
+    static func myLookName(_ cat: Any) -> String { f(144, [("cat", cat)]) }
+    /// The outline, nose and mouth are saved in the look you wear. On a built-in cat, the first change makes a look of
+    static var faceNote: String { s(145) }
+    /// Delete the look “{name}”?
+    static func deleteLookQuestion(_ name: Any) -> String { f(146, [("name", name)]) }
+    /// It goes to the Trash.
+    static var lookGoesToTrash: String { s(147) }
+    /// It goes to the Recycle Bin.
+    static var lookGoesToRecycleBin: String { s(148) }
+    /// Whisku looks
+    static var lookFiles: String { s(149) }
+    /// Eye color
+    static var eyeColor: String { s(150) }
+    /// Keyboard colors
+    static var keyboardColors: String { s(151) }
     /// Size
-    static var size2: String { s(236) }
+    static var size: String { s(152) }
+    /// Demo
+    static var demo: String { s(153) }
+    /// Bubbles and keyboard
+    static var bubblesAndKeyboard: String { s(154) }
+    /// Show key bubbles ([S] [W] [⇧])
+    static var showKeyBubblesS: String { s(155) }
+    /// Show key bubbles
+    static var showKeyBubbles: String { s(156) }
+    /// Show mouse click bubbles ([Left] [Right])
+    static var showMouseClickBubbles: String { s(157) }
+    /// Show key labels
+    static var showKeyLabels: String { s(158) }
+    /// The cat's habits
+    static var theCatSHabits: String { s(159) }
+    /// Types when you press keys
+    static var typesWhenYouPress: String { s(160) }
+    /// 3 keys at once: presses one with a foot 🐾
+    static var n3KeysAtOnce: String { s(161) }
+    /// Closes its eyes when petted
+    static var closesItsEyesWhen: String { s(162) }
+    /// Wears AirPods with headphones 🎧
+    static var wearsAirPodsWithHeadphones: String { s(163) }
+    /// A mosquito visits while it sleeps 🦟
+    static var aMosquitoVisitsWhile: String { s(164) }
+    /// Gets grumpy if you keep touching its tail 💢
+    static var getsGrumpyIfYou: String { s(165) }
+    /// Plays with a ball of yarn while you're away 🧶
+    static var playsWithABall: String { s(166) }
+    /// Wakes up after a 30–40 minute nap: stretches and yawns
+    static var wakesUpAfterA: String { s(167) }
+    /// Covers its eyes while you type a password 🙈
+    static var coversItsEyesWhile: String { s(168) }
+    /// AI agent alerts 🤖
+    static var aiAgentAlerts: String { s(169) }
+    /// Alert when a session is done or needs you
+    static var alertWhenASession: String { s(170) }
+    /// Sound
+    static var sound: String { s(171) }
+    /// Try “done”
+    static var tryDone: String { s(172) }
+    /// Try “needs you”
+    static var tryNeedsYou: String { s(173) }
+    /// Set up hooks
+    static var setUpHooks: String { s(174) }
+    /// Copy hook settings
+    static var copyHookSettings: String { s(175) }
+    /// Codex runs a new hook only after you trust it once: Settings → Hooks in the ChatGPT app, or /hooks in the Codex
+    static var codexRunsANewHook: String { s(176) }
+    /// AI agent alerts stay on this computer and never go over Cat Link.
+    static var aiAgentAlertsStay: String { s(177) }
+    /// Break reminder ☕
+    static var breakReminder: String { s(178) }
+    /// Remind me after working
+    static var remindMeAfterWorking: String { s(179) }
+    /// Off
+    static var off: String { s(180) }
+    /// Now
+    static var now2: String { s(181) }
+    /// Next reminder
+    static var nextReminder: String { s(182) }
+    /// Preview the reminder
+    static var previewTheReminder: String { s(183) }
+    /// Status
+    static var status: String { s(184) }
+    /// Reason
+    static var reason: String { s(185) }
+    /// Pairing code
+    static var pairingCode: String { s(186) }
+    /// Copy
+    static var copy: String { s(187) }
+    /// Disconnect
+    static var disconnect: String { s(188) }
+    /// New pairing code
+    static var newPairingCode: String { s(189) }
+    /// Create and invite a friend
+    static var createAndInviteA: String { s(190) }
+    /// Paste here: WK-G-…
+    static var pasteHereWkG: String { s(191) }
+    /// Friend's pairing code
+    static var friendSPairingCode: String { s(192) }
+    /// Link
+    static var link: String { s(193) }
+    /// That code isn't right: check that you copied all of it (it starts with WK- and has 5 groups of 4 characters).
+    static var thatCodeIsnT: String { s(194) }
+    /// Reconnect ({saved})
+    static func reconnect(_ saved: Any) -> String { f(195, [("saved", saved)]) }
+    /// Your friend can't see your cat or any of your activity.
+    static var yourFriendCanT: String { s(196) }
+    /// Show my friend's cat
+    static var showMyFriendS: String { s(197) }
+    /// My nickname
+    static var myNickname: String { s(198) }
+    /// Not set
+    static var notSet: String { s(199) }
+    /// Server for new pairing codes
+    static var serverForNewPairing: String { s(200) }
+    /// Your nickname shows above your cat on your friend's screen (up to 16 characters).
+    static var yourNicknameShowsAbove: String { s(201) }
+    /// 🎬 Demo: pretend friend
+    static var demoPretendFriend2: String { s(202) }
+    /// What does my friend see?
+    static var whatDoesMyFriend: String { s(203) }
+    /// Version {version}
+    static func version(_ version: Any) -> String { f(204, [("version", version)]) }
+    ///  (test build, no updates)
+    static var testBuildNoUpdates: String { s(205) }
+    /// ⏳ Downloading {update}…
+    static func downloading(_ update: Any) -> String { f(206, [("update", update)]) }
+    /// 🆕 Update to {update}
+    static func updateTo(_ update: Any) -> String { f(207, [("update", update)]) }
+    /// Check for updates
+    static var checkForUpdates: String { s(208) }
+    /// What's new
+    static var whatSNew: String { s(209) }
+    /// Whisku on GitHub
+    static var whiskuOnGitHub: String { s(210) }
+    /// Found a bug?
+    static var foundABug: String { s(211) }
+    /// Report on GitHub
+    static var reportOnGitHub: String { s(212) }
+    /// Email us
+    static var emailUs: String { s(213) }
+    /// Email: {address}
+    static func emailAddress(_ address: Any) -> String { f(214, [("address", address)]) }
+    /// Buy the cat a treat
+    static var buyTheCatA: String { s(215) }
+    /// Donate
+    static var donate: String { s(216) }
+    /// https://whisku.app/donate/
+    static var httpsWhiskuAppDonate: String { s(217) }
+    /// Whisku is free. If you enjoy it, you can chip in on the website by card, PayPal, WeChat Pay or Alipay. It works
+    static var whiskuIsFreeIf: String { s(218) }
+    /// Whisku started from {project}.
+    static func whiskuStartedFrom(_ project: Any) -> String { f(219, [("project", project)]) }
+    /// Licenses
+    static var licenses: String { s(220) }
+    /// Whisku Licenses
+    static var whiskuLicenses: String { s(221) }
+    /// Enjoy your break
+    static var enjoyYourBreak2: String { s(222) }
+    /// ● Hardware-level listening (Raw Input, typing and games)
+    static var hardwareLevelListeningRaw: String { s(223) }
+    /// ⚠ Raw Input not running
+    static var rawInputNotRunning: String { s(224) }
+    /// Keyboard
+    static var keyboard2: String { s(225) }
+    /// Listening
+    static var listening: String { s(226) }
+    /// Administrator
+    static var administrator: String { s(227) }
+    /// ✓ Running as administrator
+    static var runningAsAdministrator: String { s(228) }
+    /// If keys don't show in a game
+    static var ifKeysDonT: String { s(229) }
+    /// Restart as administrator
+    static var restartAsAdministrator: String { s(230) }
+    /// Always run as administrator
+    static var alwaysRunAsAdministrator: String { s(231) }
+    /// Window
+    static var window: String { s(232) }
+    /// Start with Windows
+    static var startWithWindows: String { s(233) }
+    /// Always on top
+    static var alwaysOnTop: String { s(234) }
+    /// Clicks go through the cat. Ctrl+Alt+Shift+P turns it on or off; hold Alt to right-click or drag the cat anyway.
+    static var clicksGoThroughTheCat: String { s(235) }
+    /// Look
+    static var look: String { s(236) }
+    /// Cat and keyboard
+    static var catAndKeyboard: String { s(237) }
+    /// Classic black cat (original)
+    static var classicBlackCatOriginal: String { s(238) }
+    /// Seal-point Siamese
+    static var sealPointSiamese: String { s(239) }
+    /// American Shorthair (silver tabby & white)
+    static var americanShorthairSilverTabby: String { s(240) }
+    /// Orange & white
+    static var orangeWhite: String { s(241) }
+    /// Classic neon chartreuse (original)
+    static var classicNeonChartreuseOriginal: String { s(242) }
+    /// Siamese sapphire blue
+    static var siameseSapphireBlue: String { s(243) }
+    /// Amber gold
+    static var amberGold: String { s(244) }
+    /// Ice blue
+    static var iceBlue: String { s(245) }
+    /// Soft amber
+    static var softAmber: String { s(246) }
+    /// Pale gold-green
+    static var paleGoldGreen: String { s(247) }
+    /// Classic cream & warm yellow (original)
+    static var classicCreamWarmYellow: String { s(248) }
+    /// Midnight hacker black
+    static var midnightHackerBlack: String { s(249) }
+    /// Retro cream grey
+    static var retroCreamGrey: String { s(250) }
+    /// Size
+    static var size2: String { s(251) }
     /// Mini (0.65x)
-    static var mini065x: String { s(237) }
+    static var mini065x: String { s(252) }
     /// Small (0.85x)
-    static var small085x: String { s(238) }
+    static var small085x: String { s(253) }
     /// Standard (1x)
-    static var standard1x: String { s(239) }
+    static var standard1x: String { s(254) }
     /// Large (1.25x)
-    static var large125x: String { s(240) }
+    static var large125x: String { s(255) }
     /// Extra large (1.5x)
-    static var extraLarge15x: String { s(241) }
+    static var extraLarge15x: String { s(256) }
     /// 3 keys at once: presses one with a foot
-    static var n3KeysAtOncePresses: String { s(242) }
+    static var n3KeysAtOncePresses: String { s(257) }
     /// Wears AirPods with headphones
-    static var wearsAirPodsWithHeadphones2: String { s(243) }
+    static var wearsAirPodsWithHeadphones2: String { s(258) }
     /// A mosquito visits while it sleeps
-    static var aMosquitoVisitsWhileIt: String { s(244) }
+    static var aMosquitoVisitsWhileIt: String { s(259) }
     /// Gets grumpy if you keep touching its tail
-    static var getsGrumpyIfYouKeep: String { s(245) }
+    static var getsGrumpyIfYouKeep: String { s(260) }
     /// Plays with a ball of yarn while you're away
-    static var playsWithABallOf: String { s(246) }
+    static var playsWithABallOf: String { s(261) }
     /// Covers its eyes while you type a password
-    static var coversItsEyesWhileYou: String { s(247) }
+    static var coversItsEyesWhileYou: String { s(262) }
     /// AI agent alerts
-    static var aiAgentAlerts2: String { s(248) }
+    static var aiAgentAlerts2: String { s(263) }
     /// Break reminder
-    static var breakReminder2: String { s(249) }
+    static var breakReminder2: String { s(264) }
     /// Or enter a friend's pairing code:
-    static var orEnterAFriend: String { s(250) }
+    static var orEnterAFriend: String { s(265) }
     /// Sharing
-    static var sharing: String { s(251) }
+    static var sharing: String { s(266) }
     /// Pause sharing my cat
-    static var pauseSharingMyCat2: String { s(252) }
+    static var pauseSharingMyCat2: String { s(267) }
     /// Demo: pretend friend
-    static var demoPretendFriend3: String { s(253) }
+    static var demoPretendFriend3: String { s(268) }
     /// Whisku keyboard cat (click for the menu)
-    static var whiskuKeyboardCatClick: String { s(254) }
+    static var whiskuKeyboardCatClick: String { s(269) }
     /// Whisku can't hear this game's keyboard
-    static var whiskuCanTHear: String { s(255) }
+    static var whiskuCanTHear: String { s(270) }
     /// This game runs as administrator, so Windows hides its keyboard input. Right-click the cat or the tray icon → “Re
-    static var thisGameRunsAs: String { s(256) }
+    static var thisGameRunsAs: String { s(271) }
     /// Save
-    static var save: String { s(257) }
+    static var save: String { s(272) }
     ///
-    static var withPauseSharingMy: String { s(258) }
+    static var withPauseSharingMy: String { s(273) }
     /// Whisku · Cat Link on (sharing paused)
-    static var whiskuCatLinkOn: String { s(259) }
+    static var whiskuCatLinkOn: String { s(274) }
     /// Whisku · Cat Link on
-    static var whiskuCatLinkOn2: String { s(260) }
+    static var whiskuCatLinkOn2: String { s(275) }
     /// Your friend
-    static var yourFriend2: String { s(261) }
+    static var yourFriend2: String { s(276) }
     /// 🔗 Cat Link connected
-    static var catLinkConnected: String { s(262) }
+    static var catLinkConnected: String { s(277) }
     /// Whisku Cat Link
-    static var whiskuCatLink: String { s(263) }
+    static var whiskuCatLink: String { s(278) }
     /// No pairing code found on the clipboard.
-    static var noPairingCodeFound: String { s(264) }
+    static var noPairingCodeFound: String { s(279) }
     /// Your nickname
-    static var yourNickname: String { s(265) }
+    static var yourNickname: String { s(280) }
     /// Shown above your cat on your friend's screen.
-    static var shownAboveYourCat: String { s(266) }
+    static var shownAboveYourCat: String { s(281) }
     /// ⚠ Raw Input not running (see Settings)
-    static var rawInputNotRunningSee: String { s(267) }
+    static var rawInputNotRunningSee: String { s(282) }
     /// ⚠ The last game ran as administrator: click to restart as administrator
-    static var theLastGameRan: String { s(268) }
+    static var theLastGameRan: String { s(283) }
     /// Next break at
-    static var nextBreakAt2: String { s(269) }
+    static var nextBreakAt2: String { s(284) }
     /// Whisku full click-through is on
-    static var whiskuFullClickThrough: String { s(270) }
+    static var whiskuFullClickThrough: String { s(285) }
     /// Press Ctrl+Alt+Shift+P again, or hold Alt and right-click the cat, to turn it off
-    static var pressCtrlAltShift: String { s(271) }
+    static var pressCtrlAltShift: String { s(286) }
     /// Whisku full click-through is off
-    static var whiskuFullClickThroughIs: String { s(272) }
+    static var whiskuFullClickThroughIs: String { s(287) }
     /// You can drag, pet and right-click the cat again
-    static var youCanDragPet: String { s(273) }
+    static var youCanDragPet: String { s(288) }
     /// Whisku update
-    static var whiskuUpdate: String { s(274) }
+    static var whiskuUpdate: String { s(289) }
     /// Whisku updates
-    static var whiskuUpdates: String { s(275) }
+    static var whiskuUpdates: String { s(290) }
     /// Downloading or installing the update failed. Open the download page to download it manually?
-    static var downloadingOrInstallingThe: String { s(276) }
+    static var downloadingOrInstallingThe: String { s(291) }
     /// Whisku update
-    static var whiskuUpdate2: String { s(277) }
+    static var whiskuUpdate2: String { s(292) }
     /// Codex runs a new hook only after you trust it once: in the ChatGPT app, open Settings → Hooks; in the Codex CLI,
-    static var codexRunsANewHookOnly: String { s(278) }
+    static var codexRunsANewHookOnly: String { s(293) }
     /// If a Claude Code session that's already open doesn't show them, reopen it. Your old settings.json is kept as set
-    static var ifAClaudeCodeSession: String { s(279) }
+    static var ifAClaudeCodeSession: String { s(294) }
     /// The cat tells you when a session finishes or needs your OK, and closes the bubble once you answer.
-    static var theCatTellsYouWhen: String { s(280) }
+    static var theCatTellsYouWhen: String { s(295) }
     /// It isn't JSON that Whisku can read (or it can't be written), so it was left as it is. Use “Copy hook settings” t
-    static var itIsnTJSONThat: String { s(281) }
+    static var itIsnTJSONThat: String { s(296) }
     /// Siamese sapphire blue (Siamese default)
-    static var eyeSiameseBlue: String { s(282) }
+    static var eyeSiameseBlue: String { s(297) }
     /// Hardware-level listening (HID + EventTap)
-    static var inputFullHardware: String { s(283) }
+    static var inputFullHardware: String { s(298) }
     /// Hardware HID listening (typing and games)
-    static var inputHidOnly: String { s(284) }
+    static var inputHidOnly: String { s(299) }
     /// Global event listening (EventTap)
-    static var inputEventTapOnly: String { s(285) }
+    static var inputEventTapOnly: String { s(300) }
     /// Allow Input Monitoring to see the keyboard everywhere
-    static var inputNeedsPermission: String { s(286) }
+    static var inputNeedsPermission: String { s(301) }
     /// Mini
-    static var sizeMini: String { s(287) }
+    static var sizeMini: String { s(302) }
     /// Small
-    static var sizeSmall: String { s(288) }
+    static var sizeSmall: String { s(303) }
     /// Standard
-    static var sizeStandard: String { s(289) }
+    static var sizeStandard: String { s(304) }
     /// Large
-    static var sizeLarge: String { s(290) }
+    static var sizeLarge: String { s(305) }
     /// Extra large
-    static var sizeExtraLarge: String { s(291) }
+    static var sizeExtraLarge: String { s(306) }
     /// {count} minutes
-    static func durationMinutes(_ count: Int) -> String { p(292, count, []) }
+    static func durationMinutes(_ count: Int) -> String { p(307, count, []) }
     /// {count} hours
-    static func durationHours(_ count: Int) -> String { p(293, count, []) }
+    static func durationHours(_ count: Int) -> String { p(308, count, []) }
     /// Your friend sees: that you're typing (only whether your left or right paw is typing, never which key), mouse mov
-    static var catLinkWhatIsShared: String { s(294) }
+    static var catLinkWhatIsShared: String { s(309) }
     /// With ⏸ Pause sharing my cat on, your cat disappears from your friend's screen and none of your activity is sent,
-    static var catLinkPauseAndDisconnect: String { s(295) }
+    static var catLinkPauseAndDisconnect: String { s(310) }
     /// You've worked for {duration}. Time for a break
-    static func breakTitle(_ duration: Any) -> String { f(296, [("duration", duration)]) }
+    static func breakTitle(_ duration: Any) -> String { f(311, [("duration", duration)]) }
     /// {who} · online
-    static func friendLabelOnline(_ who: Any) -> String { f(297, [("who", who)]) }
+    static func friendLabelOnline(_ who: Any) -> String { f(312, [("who", who)]) }
     /// {who} · offline
-    static func friendLabelOffline(_ who: Any) -> String { f(298, [("who", who)]) }
+    static func friendLabelOffline(_ who: Any) -> String { f(313, [("who", who)]) }
     /// {who} · reconnecting…
-    static func friendLabelReconnecting(_ who: Any) -> String { f(299, [("who", who)]) }
+    static func friendLabelReconnecting(_ who: Any) -> String { f(314, [("who", who)]) }
     /// {name} done
-    static func alertDone(_ name: Any) -> String { f(300, [("name", name)]) }
+    static func alertDone(_ name: Any) -> String { f(315, [("name", name)]) }
     /// Linked with {friend} ●
-    static func linkedWithDot(_ friend_: Any) -> String { f(301, [("friend", friend_)]) }
+    static func linkedWithDot(_ friend_: Any) -> String { f(316, [("friend", friend_)]) }
     /// Reconnect ({code})
-    static func reconnectCode(_ code: Any) -> String { f(302, [("code", code)]) }
+    static func reconnectCode(_ code: Any) -> String { f(317, [("code", code)]) }
     /// {name}'s cat is on your desktop now. It types and moves the mouse along with them.
-    static func catLinkFriendArrived(_ name: Any) -> String { f(303, [("name", name)]) }
+    static func catLinkFriendArrived(_ name: Any) -> String { f(318, [("name", name)]) }
     /// The pairing code is copied to the clipboard:
-    static func pairingCodeCopied(_ code: Any) -> String { f(304, [("code", code)]) }
+    static func pairingCodeCopied(_ code: Any) -> String { f(319, [("code", code)]) }
     /// Link with this pairing code?
-    static func linkWithThisCode(_ code: Any) -> String { f(305, [("code", code)]) }
+    static func linkWithThisCode(_ code: Any) -> String { f(320, [("code", code)]) }
     /// ⌨ Keys today {keys}
-    static func keysTodayWin(_ keys: Any) -> String { f(306, [("keys", keys)]) }
+    static func keysTodayWin(_ keys: Any) -> String { f(321, [("keys", keys)]) }
     /// 🆕 New version {version} (click to update)
-    static func newVersionClickToUpdateWin(_ version: Any) -> String { f(307, [("version", version)]) }
+    static func newVersionClickToUpdateWin(_ version: Any) -> String { f(322, [("version", version)]) }
     /// A new Whisku version is available: {latest}
-    static func updateAvailablePrompt(_ latest: Any, _ current: Any, _ path: Any) -> String { f(308, [("latest", latest), ("current", current), ("path", path)]) }
+    static func updateAvailablePrompt(_ latest: Any, _ current: Any, _ path: Any) -> String { f(323, [("latest", latest), ("current", current), ("path", path)]) }
     /// Version v{version}. No newer version has been published yet.
-    static func noNewerVersionWin(_ version: Any) -> String { f(309, [("version", version)]) }
+    static func noNewerVersionWin(_ version: Any) -> String { f(324, [("version", version)]) }
     /// Version v{version} is the latest version.
-    static func latestVersionWin(_ version: Any) -> String { f(310, [("version", version)]) }
+    static func latestVersionWin(_ version: Any) -> String { f(325, [("version", version)]) }
     /// Couldn't change {path}
-    static func couldntChange(_ path: Any) -> String { f(311, [("path", path)]) }
+    static func couldntChange(_ path: Any) -> String { f(326, [("path", path)]) }
     /// To turn the alerts off, use Settings → Alerts.
-    static var alertsOffHint: String { s(312) }
+    static var alertsOffHint: String { s(327) }
 
     private static let en: [String] = [
         "Whisku keyboard cat",
@@ -789,6 +819,21 @@ enum Loc {
         "Make your own cat ↗",
         "This look can't be used",
         "Copy the problems",
+        "Outline",
+        "Nose",
+        "Mouth",
+        "Off",
+        "As the cat",
+        "This look's own",
+        "Gray",
+        "Dark gray",
+        "Light",
+        "Brown",
+        "Pink",
+        "Rose",
+        "Black",
+        "My {cat}",
+        "The outline, nose and mouth are saved in the look you wear. On a built-in cat, the first change makes a look of its own.",
         "Delete the look “{name}”?",
         "It goes to the Trash.",
         "It goes to the Recycle Bin.",
@@ -1105,6 +1150,21 @@ enum Loc {
         "做一只自己的猫 ↗",
         "这个造型无法使用",
         "复制问题",
+        "轮廓线",
+        "鼻子",
+        "嘴巴",
+        "不显示",
+        "和小猫一样",
+        "这个造型自己的",
+        "灰色",
+        "深灰色",
+        "浅色",
+        "棕色",
+        "粉色",
+        "玫瑰色",
+        "黑色",
+        "我的{cat}",
+        "轮廓线、鼻子和嘴巴会保存在你正在用的造型里。如果是内置的小猫，第一次修改时会为它新建一个造型。",
         "删除造型“{name}”？",
         "它会被移到废纸篓。",
         "它会被移到回收站。",
@@ -1421,6 +1481,21 @@ enum Loc {
         "做一隻自己的貓 ↗",
         "這個造型無法使用",
         "複製問題",
+        "輪廓線",
+        "鼻子",
+        "嘴巴",
+        "不顯示",
+        "和貓咪一樣",
+        "這個造型自己的",
+        "灰色",
+        "深灰色",
+        "淺色",
+        "棕色",
+        "粉紅色",
+        "玫瑰色",
+        "黑色",
+        "我的{cat}",
+        "輪廓線、鼻子和嘴巴會儲存在你正在使用的造型裡。如果是內建的貓咪，第一次修改時會為牠建立一個新造型。",
         "刪除造型「{name}」？",
         "它會被移到垃圾桶。",
         "它會被移到資源回收筒。",
@@ -1737,6 +1812,21 @@ enum Loc {
         "自分の猫をつくる ↗",
         "この見た目は使えません",
         "問題をコピー",
+        "輪郭線",
+        "鼻",
+        "口",
+        "なし",
+        "猫と同じ",
+        "この見た目の色",
+        "グレー",
+        "ダークグレー",
+        "明るい色",
+        "茶色",
+        "ピンク",
+        "ローズ",
+        "黒",
+        "わたしの{cat}",
+        "輪郭線・鼻・口は、いま着ている見た目に保存されます。最初からいる猫の場合は、最初の変更でその猫の見た目が作られます。",
         "見た目「{name}」を削除しますか？",
         "ゴミ箱に移動します。",
         "ごみ箱に移動します。",
@@ -2053,6 +2143,21 @@ enum Loc {
         "나만의 고양이 만들기 ↗",
         "이 외형은 사용할 수 없어요",
         "문제 복사",
+        "윤곽선",
+        "코",
+        "입",
+        "없음",
+        "고양이와 같게",
+        "이 외형의 색",
+        "회색",
+        "진회색",
+        "밝은색",
+        "갈색",
+        "분홍색",
+        "장밋빛",
+        "검은색",
+        "나의 {cat}",
+        "윤곽선, 코, 입은 지금 입은 외형에 저장돼요. 기본 고양이라면 처음 바꿀 때 그 고양이의 외형이 새로 만들어져요.",
         "외형 ‘{name}’을(를) 삭제할까요?",
         "휴지통으로 이동해요.",
         "휴지통으로 이동해요.",
@@ -2369,6 +2474,21 @@ enum Loc {
         "Créer votre chat ↗",
         "Ce style ne peut pas être utilisé",
         "Copier les problèmes",
+        "Contour",
+        "Nez",
+        "Bouche",
+        "Aucun",
+        "Comme le chat",
+        "Celui du style",
+        "Gris",
+        "Gris foncé",
+        "Clair",
+        "Marron",
+        "Rose",
+        "Vieux rose",
+        "Noir",
+        "Mon {cat}",
+        "Le contour, le nez et la bouche sont enregistrés dans le style que porte votre chat. Pour un chat intégré, le premier changement lui crée un style à lui.",
         "Supprimer le style « {name} » ?",
         "Il ira dans la Corbeille.",
         "Il ira dans la Corbeille.",
@@ -2685,6 +2805,21 @@ enum Loc {
         "Crea tu propio gato ↗",
         "Este estilo no se puede usar",
         "Copiar los problemas",
+        "Contorno",
+        "Nariz",
+        "Boca",
+        "Ninguno",
+        "Como el gato",
+        "El del estilo",
+        "Gris",
+        "Gris oscuro",
+        "Claro",
+        "Marrón",
+        "Rosa",
+        "Rosa palo",
+        "Negro",
+        "Mi {cat}",
+        "El contorno, la nariz y la boca se guardan en el estilo que lleva tu gato. Con un gato incluido, el primer cambio le crea un estilo propio.",
         "¿Eliminar el estilo «{name}»?",
         "Se moverá a la Papelera.",
         "Se moverá a la Papelera de reciclaje.",

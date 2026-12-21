@@ -615,6 +615,86 @@ private:
     }
 };
 
+// MARK: - JSON writer (LookJSON.write on the Mac)
+
+/// The shortest text that reads back as the same number; whole numbers without a point.
+inline std::string jsonNumber(double d) {
+    char b[40];
+    if (d == std::floor(d) && std::fabs(d) < 1e15) { snprintf(b, sizeof b, "%lld", (long long)d); return b; }
+    for (int p = 1; p <= 17; ++p) {
+        snprintf(b, sizeof b, "%.*g", p, d);
+        if (strtod(b, nullptr) == d) break;
+    }
+    return b;
+}
+
+inline std::string jsonQuote(const std::string& s) {
+    std::string out = "\"";
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04X", c); out += b; }
+                else out += (char)c;
+        }
+    }
+    return out + "\"";
+}
+
+inline std::string jsonCompact(const Value& v) {
+    std::string o;
+    switch (v.type) {
+        case Value::Null: return "null";
+        case Value::Bool: return v.boolean ? "true" : "false";
+        case Value::Number: return jsonNumber(v.number);
+        case Value::String: return jsonQuote(v.str);
+        case Value::Array:
+            o = "[";
+            for (size_t i = 0; i < v.items.size(); ++i) { if (i) o += ","; o += jsonCompact(v.items[i]); }
+            return o + "]";
+        case Value::Object:
+            o = "{";
+            for (size_t i = 0; i < v.items.size(); ++i) { if (i) o += ","; o += jsonQuote(v.keys[i]) + ":" + jsonCompact(v.items[i]); }
+            return o + "}";
+    }
+    return "null";
+}
+
+/// JSON text for an object (a look file): each member on a line, and each member of an object inside it too (the
+/// colors, each part); everything deeper on one line. Settings writes a look back this way after changing a color,
+/// with every other key (notes, keys a newer Whisku knows) kept as it was.
+inline std::string jsonWrite(const Value& root) {
+    std::string out = "{\n";
+    for (size_t i = 0; i < root.items.size(); ++i) {
+        if (i) out += ",\n";
+        const Value& m = root.items[i];
+        out += "  " + jsonQuote(root.keys[i]) + ": ";
+        if (m.type == Value::Object && !m.items.empty()) {
+            out += "{\n";
+            for (size_t k = 0; k < m.items.size(); ++k) {
+                if (k) out += ",\n";
+                out += "    " + jsonQuote(m.keys[k]) + ": " + jsonCompact(m.items[k]);
+            }
+            out += "\n  }";
+        } else {
+            out += jsonCompact(m);
+        }
+    }
+    return out + "\n}\n";
+}
+
+/// "#RRGGBB", or "#RRGGBBAA" when it isn't opaque.
+inline std::string colorHex(Color c) {
+    char b[12];
+    if (c.a == 255) snprintf(b, sizeof b, "#%02X%02X%02X", c.r, c.g, c.b);
+    else snprintf(b, sizeof b, "#%02X%02X%02X%02X", c.r, c.g, c.b, c.a);
+    return b;
+}
+
 // MARK: - Checks
 
 inline std::string partList() {
