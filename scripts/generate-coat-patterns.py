@@ -113,7 +113,7 @@ def quads(strokes):   # a nearly straight line as a thin quad
         ring = thick([pts[0], pts[len(pts) // 2], pts[-1]], w)
         out.append({"fill": hexa(rgb, a), "points": [head_uv(x, y) for x, y in ring]})
     return out
-def bib_on_ball(ring, chin=29.5):
+def bib_on_ball(ring, chin=29.5, spacing=4.5):
     """The Orange & white's white bib on the head ball. Below the chin every point of the map is one point (the ball's
     bottom), so the bib is cut just above the chin and its bottom runs along the map's bottom edge between the cut's
     two ends: it covers the whole underside of the head, as the bib did when it reached past the head."""
@@ -124,13 +124,61 @@ def bib_on_ball(ring, chin=29.5):
     out, acc = [], 0.0
     for i, q in enumerate(cut):   # thin the outline (about a point every 4.5 units), keeping the cut's two ends
         acc += math.dist(q, cut[i - 1]) if i else 0
-        if i in keep or i == 0 or acc >= 4.5: out.append((i, q)); acc = 0
+        if i in keep or i == 0 or acc >= spacing: out.append((i, q)); acc = 0
     uv = []
     for i, (x, y) in out:
         uv.append(head_uv(x, y))
         if i == ends[0]: uv.append([uv[-1][0], 100.0])
         if i == ends[1]: uv.insert(len(uv) - 1, [uv[-1][0], 100.0])
     return uv
+
+def inside(ring, u, v):
+    hit = False
+    for a in range(len(ring)):
+        (au, av), (bu, bv) = ring[a], ring[a - 1]
+        if (av > v) != (bv > v) and u < (bu - au) * (v - av) / (bv - av) + au: hit = not hit
+    return hit
+def crossing(p, q, a, b):   # where segment p→q crosses a→b: (t along p→q, u along a→b), or None
+    d = (q[0] - p[0]) * (b[1] - a[1]) - (q[1] - p[1]) * (b[0] - a[0])
+    if abs(d) < 1e-12: return None
+    t = ((a[0] - p[0]) * (b[1] - a[1]) - (a[1] - p[1]) * (b[0] - a[0])) / d
+    u = ((a[0] - p[0]) * (q[1] - p[1]) - (a[1] - p[1]) * (q[0] - p[0])) / d
+    return (t, u) if 0 <= t < 1 and 0 <= u < 1 else None
+def cut_out(ring, hole):
+    """A stripe's ring with the part inside the blaze cut away (their outlines cross twice, if at all): the stripe ends
+    where the white fur begins, as it looked when the white was painted over it."""
+    xs = []
+    for i in range(len(ring)):
+        p, q = ring[i], ring[(i + 1) % len(ring)]
+        for j in range(len(hole)):
+            hit = crossing(p, q, hole[j], hole[(j + 1) % len(hole)])
+            if hit: xs.append((i + hit[0], j + hit[1], [round(p[0] + (q[0] - p[0]) * hit[0], 2), round(p[1] + (q[1] - p[1]) * hit[0], 2)]))
+    if not xs: return ring
+    assert len(xs) == 2, len(xs)
+    (s1, h1, x1), (s2, h2, x2) = sorted(xs)
+    def walk(r, frm, to):   # the points strictly after position `frm` up to position `to`, forward round r
+        end = int(to) if to > frm else int(to) + len(r)
+        return [r[k % len(r)] for k in range(int(frm) + 1, end + 1)]
+    def mid_in(path, r): return bool(path) and inside(r, *path[len(path) // 2])
+    a, b = walk(ring, s1, s2), walk(ring, s2, s1)
+    start, kept, finish = (x1, a, x2) if not mid_in(a, hole) else (x2, b, x1)
+    hs, hf = (h1, h2) if start is x1 else (h2, h1)
+    forward, backward = walk(hole, hf, hs), walk(hole, hs, hf)[::-1]   # round the blaze from `finish` back to `start`
+    edge = forward if mid_in(forward, ring) else backward
+    return [start] + kept + [finish] + edge
+def blaze_notch(blaze):
+    """The orange over the head map with the blaze left out (it's fur): the map's top and sides, and round the blaze.
+    Where the blaze's edge reaches the map's lines u 5 and 95 (90° to each side: seen from the front, the head's lower
+    outline), the orange goes straight across to the map's side instead of following them down under the chin: along
+    the outline it would leave a strip with no width, drawn as a faint line."""
+    n = len(blaze)
+    k = next(i for i in range(n) if blaze[i][1] == 100.0 and blaze[(i + 1) % n][1] == 100.0)
+    path = [blaze[(k + 2 + i) % n] for i in range(n - 2)]   # from one chin end round the blaze to the other
+    if path[0][0] < path[-1][0]: path.reverse()   # from the right one, as the map's edge runs
+    side = lambda p: p[0] <= 5.0 + 1e-9 or p[0] >= 95.0 - 1e-9
+    while len(path) > 2 and side(path[0]) and side(path[1]): path.pop(0)
+    while len(path) > 2 and side(path[-1]) and side(path[-2]): path.pop()
+    return [[0, 0], [100, 0], [100, path[0][1]]] + path + [[0, path[-1][1]]]
 
 def islands(shapes):   # same-colored shapes as one shape: the first ring, the others as separate islands
     by = {}
@@ -157,11 +205,15 @@ def builtin_looks():
     body = [x for x in m if not x[0]]
     face = [x for x in m if x[0] is True and x[2] != MILK]
     bib = [x for x in m if x[0] is True and x[2] == MILK][0]
+    # Every white part is fur (the user, 12-20): the face's white blaze, down past the chin, is left out of the orange.
+    blaze = bib_on_ball(bib[4], spacing=2.5)
+    stripes = islands(fills([x for x in face if not x[1]], head_uv) + quads([x for x in face if x[1]]))
+    for sh in stripes:
+        sh["points"] = cut_out(sh["points"], blaze)
+        if "holes" in sh: sh["holes"] = [cut_out(r, blaze) for r in sh["holes"]]
     parts = {"belly": fills(body, belly_uv),
-             # orange over the whole head (a whole-part fill), the face stripes, the white bib down past the chin (so it
-             # reaches the head's edge there)
-             "head": [rect(0, 0, 100, 100, GINGER)] + islands(fills([x for x in face if not x[1]], head_uv) + quads([x for x in face if x[1]]))
-                     + [{"fill": hexa(MILK), "points": bib_on_ball(bib[4])}],
+             # orange over the head but the blaze (straight edges, close together), then the face stripes
+             "head": [{"fill": hexa(GINGER), "smooth": False, "points": blaze_notch(blaze)}] + stripes,
              "leftEar": [rect(-5, -5, 105, 115, GINGER)], "rightEar": [rect(-5, -5, 105, 115, GINGER)],
              "tail": [rect(-2, -10, 102, 110, GINGER), {**rect(48, -10, 53, 110, 0), "fill": hexa(0xA57543, .5), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
     parts.update({p: [rect(-5, -15, SOCK, 115, GINGER)] for p in ARMS}); parts.update({p: [rect(-5, -15, HIND_SOCK, 115, GINGER)] for p in HINDS})
