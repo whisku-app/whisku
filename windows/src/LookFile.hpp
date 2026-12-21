@@ -56,7 +56,7 @@ inline Kind kind(Part p) {
 /// No limit on shapes (colors), but Windows pays per filled shape: more than this many gets a note (the speed
 /// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color. Points and area are limits.
 inline size_t suggestedShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
-inline size_t maxDrawnPoints(Part p) { return kind(p) == Kind::Surface ? 300 : kind(p) == Kind::Ear ? 40 : 100; }
+inline size_t maxDrawnPoints(Part p) { return kind(p) == Kind::Surface ? 1000 : kind(p) == Kind::Ear ? 120 : 300; }
 
 /// The part's size at rest in cat units, for the whole 0-100 grid (u, v). Used to count drawn points, so it
 /// must be the same in every checker: legs and the tail run along u and across v.
@@ -116,7 +116,7 @@ struct Result {
     std::vector<Problem> problems;
 };
 
-constexpr size_t MaxFileBytes = 128 * 1024;   // room for every limit even pretty-printed (a number per line)
+constexpr size_t MaxFileBytes = 512 * 1024;   // room for every limit even pretty-printed (a number per line)
 constexpr size_t MaxNameLength = 40;
 constexpr int64_t MaxAreaPerPart = 15000;           // grid units², 1.5 times the part's 100 x 100 grid
 constexpr size_t StrokeWeight = 6;                  // a stroke's drawn points count 6 times (strokes draw slowly)

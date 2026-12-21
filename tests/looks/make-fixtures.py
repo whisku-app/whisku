@@ -19,6 +19,8 @@ cases = []   # (file name, kind, codes, bytes)
 REST = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}          # every other part (legs): (60, 16)
 SURFACE, EAR = {"head", "belly", "back"}, {"leftEar", "rightEar"}
+# Drawn points per part (docs/look-format.md "Limits"): head, belly and back; ears; legs and the tail.
+SURFACE_MAX, EAR_MAX, BENDING_MAX = 1000, 120, 300
 
 
 def rest(part):
@@ -236,35 +238,65 @@ TINY_QUAD = rect(1, 2, 1, 2)                                                    
 TINY_PENTA = {"fill": "#000000", "smooth": False, "points": [[1, 1], [2, 1], [2.5, 1.5], [2, 2], [1, 2]]}  # 5
 
 
-def bending_fills(part, target, max_shapes=3):
+def comb(teeth, u0=4, u1=96, v0=8, v1=92):
+    """One fill inside the head map with `teeth` teeth hanging down: long edges on a single shape."""
+    w = (u1 - u0) / (2 * teeth)
+    pts = [[u0, v0], [u1, v0]]
+    for t in range(teeth):
+        x = u1 - 2 * t * w
+        pts += [[x, v1], [x - w, v1], [x - w, v0 + 6]]
+    pts[-1] = [u0, v1]   # the last tooth ends at the left edge
+    return {"fill": "#000000", "smooth": False, "points": pts}
+
+
+def bending_fills(part, target, max_shapes=6):
     """Straight fills drawn with exactly `target` points where every edge is cut (legs, the tail, the head). On the head
-    they stay inside the map (edges past it count almost nothing: they're measured on the head ball)."""
+    they stay inside the map (edges past it count almost nothing: they're measured on the head ball): a comb with as
+    many teeth as fit, then strips; on legs and the tail, thin strips (their area stays under the limit)."""
     head = part == "head"
     u0, u1 = (0, 100) if head else (-50, 150)
+    h = 20 if head else 10
     shapes, left, v = [], target, (10 if head else -40)
-    while left - cost(rect(u0, u1, v, v + 20), part) >= (12 if head else 1):   # the head: room left to fine-tune
-        shapes.append(rect(u0, u1, v, v + 20))
+    if head:
+        teeth = 0
+        while cost(comb(teeth + 1), part) <= target - 60:
+            teeth += 1
+        if teeth:
+            shapes.append(comb(teeth))
+            left -= cost(shapes[-1], part)
+    while left - cost(rect(u0, u1, v, v + h), part) >= (12 if head else 1) and v + h <= (100 if head else 150):
+        shapes.append(rect(u0, u1, v, v + h))
         left -= cost(shapes[-1], part)
-        v += 25
+        v += h + 5
     for extra in ([], [TINY_TRI], [TINY_QUAD], [TINY_PENTA]):
         need = left - sum(cost(x, part) for x in extra)
         if need == 0:
             return shapes + extra
         for c in range(1, 20001):
-            r = rect(u0, u0 + c / 100, v, v + 20)
+            r = rect(u0, u0 + c / 100, v, v + h)
             if cost(r, part) == need:
                 out = shapes + [r] + extra
-                assert len(out) <= max_shapes, (part, target)
+                assert len(out) <= max_shapes, (part, target, len(out))
                 return out
     raise ValueError((part, target))
 
 
 def stroke_drawn(part, d, v=50):
-    """A straight 2-point stroke along u drawn with exactly d points on any part (it counts 6d)."""
-    for c in range(1, 20001):
-        sh = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[-50, v], [-50 + c / 100, v]]}
-        if drawn(sh, part) == d:
-            return sh
+    """A straight stroke along u drawn with exactly d points on any part (it counts 6d): back and forth in passes 5
+    apart when one pass isn't enough, the last one as long as needed."""
+    for n in range(0, 21):
+        base = []
+        for i in range(n):
+            y = v + 5 * i
+            base += [[-50, y], [150, y]] if i % 2 == 0 else [[150, y], [-50, y]]
+        y, start, sign = v + 5 * n, (-50 if n % 2 == 0 else 150), (1 if n % 2 == 0 else -1)
+        for c in range(1, 20001):
+            sh = {"stroke": "#000000", "width": 12, "smooth": False, "points": base + [[start, y], [start + sign * c / 100, y]]}
+            got = drawn(sh, part)
+            if got == d:
+                return sh
+            if got > d:
+                break
     raise ValueError((part, d))
 
 
@@ -283,18 +315,18 @@ AREA2_LIMIT = 15000 * 2 * 10000
 
 
 def at_limits():
-    head = bending_fills("head", 300, 6)
-    check_part("head", head, 300)
-    ear = [poly(13, r=8), poly(13, r=5), poly(14, r=3)]                                               # 3 shapes, 40
-    check_part("leftEar", ear, 40)
-    tail = bending_fills("tail", 100)
-    check_part("tail", tail, 100)
-    leg = bending_fills("leftArmFront", 100)
-    check_part("leftArmFront", leg, 100)
-    striped = [stroke_drawn("rightArmBack", 16), TINY_QUAD]                                           # 96 + 4
-    check_part("rightArmBack", striped, 100)
-    belly = smooth_shapes("belly", 300)
-    check_part("belly", belly, 300)
+    head = bending_fills("head", SURFACE_MAX)
+    check_part("head", head, SURFACE_MAX)
+    ear = [poly(40, r=8), poly(40, r=5), poly(40, r=3)]                                               # 3 shapes, 120
+    check_part("leftEar", ear, EAR_MAX)
+    tail = bending_fills("tail", BENDING_MAX)
+    check_part("tail", tail, BENDING_MAX)
+    leg = bending_fills("leftArmFront", BENDING_MAX)
+    check_part("leftArmFront", leg, BENDING_MAX)
+    striped = [stroke_drawn("rightArmBack", 49), poly(6, r=1)]                                             # 294 + 6
+    check_part("rightArmBack", striped, BENDING_MAX)
+    belly = smooth_shapes("belly", SURFACE_MAX)
+    check_part("belly", belly, SURFACE_MAX)
     parts = {"head": head, "leftEar": ear, "rightEar": ear, "tail": tail, "leftArmFront": leg,
              "rightArmBack": striped, "belly": belly}
     for name, shapes in parts.items():
@@ -416,70 +448,71 @@ add("ok-whole-part-bowtie.whiskulook", "ok", "-", js(look(parts={"leftArmFront":
 with open(os.path.join(HERE, "..", "..", "shared", "looks", "orangeWhite.whiskulook"), encoding="utf-8") as fh:
     OW_PARTS = json.load(fh)["parts"]
 ow_head = sum(cost(x, "head") for x in OW_PARTS["head"])
-rest_head = [poly(300 - ow_head, r=4)]
-check_part("head", rest_head, 300 - ow_head)
+rest_head = [poly(SURFACE_MAX - ow_head, r=4)]
+check_part("head", rest_head, SURFACE_MAX - ow_head)
 add("ok-base-pattern-points.whiskulook", "ok", "-", js(look(base="orangeWhite", parts={"head": rest_head})))
 add("bad-base-pattern-points.whiskulook", "bad", "limit-points",
-    js(look(base="orangeWhite", parts={"head": [poly(301 - ow_head, r=4)]})))
+    js(look(base="orangeWhite", parts={"head": [poly(SURFACE_MAX + 1 - ow_head, r=4)]})))
 ow_ear_area2 = part_area2(OW_PARTS["leftEar"])
 assert ow_ear_area2 + part_area2([rect(0, 40, 0, 40)]) <= AREA2_LIMIT < ow_ear_area2 + part_area2([rect(0, 40, 0, 50)])
 add("ok-base-pattern-area.whiskulook", "ok", "-", js(look(base="orangeWhite", parts={"leftEar": [rect(0, 40, 0, 40)]})))
 add("bad-base-pattern-area.whiskulook", "bad", "limit-area",
     js(look(base="orangeWhite", parts={"leftEar": [rect(0, 40, 0, 50)]})))
 
-b300 = [poly(50, r=5) for _ in range(6)]   # straight edges are not cut on the belly: 6 × 50
-check_part("belly", b300, 300)
-add("ok-points-belly-300.whiskulook", "ok", "-", js(look(parts={"belly": b300})))
-b301 = [poly(50, r=5) for _ in range(5)] + [poly(51, r=5)]
-check_part("belly", b301, 301)
-add("bad-limit-points-belly.whiskulook", "bad", "limit-points", js(look(parts={"belly": b301})))
-add("ok-points-head-300.whiskulook", "ok", "-", js(look(parts={"head": bending_fills("head", 300, 6)})))
-add("bad-limit-points-head.whiskulook", "bad", "limit-points", js(look(parts={"head": bending_fills("head", 301, 6)})))
+b_max = [poly(200, r=5) for _ in range(5)]   # straight edges are not cut on the belly: 5 × 200
+check_part("belly", b_max, SURFACE_MAX)
+add(f"ok-points-belly-{SURFACE_MAX}.whiskulook", "ok", "-", js(look(parts={"belly": b_max})))
+b_over = [poly(200, r=5) for _ in range(4)] + [poly(201, r=5)]
+check_part("belly", b_over, SURFACE_MAX + 1)
+add("bad-limit-points-belly.whiskulook", "bad", "limit-points", js(look(parts={"belly": b_over})))
+add(f"ok-points-head-{SURFACE_MAX}.whiskulook", "ok", "-", js(look(parts={"head": bending_fills("head", SURFACE_MAX)})))
+add("bad-limit-points-head.whiskulook", "bad", "limit-points", js(look(parts={"head": bending_fills("head", SURFACE_MAX + 1)})))
 head_poly = poly(40, r=40, smooth=False)   # straight edges are cut on the head too
 assert cost(head_poly, "head") > 40, cost(head_poly, "head")
 add("ok-points-head-straight-split.whiskulook", "ok", "-", js(look(parts={"head": [head_poly]})))
-add("ok-points-belly-smooth-300.whiskulook", "ok", "-", js(look(parts={"belly": smooth_shapes("belly", 300)})))
-add("bad-limit-points-belly-smooth.whiskulook", "bad", "limit-points", js(look(parts={"belly": smooth_shapes("belly", 301)})))
-add("ok-points-ear-40.whiskulook", "ok", "-", js(look(parts={"rightEar": [poly(40)]})))
-add("bad-limit-points-ear.whiskulook", "bad", "limit-points", js(look(parts={"rightEar": [poly(41)]})))
-add("ok-points-ear-smooth-40.whiskulook", "ok", "-", js(look(parts={"leftEar": smooth_shapes("leftEar", 40)})))
-add("bad-limit-points-ear-smooth.whiskulook", "bad", "limit-points", js(look(parts={"leftEar": smooth_shapes("leftEar", 41)})))
-add("ok-points-tail-100.whiskulook", "ok", "-", js(look(parts={"tail": bending_fills("tail", 100)})))
-add("bad-limit-points-tail.whiskulook", "bad", "limit-points", js(look(parts={"tail": bending_fills("tail", 101)})))
+add(f"ok-points-belly-smooth-{SURFACE_MAX}.whiskulook", "ok", "-", js(look(parts={"belly": smooth_shapes("belly", SURFACE_MAX)})))
+add("bad-limit-points-belly-smooth.whiskulook", "bad", "limit-points", js(look(parts={"belly": smooth_shapes("belly", SURFACE_MAX + 1)})))
+add(f"ok-points-ear-{EAR_MAX}.whiskulook", "ok", "-", js(look(parts={"rightEar": [poly(EAR_MAX)]})))
+add("bad-limit-points-ear.whiskulook", "bad", "limit-points", js(look(parts={"rightEar": [poly(EAR_MAX + 1)]})))
+add(f"ok-points-ear-smooth-{EAR_MAX}.whiskulook", "ok", "-", js(look(parts={"leftEar": smooth_shapes("leftEar", EAR_MAX)})))
+add("bad-limit-points-ear-smooth.whiskulook", "bad", "limit-points", js(look(parts={"leftEar": smooth_shapes("leftEar", EAR_MAX + 1)})))
+add(f"ok-points-tail-{BENDING_MAX}.whiskulook", "ok", "-", js(look(parts={"tail": bending_fills("tail", BENDING_MAX)})))
+add("bad-limit-points-tail.whiskulook", "bad", "limit-points", js(look(parts={"tail": bending_fills("tail", BENDING_MAX + 1)})))
 leg_poly = poly(40, r=40, smooth=False)   # straight edges still cut on legs
 n_leg = cost(leg_poly, "rightArmFront")
-assert 40 < n_leg <= 100, n_leg
+assert 40 < n_leg <= BENDING_MAX, n_leg
 add("ok-points-leg-straight-split.whiskulook", "ok", "-", js(look(parts={"rightArmFront": [leg_poly]})))
-add("ok-points-leg-100.whiskulook", "ok", "-", js(look(parts={"rightArmBack": bending_fills("rightArmBack", 100)})))
-add("bad-limit-points-leg.whiskulook", "bad", "limit-points", js(look(parts={"rightArmBack": bending_fills("rightArmBack", 101)})))
+add(f"ok-points-leg-{BENDING_MAX}.whiskulook", "ok", "-", js(look(parts={"rightArmBack": bending_fills("rightArmBack", BENDING_MAX)})))
+add("bad-limit-points-leg.whiskulook", "bad", "limit-points", js(look(parts={"rightArmBack": bending_fills("rightArmBack", BENDING_MAX + 1)})))
 
 # strokes count 6 times
-sh = [stroke_drawn("belly", 49), poly(6)]      # 294 + 6
-check_part("belly", sh, 300)
-add("ok-stroke-weight-belly-300.whiskulook", "ok", "-", js(look(parts={"belly": sh})))
-sh = [stroke_drawn("belly", 49), poly(7)]      # 294 + 7
-check_part("belly", sh, 301)
+sh = [stroke_drawn("belly", 166), TINY_QUAD]      # 996 + 4
+check_part("belly", sh, SURFACE_MAX)
+add(f"ok-stroke-weight-belly-{SURFACE_MAX}.whiskulook", "ok", "-", js(look(parts={"belly": sh})))
+sh = [stroke_drawn("belly", 166), TINY_PENTA]     # 996 + 5
+check_part("belly", sh, SURFACE_MAX + 1)
 add("bad-limit-points-stroke-belly.whiskulook", "bad", "limit-points", js(look(parts={"belly": sh})))
-sh = [stroke_drawn("leftHindFront", 16), TINY_QUAD]     # 96 + 4
-check_part("leftHindFront", sh, 100)
-add("ok-stroke-weight-leg-100.whiskulook", "ok", "-", js(look(parts={"leftHindFront": sh})))
-sh = [stroke_drawn("leftHindFront", 16), TINY_PENTA]    # 96 + 5
-check_part("leftHindFront", sh, 101)
+sh = [stroke_drawn("leftHindFront", 49), poly(6, r=1)]     # 294 + 6
+check_part("leftHindFront", sh, BENDING_MAX)
+add(f"ok-stroke-weight-leg-{BENDING_MAX}.whiskulook", "ok", "-", js(look(parts={"leftHindFront": sh})))
+sh = [stroke_drawn("leftHindFront", 49), poly(7, r=1)]     # 294 + 7
+check_part("leftHindFront", sh, BENDING_MAX + 1)
 add("bad-limit-points-stroke-leg.whiskulook", "bad", "limit-points", js(look(parts={"leftHindFront": sh})))
-sh = [stroke_drawn("rightEar", 6), TINY_QUAD]  # 36 + 4
-check_part("rightEar", sh, 40)
-add("ok-stroke-weight-ear-40.whiskulook", "ok", "-", js(look(parts={"rightEar": sh})))
-sh = [stroke_drawn("rightEar", 6), TINY_PENTA]  # 36 + 5
-check_part("rightEar", sh, 41)
+sh = [stroke_drawn("rightEar", 19), poly(6, r=1)]  # 114 + 6
+check_part("rightEar", sh, EAR_MAX)
+add(f"ok-stroke-weight-ear-{EAR_MAX}.whiskulook", "ok", "-", js(look(parts={"rightEar": sh})))
+sh = [stroke_drawn("rightEar", 19), poly(7, r=1)]  # 114 + 7
+check_part("rightEar", sh, EAR_MAX + 1)
 add("bad-limit-points-stroke-ear.whiskulook", "bad", "limit-points", js(look(parts={"rightEar": sh})))
 # A straight stroke on the head counts by its length too, measured on the head ball (past the map it counts almost
 # nothing): a zigzag across the face is well over the limit with the stroke weight.
-long_line = {"stroke": "#000000", "width": 12, "smooth": False, "points": [[0, 20], [100, 20], [0, 50], [100, 50]]}
-assert cost(long_line, "head") > 300, cost(long_line, "head")
+long_line = {"stroke": "#000000", "width": 12, "smooth": False,
+             "points": [[0, 20], [100, 20], [0, 35], [100, 35], [0, 50], [100, 50], [0, 65], [100, 65]]}
+assert cost(long_line, "head") > SURFACE_MAX, cost(long_line, "head")
 add("bad-limit-points-stroke-straight-head.whiskulook", "bad", "limit-points", js(head(long_line)))
 sh = [{"stroke": "#000000", "width": 2, "points": [[20, 20], [40, 30], [60, 20]]}]   # smooth stroke on the tail
-add("ok-stroke-smooth-tail.whiskulook", "ok" if cost(sh[0], "tail") <= 100 else "bad", "-", js(look(parts={"tail": sh})))
-assert cost(sh[0], "tail") <= 100
+add("ok-stroke-smooth-tail.whiskulook", "ok" if cost(sh[0], "tail") <= BENDING_MAX else "bad", "-", js(look(parts={"tail": sh})))
+assert cost(sh[0], "tail") <= BENDING_MAX
 
 add("ok-area-15000.whiskulook", "ok", "-", js(head({"fill": "#000000", "smooth": False,
                                                       "points": [[0, -25], [100, -25], [100, 125], [0, 125]]})))

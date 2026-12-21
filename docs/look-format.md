@@ -6,7 +6,7 @@ Whisku 1.6.0; the limits may still change).
 
 ## The file
 
-- One JSON object, UTF-8 (a BOM is allowed), at most 128 KB.
+- One JSON object, UTF-8 (a BOM is allowed), at most 512 KB.
 - Strict JSON: no comments, no trailing commas, no NaN or Infinity, no duplicate keys, nesting at most 16 deep.
 - Keys starting with `_` are comments and are ignored. Other unknown keys are ignored too, so newer files still load
   in older versions of Whisku; `--look-check` warns about each one.
@@ -111,9 +111,9 @@ limit, but each one costs a little drawing time (more on Windows).
 
 | Part | Drawn points | Shapes before a note |
 |---|---|---|
-| `head`, `belly`, `back` | 300 | 6 |
-| `leftEar`, `rightEar` | 40 | 3 |
-| legs and `tail` | 100 | 3 |
+| `head`, `belly`, `back` | 1000 | 6 |
+| `leftEar`, `rightEar` | 120 | 3 |
+| legs and `tail` | 300 | 3 |
 
 - **Shapes:** a part with more than the number above gets a note (`many-shapes`): the look loads, and can make Whisku
   use a little more CPU and battery.

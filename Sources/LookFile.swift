@@ -59,7 +59,7 @@ enum LookPart: String, CaseIterable {
     var suggestedShapes: Int { kind == .surface ? 6 : 3 }
     /// Legs and the tail bend, and head paint wraps around the head: every edge is drawn in short pieces.
     var cutsEveryEdge: Bool { kind == .bending || self == .head }
-    var maxDrawnPoints: Int { kind == .surface ? 300 : kind == .ear ? 40 : 100 }
+    var maxDrawnPoints: Int { kind == .surface ? 1000 : kind == .ear ? 120 : 300 }
 
     /// The part's size at rest in cat units, for the whole 0–100 grid (u, v). Used to count drawn points, so it
     /// must be the same in every checker: legs and the tail run along u and across v.
@@ -365,7 +365,7 @@ enum LookJSON {
 // MARK: - Checks
 
 enum LookCheck {
-    static let maxFileBytes = 128 * 1024   // room for every limit even pretty-printed (a number per line)
+    static let maxFileBytes = 512 * 1024   // room for every limit even pretty-printed (a number per line)
     static let maxNameLength = 40
     static let maxAreaPerPart: Int64 = 15000          // grid units², 1.5 times the part's 100 × 100 grid
     /// The built-in Shorthair and Orange & white as looks (fur + paint, base black; BuiltinLooks), read once. A look on
