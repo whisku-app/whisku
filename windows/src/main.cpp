@@ -1864,8 +1864,13 @@ bool importLook(AppState& app, HWND owner) {
         dialog.cButtons = 1;
         dialog.pButtons = buttons;
         dialog.nDefaultButton = IDOK;
+        // Looked up when needed: an exe without the common-controls 6 manifest (a MinGW build) gets comctl32 5.8,
+        // which has no task dialog, and importing it by name would stop the exe from starting at all.
+        using TaskDialogFn = HRESULT (WINAPI*)(const TASKDIALOGCONFIG*, int*, int*, BOOL*);
+        HMODULE controls = GetModuleHandleW(L"comctl32.dll");
+        auto taskDialog = controls ? reinterpret_cast<TaskDialogFn>(reinterpret_cast<void*>(GetProcAddress(controls, "TaskDialogIndirect"))) : nullptr;
         int pressed = 0;
-        if (FAILED(TaskDialogIndirect(&dialog, &pressed, nullptr, nullptr))) {
+        if (!taskDialog || FAILED(taskDialog(&dialog, &pressed, nullptr, nullptr))) {
             MessageBoxW(owner, content.c_str(), Loc::lookCantBeUsed(), MB_OK | MB_ICONWARNING);
         } else if (pressed == copyId) {
             writeClipboardText(owner, utf8ToWide(all));
