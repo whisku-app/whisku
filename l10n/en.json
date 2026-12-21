@@ -129,6 +129,7 @@
   "deleteLook": "Delete",
   "makeYourOwnCat": "Make your own cat ↗",
   "lookCantBeUsed": "This look can't be used",
+  "copyProblems": "Copy the problems",
   "deleteLookQuestion": "Delete the look “{name}”?",
   "lookGoesToTrash": "It goes to the Trash.",
   "lookGoesToRecycleBin": "It goes to the Recycle Bin.",

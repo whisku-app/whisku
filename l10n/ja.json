@@ -129,6 +129,7 @@
   "deleteLook": "削除",
   "makeYourOwnCat": "自分の猫をつくる ↗",
   "lookCantBeUsed": "この見た目は使えません",
+  "copyProblems": "問題をコピー",
   "deleteLookQuestion": "見た目「{name}」を削除しますか？",
   "lookGoesToTrash": "ゴミ箱に移動します。",
   "lookGoesToRecycleBin": "ごみ箱に移動します。",

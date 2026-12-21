@@ -129,6 +129,7 @@
   "deleteLook": "Eliminar",
   "makeYourOwnCat": "Crea tu propio gato ↗",
   "lookCantBeUsed": "Este estilo no se puede usar",
+  "copyProblems": "Copiar los problemas",
   "deleteLookQuestion": "¿Eliminar el estilo «{name}»?",
   "lookGoesToTrash": "Se moverá a la Papelera.",
   "lookGoesToRecycleBin": "Se moverá a la Papelera de reciclaje.",

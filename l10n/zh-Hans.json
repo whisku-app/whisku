@@ -129,6 +129,7 @@
   "deleteLook": "删除",
   "makeYourOwnCat": "做一只自己的猫 ↗",
   "lookCantBeUsed": "这个造型无法使用",
+  "copyProblems": "复制问题",
   "deleteLookQuestion": "删除造型“{name}”？",
   "lookGoesToTrash": "它会被移到废纸篓。",
   "lookGoesToRecycleBin": "它会被移到回收站。",

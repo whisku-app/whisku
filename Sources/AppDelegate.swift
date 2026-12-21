@@ -589,7 +589,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let lines = problems.prefix(8).map(\.line) + (problems.count > 8 ? ["… \(problems.count - 8) more"] : [])
                 alert.informativeText = lines.joined(separator: "\n")
                 alert.addButton(withTitle: Loc.ok)
-                if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+                alert.addButton(withTitle: Loc.copyProblems)
+                // Every problem goes on the clipboard, to send back to the AI that made the file (whisku.app/look).
+                let all = problems.map(\.line).joined(separator: "\n")
+                let copy: (NSApplication.ModalResponse) -> Void = { response in
+                    guard response == .alertSecondButtonReturn else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(all, forType: .string)
+                }
+                if let window { alert.beginSheetModal(for: window, completionHandler: copy) } else { copy(alert.runModal()) }
             }
             SettingsWindow.shared.looksChanged()
         }

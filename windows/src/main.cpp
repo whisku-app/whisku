@@ -1842,10 +1842,34 @@ bool importLook(AppState& app, HWND owner) {
     std::vector<look::Problem> problems;
     std::wstring file = looks::importFile(path, problems);
     if (file.empty()) {
-        std::string text;
-        for (size_t i = 0; i < problems.size() && i < 8; ++i) text += problems[i].line() + "\n";
+        std::string text, all;
+        for (size_t i = 0; i < problems.size(); ++i) {
+            all += problems[i].line() + "\n";
+            if (i < 8) text += problems[i].line() + "\n";
+        }
         if (problems.size() > 8) text += "... " + std::to_string(problems.size() - 8) + " more\n";
-        MessageBoxW(owner, utf8ToWide(text).c_str(), Loc::lookCantBeUsed(), MB_OK | MB_ICONWARNING);
+        // "Copy the problems" puts every one on the clipboard, to send back to the AI that made the file (whisku.app/look).
+        const std::wstring content = utf8ToWide(text);
+        constexpr int copyId = 100;
+        TASKDIALOG_BUTTON buttons[] = { { copyId, Loc::copyProblems() } };
+        TASKDIALOGCONFIG dialog{};
+        dialog.cbSize = sizeof(dialog);
+        dialog.hwndParent = owner;
+        dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+        dialog.dwCommonButtons = TDCBF_OK_BUTTON;
+        dialog.pszWindowTitle = L"Whisku";
+        dialog.pszMainIcon = TD_WARNING_ICON;
+        dialog.pszMainInstruction = Loc::lookCantBeUsed();
+        dialog.pszContent = content.c_str();
+        dialog.cButtons = 1;
+        dialog.pButtons = buttons;
+        dialog.nDefaultButton = IDOK;
+        int pressed = 0;
+        if (FAILED(TaskDialogIndirect(&dialog, &pressed, nullptr, nullptr))) {
+            MessageBoxW(owner, content.c_str(), Loc::lookCantBeUsed(), MB_OK | MB_ICONWARNING);
+        } else if (pressed == copyId) {
+            writeClipboardText(owner, utf8ToWide(all));
+        }
         return false;
     }
     setLook(app, file);

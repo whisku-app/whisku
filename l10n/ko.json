@@ -129,6 +129,7 @@
   "deleteLook": "삭제",
   "makeYourOwnCat": "나만의 고양이 만들기 ↗",
   "lookCantBeUsed": "이 외형은 사용할 수 없어요",
+  "copyProblems": "문제 복사",
   "deleteLookQuestion": "외형 ‘{name}’을(를) 삭제할까요?",
   "lookGoesToTrash": "휴지통으로 이동해요.",
   "lookGoesToRecycleBin": "휴지통으로 이동해요.",
