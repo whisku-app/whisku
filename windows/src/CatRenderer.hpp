@@ -67,7 +67,6 @@ public:
         using namespace Gdiplus;
         const look::Paint* paint = lookPaint ? lookPaint : look::Paint::builtin(settings.coatTheme);
         drawingLook = paint;
-        faceCoat = paint ? paint->baseCoat : settings.coatTheme;
         struct Reset { ~Reset() { drawingLook = nullptr; } } reset;
         const CatCoatTheme coat = paint ? paint->coat : settings.coatTheme;
         g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -137,9 +136,6 @@ private:
     /// The look being drawn right now (set for the length of one `draw` call): the user's own, or the Shorthair's or
     /// Orange & white's built-in one.
     static inline const look::Paint* drawingLook = nullptr;
-    /// The cat being drawn's own coat, for its face (the line of a closed eye): the Shorthair and the Orange & white are
-    /// drawn as the black cat with their look on.
-    static inline CatCoatTheme faceCoat = CatCoatTheme::ClassicBlack;
     /// A look's color for this part of the cat, if it sets one (only while drawing the user's own cat).
     static std::optional<Gdiplus::Color> lookColor(look::ColorKey k) { return drawingLook ? drawingLook->color(k) : std::nullopt; }
     // A look's outline: a line round the head and body, the ears, the tail and the tucked hind paws (the legs have their
@@ -1241,8 +1237,7 @@ private:
         // Mode 0: squeezed shut for a big yawn: > <
         if (physics.isYawning()) {
             float inward = -sign;   // toward the nose
-            // Amber lines would vanish on a tabby face: dark lines there.
-            Color lineCol = faceCoat == CatCoatTheme::OrangeWhite ? rgb(0x6B4426) : faceCoat == CatCoatTheme::Shorthair ? rgb(0x45484A) : eyeCol;
+            Color lineCol = eyeCol;   // closed eyes are lines in the eye color, on every cat (the user, 12-20)
             Pen p(lineCol, 2.6f);
             p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); p.SetLineJoin(LineJoinRound);
             PointF pts[3] = { PointF(-inward * 8.5f, -5.0f), PointF(inward * 6.5f, 0.5f), PointF(-inward * 8.5f, 5.5f) };
@@ -1253,7 +1248,7 @@ private:
 
         // Mode 0b: closed while the paws cover them (a password field); the line peeks out beside the paw.
         if (physics.coverLevel > 0.55f) {
-            Color lineCol = faceCoat == CatCoatTheme::OrangeWhite ? rgb(0x6B4426) : faceCoat == CatCoatTheme::Shorthair ? rgb(0x45484A) : eyeCol;
+            Color lineCol = eyeCol;
             GraphicsPath cp;
             addQuadBezier(cp, {-10.5f, 0.5f}, {0.0f, 3.0f}, {10.5f, 0.5f});
             Pen p(lineCol, 2.6f);

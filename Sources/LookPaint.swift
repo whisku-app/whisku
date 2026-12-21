@@ -25,7 +25,7 @@ final class LookPaint {
     let look: Look
     /// The cat drawn: the base's own, or the black cat for the Shorthair and Orange & white (their pattern is paint).
     let coat: CatCoatTheme
-    /// The cat the look starts from, for its face (the line of a closed eye).
+    /// The cat the look starts from (the Shorthair or the Orange & white for their built-in looks).
     let baseCoat: CatCoatTheme
     /// Belly, back, ears: points in the part's rest cat units (see `restPoint`). Head, legs and tail: grid units.
     private(set) var pieces: [LookPart: [Piece]] = [:]

@@ -84,9 +84,6 @@ enum CatRenderer {
     /// The look being drawn right now (set for the length of one `draw` call): the user's own, or the Shorthair's or
     /// Orange & white's built-in one.
     private static var drawingLook: LookPaint?
-    /// The cat being drawn's own coat, for its face (the line of a closed eye): the Shorthair and the Orange & white are
-    /// drawn as the black cat with their look on.
-    private static var faceCoat: CatCoatTheme = .classicBlack
     /// Pictures made from the command line (`--look-preview`) use these instead of this Mac's settings.
     static var pictureThemes: (keyboard: KeyboardTheme, eye: EyeColorTheme)?
 
@@ -143,7 +140,6 @@ enum CatRenderer {
         let ownCoat = physics.appearance?.coat ?? settings.coatTheme
         let look = (physics.appearance == nil ? activeLook : nil) ?? LookPaint.builtin(for: ownCoat)
         drawingLook = look
-        faceCoat = look?.baseCoat ?? ownCoat
         defer { drawingLook = nil }
         let coat = look?.coat ?? ownCoat
         let keyboardTheme = physics.appearance?.keyboard ?? pictureThemes?.keyboard ?? settings.keyboardTheme
@@ -1370,8 +1366,7 @@ enum CatRenderer {
         // Mode 0: squeezed shut for a big yawn: > <
         if physics.isYawning {
             let inward = -sign   // toward the nose
-            // Amber lines would vanish on a tabby face: dark lines there.
-            let lineColor = faceCoat == .orangeWhite ? rgb(0x6B4426) : faceCoat == .shorthair ? rgb(0x45484A) : eyeColor
+            let lineColor = eyeColor   // closed eyes are lines in the eye color, on every cat (the user, 12-20)
             ctx.setStrokeColor(lineColor.cgColor)
             ctx.setLineWidth(2.6)
             ctx.setLineCap(.round)
@@ -1386,7 +1381,7 @@ enum CatRenderer {
 
         // Mode 0b: closed while the paws cover them (a password field); the line peeks out beside the paw.
         if physics.coverLevel > 0.55 {
-            let lineColor = faceCoat == .orangeWhite ? rgb(0x6B4426) : faceCoat == .shorthair ? rgb(0x45484A) : eyeColor
+            let lineColor = eyeColor
             ctx.setStrokeColor(lineColor.cgColor)
             ctx.setLineWidth(2.6)
             ctx.setLineCap(.round)

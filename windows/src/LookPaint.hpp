@@ -376,7 +376,7 @@ public:
 
     /// The cat drawn: the base's own, or the black cat for the Shorthair and Orange & white (their pattern is paint).
     CatCoatTheme coat = CatCoatTheme::ClassicBlack;
-    /// The cat the look starts from, for its face (the line of a closed eye).
+    /// The cat the look starts from (the Shorthair or the Orange & white for their built-in looks).
     CatCoatTheme baseCoat = CatCoatTheme::ClassicBlack;
     static CatCoatTheme baseCoatOf(Base b) {
         switch (b) {
