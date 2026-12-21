@@ -938,7 +938,6 @@ private struct CatTab: View {
                         Spacer()
                         Link(Loc.makeYourOwnCat, destination: URL(string: "https://whisku.app/look/")!)
                     }
-                    Note(Loc.everyCatIsALook)
                 }
                 FlowRow(spacing: 18, lineSpacing: 8) {
                     ForEach(LookPalette.keys, id: \.self) { colorItem($0) }
