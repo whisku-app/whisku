@@ -106,21 +106,22 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 
 ## Limits
 
-Each part may have only so many drawn points and so much painted area, so a look stays quick to draw. Shapes have no
-limit, but each one costs a little drawing time (more on Windows).
+Each part may have only so many points and so much painted area, so a look stays quick to draw. A part's points are
+its shapes' drawn points (below), plus 7 for each shape: every shape costs a fill or a line, however small. Shapes have
+no limit of their own.
 
-| Part | Drawn points | Shapes before a note |
+| Part | Points | Shapes before a note |
 |---|---|---|
-| `head`, `belly`, `back` | 1000 | 6 |
-| `leftEar`, `rightEar` | 120 | 3 |
-| legs and `tail` | 300 | 3 |
+| `head`, `belly`, `back` | 500 | 6 |
+| `leftEar`, `rightEar` | 60 | 3 |
+| legs and `tail` | 150 | 3 |
 
 - **Shapes:** a part with more than the number above gets a note (`many-shapes`): the look loads, and can make Whisku
   use a little more CPU and battery.
 - **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
   holes included, added up.
 - **On the Shorthair or orange-and-white base**, the cat's own pattern is drawn too, so its points and area count
-  with the look's (`--look-check` lists them). The orange-and-white head's pattern alone is 263 drawn points.
+  with the look's (`--look-check` lists them). The orange-and-white head's pattern alone counts 332 points.
 - **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on the head, a
   leg or the tail are cut into pieces of at most 3 cat units (those bend or wrap around the head), so a long edge
   counts as several points. On the head, an edge is measured by its true length on the head ball (the flat map is
@@ -128,10 +129,11 @@ limit, but each one costs a little drawing time (more on Windows).
   Straight edges of filled shapes on the belly, back and ears count once.
 - **A whole part:** on the head, a leg or the tail, a fill that's a four-cornered rectangle (no holes, its corners in
   order round it) covering the part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head: wherever head paint can show)
-  and counts as its 4 points. A head colored all over this way (with other paint on top) is cheap.
+  and is drawn with its 4 points. A head colored all over this way (with other paint on top) is cheap.
 - **Strokes count 6 times:** lines are much slower to draw than filled shapes, so each drawn point of a stroke counts
   as 6. For stripes, a thin filled shape is cheaper than a stroke.
-- A file over a limit (drawn points or area) is refused, with every problem listed. `--look-check` prints each part's
+- **Each shape counts 7 more:** so a look made of many tiny shapes still draws quickly.
+- A file over a limit (points or area) is refused, with every problem listed. `--look-check` prints each part's
   numbers.
 - Fewer shapes draw faster: put all the paint of one color in one shape: the first ring in `points`, the
   others in `holes` (rings that cross each other draw wrongly; separate islands are fine).
@@ -153,7 +155,8 @@ Every checker counts the same way, with whole numbers:
 4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
    first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges of fills, `"smooth":
    false`, on the belly, back and ears), a ring counts its own points. A whole-part fill (above) counts 4. A shape's
-   drawn points are those of all its rings; a stroke's count 6 times toward the part's limit.
+   drawn points are those of all its rings. Toward the part's limit a shape counts its drawn points (6 times for a
+   stroke) plus 7.
 5. The area of a ring is half of `|Σ (c(pᵢ.u) × c(pᵢ₊₁.v) − c(pᵢ₊₁.u) × c(pᵢ.v))|`, in 1/10,000 grid units²; strokes
    have no area.
 

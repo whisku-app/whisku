@@ -59,7 +59,7 @@ enum LookPart: String, CaseIterable {
     var suggestedShapes: Int { kind == .surface ? 6 : 3 }
     /// Legs and the tail bend, and head paint wraps around the head: every edge is drawn in short pieces.
     var cutsEveryEdge: Bool { kind == .bending || self == .head }
-    var maxDrawnPoints: Int { kind == .surface ? 1000 : kind == .ear ? 120 : 300 }
+    var maxDrawnPoints: Int { kind == .surface ? 500 : kind == .ear ? 60 : 150 }
 
     /// The part's size at rest in cat units, for the whole 0–100 grid (u, v). Used to count drawn points, so it
     /// must be the same in every checker: legs and the tail run along u and across v.
@@ -378,6 +378,7 @@ enum LookCheck {
         return out
     }()
     static let strokeWeight = 6                       // a stroke's drawn points count 6 times (strokes draw slowly)
+    static let shapePoints = 7                        // and each shape counts 7 more (each one costs a fill or a line)
     static let minCoordinate = -50.0
     static let maxCoordinate = 150.0
     static let maxStrokeWidth = 12.0
@@ -495,9 +496,9 @@ enum LookCheck {
             + shape.holes.reduce(0) { $0 + drawnPoints($1, closed: true, split: split, size: part.restSize, head: head) }
     }
 
-    /// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke.
+    /// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke, and 7 more.
     static func cost(_ shape: LookShape, in part: LookPart) -> Int {
-        drawnPoints(shape, in: part) * (shape.paint == .fill ? 1 : strokeWeight)
+        drawnPoints(shape, in: part) * (shape.paint == .fill ? 1 : strokeWeight) + shapePoints
     }
 
     /// Twice a ring's area, in 1/10,000 grid units² (the shoelace formula; exact).
@@ -689,9 +690,9 @@ enum LookCheck {
                         let baseDrawn = underneath.reduce(0) { $0 + cost($1, in: part) }
                         let withBase = baseDrawn > 0 ? ", \(baseDrawn) of them the base cat's own pattern" : ""
                         if drawn + baseDrawn > part.maxDrawnPoints {
-                            error("limit-points", path, "is drawn with \(drawn + baseDrawn) points\(withBase) (at most \(part.maxDrawnPoints); "
+                            error("limit-points", path, "counts \(drawn + baseDrawn) points\(withBase) (at most \(part.maxDrawnPoints); "
                                   + "smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, "
-                                  + "and a stroke's points count 6 times)")
+                                  + "a stroke's points count 6 times, and each shape counts 7 more)")
                         }
                         let baseArea = doubleArea(underneath)
                         let area = doubleArea(shapes) + baseArea
@@ -892,7 +893,7 @@ enum LookCheck {
                 let drawn = shapes.reduce(0) { $0 + cost($1, in: part) } + baseDrawn
                 let withBase = underneath.isEmpty ? "" : " (the base cat's own pattern: \(baseDrawn) points, area \(areaText(baseArea)))"
                 print("  \(part.rawValue): \(shapes.count) \(shapes.count == 1 ? "shape" : "shapes"), \(drawn) of \(part.maxDrawnPoints) "
-                      + "drawn points, area \(areaText(doubleArea(shapes) + baseArea)) of \(maxAreaPerPart)\(withBase)")
+                      + "points, area \(areaText(doubleArea(shapes) + baseArea)) of \(maxAreaPerPart)\(withBase)")
             }
             printProblems(problems)
             exit(0)

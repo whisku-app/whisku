@@ -56,7 +56,7 @@ inline Kind kind(Part p) {
 /// No limit on shapes (colors), but Windows pays per filled shape: more than this many gets a note (the speed
 /// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color. Points and area are limits.
 inline size_t suggestedShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
-inline size_t maxDrawnPoints(Part p) { return kind(p) == Kind::Surface ? 1000 : kind(p) == Kind::Ear ? 120 : 300; }
+inline size_t maxDrawnPoints(Part p) { return kind(p) == Kind::Surface ? 500 : kind(p) == Kind::Ear ? 60 : 150; }
 
 /// The part's size at rest in cat units, for the whole 0-100 grid (u, v). Used to count drawn points, so it
 /// must be the same in every checker: legs and the tail run along u and across v.
@@ -120,6 +120,7 @@ constexpr size_t MaxFileBytes = 512 * 1024;   // room for every limit even prett
 constexpr size_t MaxNameLength = 40;
 constexpr int64_t MaxAreaPerPart = 15000;           // grid units², 1.5 times the part's 100 x 100 grid
 constexpr size_t StrokeWeight = 6;                  // a stroke's drawn points count 6 times (strokes draw slowly)
+constexpr size_t ShapePoints = 7;                   // and each shape counts 7 more (each one costs a fill or a line)
 constexpr double MinCoordinate = -50.0;
 constexpr double MaxCoordinate = 150.0;
 constexpr double MaxStrokeWidth = 12.0;
@@ -284,7 +285,7 @@ inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part par
 }
 
 /// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke.
-inline size_t cost(const Shape& shape, Part part) { return drawnPoints(shape, part) * (shape.stroke ? StrokeWeight : 1); }
+inline size_t cost(const Shape& shape, Part part) { return drawnPoints(shape, part) * (shape.stroke ? StrokeWeight : 1) + ShapePoints; }
 
 /// Twice a ring's area, in 1/10,000 grid units² (the shoelace formula; exact).
 inline int64_t doubleArea(const std::vector<Point>& ring) {
@@ -734,8 +735,8 @@ public:
                     for (const auto& sh : underneath) baseDrawn += cost(sh, part);
                     if (drawn + baseDrawn > maxDrawnPoints(part)) {
                         const std::string withBase = baseDrawn > 0 ? ", " + std::to_string(baseDrawn) + " of them the base cat's own pattern" : "";
-                        error("limit-points", path, "is drawn with " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (at most " + std::to_string(maxDrawnPoints(part))
-                            + "; smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, and a stroke's points count 6 times)");
+                        error("limit-points", path, "counts " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (at most " + std::to_string(maxDrawnPoints(part))
+                            + "; smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, a stroke's points count 6 times, and each shape counts 7 more)");
                     }
                     const int64_t baseArea = doubleArea(underneath), area = doubleArea(shapes) + baseArea;
                     if (area > MaxAreaPerPart * 2 * 10000) {
@@ -992,7 +993,7 @@ inline std::string checkReport(const Result& r, int& exitCode) {
             const std::string withBase = underneath.empty() ? ""
                 : " (the base cat's own pattern: " + std::to_string(baseDrawn) + " points, area " + areaText(baseArea) + ")";
             out += std::string("  ") + partName((Part)p) + ": " + std::to_string(it->second.size())
-                + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn + baseDrawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " drawn points, area "
+                + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn + baseDrawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " points, area "
                 + areaText(doubleArea(it->second) + baseArea) + " of " + std::to_string(MaxAreaPerPart) + withBase + "\n";
         }
         exitCode = 0;
