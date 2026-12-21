@@ -547,8 +547,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let paint = LookPaint(look)
         LookLibrary.shared.selected = file
         CatRenderer.activeLook = paint
-        CatSettings.shared.coatTheme = paint.coat
-        CatSettings.shared.eyeTheme = paint.coat.defaultEye
+        CatSettings.shared.coatTheme = paint.baseCoat   // the Shorthair, not the black cat its look is drawn on
+        CatSettings.shared.eyeTheme = paint.baseCoat.defaultEye
         catLink.profileChanged()
     }
 
@@ -561,8 +561,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let file = library.selected, let look = library.look(file) {
             let paint = LookPaint(look)
             CatRenderer.activeLook = paint
-            if CatSettings.shared.coatTheme != paint.coat {
-                CatSettings.shared.coatTheme = paint.coat
+            if CatSettings.shared.coatTheme != paint.baseCoat {
+                CatSettings.shared.coatTheme = paint.baseCoat
                 if notifyFriend { catLink.profileChanged() }
             }
         } else {

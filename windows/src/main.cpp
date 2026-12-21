@@ -1784,7 +1784,7 @@ void setLook(AppState& app, const std::wstring& file) {
     if (!l) return;
     app.lookPaint = std::make_unique<look::Paint>(*l);
     looks::setSelected(file);
-    app.settings.coatTheme = app.lookPaint->coat;
+    app.settings.coatTheme = app.lookPaint->baseCoat;   // the Shorthair, not the black cat its look is drawn on
     app.settings.eyeTheme = defaultEyeFor(app.settings.coatTheme);
     app.settings.saveToRegistry();
     app.link.profileChanged();
@@ -1810,8 +1810,8 @@ void applySelectedLook(AppState& app, bool notifyFriend = false) {
     const std::wstring file = looks::selected();
     if (const look::Look* l = file.empty() ? nullptr : looks::find(file)) {
         app.lookPaint = std::make_unique<look::Paint>(*l);
-        if (app.settings.coatTheme != app.lookPaint->coat) {
-            app.settings.coatTheme = app.lookPaint->coat;
+        if (app.settings.coatTheme != app.lookPaint->baseCoat) {
+            app.settings.coatTheme = app.lookPaint->baseCoat;
             if (notifyFriend) {
                 app.settings.saveToRegistry();
                 app.link.profileChanged();
@@ -3029,8 +3029,8 @@ int runLookPreview() {
     ULONG_PTR token = 0;
     Gdiplus::GdiplusStartup(&token, &in, nullptr);
     CatSettings st;
-    st.coatTheme = paint.coat;
-    st.eyeTheme = defaultEyeFor(paint.coat);
+    st.coatTheme = paint.baseCoat;
+    st.eyeTheme = defaultEyeFor(paint.baseCoat);
     st.keyboardTheme = KeyboardTheme::ClassicMilk;
     st.showKeyBadges = st.showMouseBadges = false;
 

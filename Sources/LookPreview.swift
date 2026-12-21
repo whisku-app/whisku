@@ -107,13 +107,7 @@ enum LookPreview {
         let look = paint.look
         text("Look \"\(look.name)\" (base \(look.base.rawValue))", 14, 10, size: 17, bold: true)
 
-        let eye: EyeColorTheme
-        switch paint.baseCoat {
-        case .siamese: eye = .siameseBlue
-        case .shorthair: eye = .referenceHazel
-        case .orangeWhite: eye = .warmAmber
-        default: eye = .neonChartreuse
-        }
+        let eye = paint.baseCoat.defaultEye   // as the app starts a look's eyes (setLook)
         let previousLook = CatRenderer.activeLook, previousThemes = CatRenderer.pictureThemes
         CatRenderer.activeLook = paint
         CatRenderer.pictureThemes = (keyboard: .classicMilk, eye: eye)
