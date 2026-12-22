@@ -18,6 +18,10 @@ final class LookLibrary {
 
     private(set) var entries: [Entry] = []
     private var looks: [String: Look] = [:]
+    /// Looks over a budget (points, the head's outline, area): they load, but the cat may stutter (Settings says so).
+    private var overBudget: Set<String> = []
+    static let budgetCodes: Set<String> = ["limit-points", "limit-length", "limit-area"]
+    func isOverBudget(_ file: String) -> Bool { overBudget.contains(file) }
 
     /// Self-tests only: a scratch folder instead of the real one.
     var testFolder: URL?
@@ -144,19 +148,22 @@ final class LookLibrary {
     /// Reads the folder again. Files that aren't looks, or have errors, are left out.
     func reload() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        var list: [Entry] = [], loaded: [String: Look] = [:]
+        var list: [Entry] = [], loaded: [String: Look] = [:], over: Set<String> = []
         var read = 0
         for name in names.sorted() where Self.isLookFile(name) && !name.hasPrefix(".") {
             // At most maxListed looks, and at most twice that many files read (broken ones count too).
             guard list.count < Self.maxListed, read < Self.maxListed * 2 else { break }
             read += 1
-            if let look = LookCheck.read(path: folder.appendingPathComponent(name).path).look {
+            let read = LookCheck.read(path: folder.appendingPathComponent(name).path)
+            if let look = read.look {
                 list.append(Entry(file: name, name: look.name))
                 loaded[name] = look
+                if read.problems.contains(where: { $0.level == .warning && Self.budgetCodes.contains($0.code) }) { over.insert(name) }
             }
         }
         entries = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         looks = loaded
+        overBudget = over
     }
 
     enum ImportResult {
@@ -402,6 +409,14 @@ final class LookLibrary {
                && EyeColorTheme.exact(LookColor(r: 0xC9, g: 0xF2, b: 0x41, a: 255)) == nil
                && EyeColorTheme.nearest(LookColor(r: 0x60, g: 0xC0, b: 0xFF, a: 255)) == .siameseBlue,
                "each of the six eye colors is itself; another color goes to the closest one")
+        // A look over a budget loads, and is marked so Settings can say the cat may stutter.
+        let budgets = scratch.appendingPathComponent("budgets", isDirectory: true)
+        try? fm.createDirectory(at: budgets, withIntermediateDirectories: true)
+        library.testFolder = budgets
+        let comb = file(library.importFile(fixtures.appendingPathComponent("warn-limit-length-comb.whiskulook")))
+        let usual = file(library.importFile(fixtures.appendingPathComponent("ok-mochi.whiskulook")))
+        expect(comb.map(library.isOverBudget) == true && usual.map(library.isOverBudget) == false,
+               "a look over a budget loads, marked as one that may make the cat stutter")
 
         try? fm.removeItem(at: scratch)
         print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")

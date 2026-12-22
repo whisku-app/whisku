@@ -4,9 +4,15 @@ every visible part at its limits, after the architecture agent's make-worst-look
     python3 tests/looks-bench/make-bench-looks.py
 - max-fill-black:  every part's shapes, points and area, all inside the grid (legs and tail need no clip)
 - max-clip-black:  the same, reaching past the grid, so legs and tail are clipped
-- max-stroke-black: every part's points spent on width-12 strokes (strokes count in 3-unit pieces, 5 on the head, 6 times)
+- max-stroke-black: every part's points spent on width-12 strokes (strokes count in 3-unit pieces 6 times; on the head
+  5-unit pieces 12 times)
+- the head (since 2026-12-22): a fill counts its corners + 15, a line its drawn points 12 times + 15, at most 1,000, and
+  its outline (every edge in 5-unit pieces) at most 750 (LookCheck.headLength); its fills here have wavy edges, as many
+  corners and as long an outline as both budgets allow
 - tabby-bar: an empty look on the Shorthair, so "now - before" is what the silver tabby itself costs
 - many-*: as many tiny shapes as the points allow (no shape cap); *-alpha: see-through, a layer per head line
+- head-comb-black: one head fill shaped like a comb (120 thin teeth), its outline as long as HEAD_PIECES allows: a
+  fill costs by how many edges each row of pixels crosses, which corners don't count (the architecture agent, 12-22)
 """
 import json
 import math
@@ -16,6 +22,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # Sources/LookFile.swift LookPart.suggestedShapes
 POINTS = {"surface": 500, "ear": 60, "bending": 150}   # LookPart.maxDrawnPoints
 CHARGE = 7   # each shape counts this many more (LookCheck.shapePoints)
+HEAD_POINTS, HEAD_CHARGE, HEAD_WEIGHT = 1000, 15, 12   # LookCheck: head maxDrawnPoints, headShapePoints, headStrokeWeight
+HEAD_PIECES = 750    # the head's outline budget, in 5-unit pieces: LookCheck.headLength
 SIZE = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}
 LEGS = ["leftArmFront", "leftArmBack", "rightArmFront", "rightArmBack", "leftHindFront", "leftHindBack",
@@ -26,6 +34,24 @@ COLORS = ["#F4F1EA", "#D98C4A", "#6B4A3A", "#E8C9A0", "#B0B0B0", "#FFFFFF"]
 
 def kind(part):
     return "surface" if part in ("head", "belly", "back") else "ear" if part.endswith("Ear") else "bending"
+
+
+def limit(part):
+    return HEAD_POINTS if part == "head" else POINTS[kind(part)]
+
+
+def charge(part):
+    return HEAD_CHARGE if part == "head" else CHARGE
+
+
+def weight(part):
+    """How many times a stroke's drawn points count."""
+    return HEAD_WEIGHT if part == "head" else 6
+
+
+def fill_cost(ring, part):
+    """What a fill's ring counts (without the shape's charge): on the head its corners, elsewhere its drawn points."""
+    return len(ring) if part == "head" else drawn(ring, True, cuts(part), part)
 
 
 def cuts(part):
@@ -98,9 +124,20 @@ def fit(part, cx, cy, rx, ry, budget):
     return best
 
 
+def wavy(cx, cy, r, n):
+    """A ring of n corners going in and out (0.7 of r every other corner): long edges for few corners, a long outline.
+    Scaled to the area a circle of radius r has."""
+    def ring(scale):
+        return [[round(cx + scale * (1 if i % 2 == 0 else 0.7) * math.cos(2 * math.pi * i / n), 2),
+                 round(cy + scale * (1 if i % 2 == 0 else 0.7) * math.sin(2 * math.pi * i / n), 2)] for i in range(n)]
+    pts = ring(r)
+    area = abs(sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))) / 2
+    return ring(r * math.sqrt(math.pi * r * r / area))
+
+
 def fills(part, past_grid):
     k = kind(part)
-    count, budget = SHAPES[k], POINTS[k]
+    count, budget = SHAPES[k], limit(part)
     if k == "surface":
         r = math.sqrt(14900 / count / math.pi)                    # about 14,900 painted of 15,000
         centers = [(25, 25), (50, 25), (75, 25), (25, 75), (50, 75), (75, 75)][:count]
@@ -117,6 +154,19 @@ def fills(part, past_grid):
             centers = [(umax * (i + 0.5) / count, 50) for i in range(count)]
             rx, ry = umax / count / 2 - 0.5, 49
     out, left = [], budget
+    if part == "head":
+        length_left = HEAD_PIECES
+        for i, (cx, cy) in enumerate(centers):
+            # As many corners as the points allow, fewer until its share of the outline budget fits.
+            n, share = left // (count - i) - HEAD_CHARGE, length_left // (count - i)
+            ring = wavy(cx, cy, rx, n)
+            while n > 3 and drawn(ring, True, True, "head") > share:
+                n -= 1 if n < 40 else max(1, n // 25)
+                ring = wavy(cx, cy, rx, n)
+            left -= len(ring) + HEAD_CHARGE
+            length_left -= drawn(ring, True, True, "head")
+            out.append({"fill": COLORS[i], "smooth": False, "points": ring})
+        return out
     for i, (cx, cy) in enumerate(centers):
         ring, sx, sy = None, rx, ry
         while ring is None:   # where every edge is cut (the head too), a shape must be small enough for its share
@@ -131,9 +181,9 @@ def strokes(part):
     """Width-12 straight strokes spending the part's points (each drawn point counts 6 times)."""
     k = kind(part)
     count = SHAPES[k]
-    out, left = [], POINTS[k]
+    out, left = [], limit(part)
     for i in range(count):
-        want = (left // (count - i) - CHARGE) // 6
+        want = (left // (count - i) - charge(part)) // weight(part)
         best = None
         for c in range(1, 9501):   # stay inside the grid (past it the head ball counts nothing more)
             pts = [[5.0, 10 + i * 25 % 90], [round(5 + c / 100, 2), 10 + i * 25 % 90]]
@@ -143,7 +193,7 @@ def strokes(part):
                 break
         if best is None:
             break
-        left -= 6 * drawn(best, False, True, part) + CHARGE
+        left -= weight(part) * drawn(best, False, True, part) + charge(part)
         out.append({"stroke": COLORS[i], "width": 12, "smooth": False, "points": best})
     return out
 
@@ -176,6 +226,26 @@ def belly_spikes():
             pts.append([round(50 + 0.6 * math.cos(b), 2), round(50 + 0.6 * math.sin(b), 2)])
         shapes.append({"fill": colors[k], "smooth": False, "points": pts})
     return {"whiskuLook": 1, "name": "Belly spikes", "base": "black", "parts": {"belly": shapes}}
+
+
+def head_comb(teeth=120):
+    """A comb: a bar along the top of the head with `teeth` thin teeth down from it, as tall as HEAD_PIECES allows."""
+    def ring(h):
+        u0, u1, v0, w = 5.0, 95.0, 8.0, 90.0 / teeth
+        pts = [[u0, v0], [u1, v0], [u1, v0 + 3]]
+        for k in range(teeth - 1, -1, -1):
+            a = u0 + k * w
+            pts += [[round(a + w / 2, 2), v0 + 3], [round(a + w / 2, 2), round(v0 + 3 + h, 2)], [round(a, 2), round(v0 + 3 + h, 2)],
+                    [round(a, 2), v0 + 3]]
+        pts.append([u0, v0 + 3])
+        return [p for i, p in enumerate(pts) if i == 0 or p != pts[i - 1]]
+    best = ring(0.5)
+    for h10 in range(5, 880, 5):
+        r = ring(h10 / 10)
+        if drawn(r, True, True, "head") > HEAD_PIECES or len(r) + HEAD_CHARGE > HEAD_POINTS:
+            break
+        best = r
+    return [{"fill": COLORS[1], "smooth": False, "points": best}]
 
 
 def write(name, look):
@@ -211,8 +281,8 @@ write("max-stroke-black-outline.whiskulook", outlined(make("Max strokes, outline
 
 # No shape cap since 2026-12-19 (a note past the suggested number), so the worst case by shape count is tiny shapes at
 # each part's points limit. A fill triangle of 1 grid unit counts 3 points (one piece per edge even where edges are
-# cut), plus 7 for the shape: head/belly/back 50, ears 6, legs/tail 15. A 2-point stroke counts 2 x 6 + 7 = 19:
-# 26 / 3 / 7. `big`: belly, back
+# cut), plus 7 for the shape: belly/back 50, ears 6, legs/tail 15; on the head 3 + 15: 55. A 2-point stroke counts
+# 2 x 6 + 7 = 19: 26 / 3 / 7; on the head 2 x 12 + 15 = 39: 25. `big`: belly, back
 # and ear triangles as large as the area limit allows (their straight edges count once). `alpha`: every color at 50%,
 # drawn through a layer each on the head.
 PALETTE = ["#F4F1EA", "#D98C4A", "#6B4A3A", "#E8C9A0", "#B0B0B0", "#FFFFFF", "#3A2F2A", "#C46A5A"]
@@ -230,7 +300,7 @@ def many_shapes(name, shape, alpha=False, big=False, parts=ALL):
 
     out = {}
     for part in parts:
-        n = POINTS[kind(part)] // ((3 if shape == "tri" else 12) + CHARGE)
+        n = limit(part) // ((3 if shape == "tri" else 2 * weight(part)) + charge(part))
         s = math.sqrt(2 * 14900 / n) if big and shape == "tri" and part in ("belly", "back", "leftEar", "rightEar") else 1.0
         shapes = []
         for i, (u, v) in enumerate(spots(part, n)):
@@ -255,3 +325,4 @@ write("many-stroke-alpha-black.whiskulook", many_shapes("Many see-through stroke
 write("head25-alpha-black.whiskulook", many_shapes("25 see-through head lines", "stroke", alpha=True, parts=["head"]))
 write("max-stroke-alpha-black.whiskulook", make("Max strokes, see-through", {p: see_through(strokes(p)) for p in ALL}))
 write("head6-alpha-black.whiskulook", make("6 see-through head lines", {"head": see_through(strokes("head"))}))
+write("head-comb-black.whiskulook", make("Head comb", {"head": head_comb()}))

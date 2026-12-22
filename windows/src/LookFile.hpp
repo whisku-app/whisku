@@ -122,8 +122,8 @@ constexpr int64_t MaxAreaPerPart = 15000;           // grid units², 1.5 times t
 constexpr size_t StrokeWeight = 6;                  // a stroke's drawn points count 6 times (strokes draw slowly)
 constexpr size_t ShapePoints = 7;                   // and each shape counts 7 more (each one costs a fill or a line)
 constexpr size_t HeadStrokeWeight = 12;             // on the head (twice the room): a line's drawn points count 12 times,
-constexpr size_t HeadShapePoints = 15;              // each shape 15 more, and a fill only its corners (cut when drawn)
-constexpr size_t HeadCutPieces = 1500;              // the most pieces a head is drawn with (headCutStep)
+constexpr size_t HeadShapePoints = 15;              // each shape 15 more, and a fill only its corners
+constexpr size_t HeadLength = 750;                  // the head's outline: 5-unit pieces, fills and lines (fill time follows it)
 constexpr double MinCoordinate = -50.0;
 constexpr double MaxCoordinate = 150.0;
 constexpr double MaxStrokeWidth = 12.0;
@@ -181,11 +181,11 @@ inline void headBallPoint(double u, double v, double out[3]) {
     out[0] = 47.5 * std::sin(th) * std::cos(ph); out[1] = (ph < 0 ? 40.0 : 30.0) * std::sin(ph); out[2] = 29.6 * std::cos(th) * std::cos(ph);
 }
 
-/// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most `step`
-/// cat units (5, or more past HeadCutPieces), at least 1 (the flat map is stretched near the top of the head, so it would
-/// cut more than needed there). Every checker measures it the same way: the edge in 1-unit steps of the flat map (as
-/// `pieces` cuts), the straight distances between their ends on the ball added up.
-inline int64_t headPieces(const Point& p, const Point& q, double step = 5) {
+/// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 5 cat
+/// units, at least 1 (the flat map is stretched near the top of the head, so it would cut more than needed there). Every
+/// checker measures it the same way: the edge in 1-unit steps of the flat map (as `pieces` cuts), the straight distances
+/// between their ends on the ball added up.
+inline int64_t headPieces(const Point& p, const Point& q) {
     const int64_t pu = centi(p.u), pv = centi(p.v), qu = centi(q.u), qv = centi(q.v);
     const int64_t m = pieces(qu - pu, qv - pv, restSize(Part::Head), 10000);
     double len = 0, a[3], b[3];
@@ -197,7 +197,7 @@ inline int64_t headPieces(const Point& p, const Point& q, double step = 5) {
         len += std::sqrt(dx * dx + dy * dy + dz * dz);
         a[0] = b[0]; a[1] = b[1]; a[2] = b[2];
     }
-    return std::max<int64_t>(1, (int64_t)std::ceil(len / step - 1e-9));
+    return std::max<int64_t>(1, (int64_t)std::ceil(len / 5 - 1e-9));
 }
 
 /// Whether a fill paints a whole part: on the head, a leg or the tail, a four-cornered rectangle (no holes) that covers
@@ -225,52 +225,31 @@ inline bool wholeFill(const Shape& shape, Part part) {
 /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the legs and the tail are split
 /// into pieces of at most 3 cat units, and every edge on the head into pieces of at most 5, by its length on the ball;
 /// straight edges of fills on the belly, back and ears stay one piece (a stroke costs by its length, a fill doesn't).
-inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size, bool head = false, double step = 5) {
+inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size, bool head = false) {
     const size_t n = ring.size();
     if (!split || n < 2) return n;
     int64_t total = 0;
     for (size_t i = 0; i < (closed ? n : n - 1); ++i) {
         const Point& p = ring[i];
         const Point& q = ring[(i + 1) % n];
-        total += head ? headPieces(p, q, step) : pieces(centi(q.u) - centi(p.u), centi(q.v) - centi(p.v), size);
+        total += head ? headPieces(p, q) : pieces(centi(q.u) - centi(p.u), centi(q.v) - centi(p.v), size);
     }
     return (size_t)total + (closed ? 0 : 1);
 }
 
-inline size_t drawnPoints(const Shape& shape, Part part, double headStep = 5) {
+inline size_t drawnPoints(const Shape& shape, Part part) {
     if (wholeFill(shape, part)) return 4;
     const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
     const bool head = part == Part::Head;
-    size_t n = drawnPoints(shape.points, !shape.stroke, split, restSize(part), head, headStep);
-    for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part), head, headStep);
+    size_t n = drawnPoints(shape.points, !shape.stroke, split, restSize(part), head);
+    for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part), head);
     return n;
 }
 
-/// How long the pieces of a head's edges are when drawn (cat units): 5, unless that gives the head (all its shapes,
-/// the base cat's pattern too) more than HeadCutPieces pieces; then just long enough to stay within it.
-inline double headCutStep(const std::vector<Shape>& shapes) {
-    auto count = [&](double step) {
-        size_t n = 0;
-        for (const auto& s : shapes) {
-            if (wholeFill(s, Part::Head)) { n += 4; continue; }
-            n += drawnPoints(s.points, !s.stroke, true, restSize(Part::Head), true, step);
-            if (!s.stroke) for (const auto& h : s.holes) n += drawnPoints(h, true, true, restSize(Part::Head), true, step);
-        }
-        return n;
-    };
-    const size_t total = count(5);
-    if (total <= HeadCutPieces) return 5;
-    double step = 5 * (double)total / (double)HeadCutPieces;
-    for (int i = 0; i < 60 && count(step) > HeadCutPieces; ++i) step *= 1.1;
-    return step;
-}
-
 /// The points a ring or line is drawn with: smooth curves (uniform Catmull-Rom) and, where `split`, straight edges
-/// are cut into `pieces` pieces each (head edges into pieces of at most `step` cat units); other straight edges keep
-/// their points. With the default step, the count is always `drawnPoints`. (Sources/LookPaint.swift's flatten does
-/// exactly the same.)
-inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, bool smooth, bool split, RestSize size, bool head = false,
-                                  double step = 5) {
+/// are cut into `pieces` pieces each; other straight edges keep their points. The count is always `drawnPoints`.
+/// (Sources/LookPaint.swift's flatten does exactly the same.)
+inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, bool smooth, bool split, RestSize size, bool head = false) {
     const long n = (long)ring.size();
     if (!split || n < 2) return ring;
     auto at = [&](long i) -> const Point& {
@@ -279,7 +258,7 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
     std::vector<Point> out;
     for (long i = 0; i < (closed ? n : n - 1); ++i) {
         const Point &p0 = at(i - 1), &p1 = at(i), &p2 = at(i + 1), &p3 = at(i + 2);
-        const int64_t k = head ? headPieces(p1, p2, step) : pieces(centi(p2.u) - centi(p1.u), centi(p2.v) - centi(p1.v), size);
+        const int64_t k = head ? headPieces(p1, p2) : pieces(centi(p2.u) - centi(p1.u), centi(p2.v) - centi(p1.v), size);
         for (int64_t j = 0; j < k; ++j) {
             const double t = (double)j / (double)k;
             if (smooth) {
@@ -298,13 +277,13 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
 }
 
 /// A shape's rings (a fill's outline and holes, or a stroke's line) cut into the points they're drawn with.
-inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part, double headStep = 5) {
+inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part) {
     if (wholeFill(shape, part)) return { shape.points };   // drawn as one fill of the part's outline: its 4 corners
     const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
     std::vector<std::vector<Point>> rings;
     const bool head = part == Part::Head;
-    rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part), head, headStep));
-    for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part), head, headStep));
+    rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part), head));
+    for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part), head));
     return rings;
 }
 
@@ -846,18 +825,29 @@ public:
                     size_t drawn = 0, baseDrawn = 0;
                     for (const auto& sh : shapes) drawn += cost(sh, part);
                     for (const auto& sh : underneath) baseDrawn += cost(sh, part);
+                    // Over a budget, the look still loads, but the cat may stutter when it moves.
                     if (drawn + baseDrawn > maxDrawnPoints(part)) {
                         const std::string withBase = baseDrawn > 0 ? ", " + std::to_string(baseDrawn) + " of them the base cat's own pattern" : "";
-                        error("limit-points", path, "counts " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (at most " + std::to_string(maxDrawnPoints(part))
-                            + (part == Part::Head
-                               ? "; on the head a fill counts its corners, a line a point per 5 cat units 12 times, and each shape counts 15 more)"
-                               : "; smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, a stroke's points count 6 times, and each shape counts 7 more)"));
+                        warning("limit-points", path, "counts " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (more than " + std::to_string(maxDrawnPoints(part))
+                            + ", so the cat may stutter when it moves; " + (part == Part::Head
+                               ? "on the head a fill counts its corners, a line a point per 5 cat units 12 times, and each shape counts 15 more)"
+                               : "smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, a stroke's points count 6 times, and each shape counts 7 more)"));
+                    }
+                    if (part == Part::Head) {
+                        size_t length = 0, baseLength = 0;
+                        for (const auto& sh : shapes) length += drawnPoints(sh, part);
+                        for (const auto& sh : underneath) baseLength += drawnPoints(sh, part);
+                        if (length + baseLength > HeadLength) {
+                            const std::string withBase = baseLength > 0 ? ", " + std::to_string(baseLength) + " of them the base cat's own pattern" : "";
+                            warning("limit-length", path, "has an outline " + std::to_string(length + baseLength) + " pieces long" + withBase + " (more than "
+                                + std::to_string(HeadLength) + ", so the cat may stutter when it moves; every edge counts a piece per 5 cat units of its length on the head ball, at least 1)");
+                        }
                     }
                     const int64_t baseArea = doubleArea(underneath), area = doubleArea(shapes) + baseArea;
                     if (area > MaxAreaPerPart * 2 * 10000) {
                         const std::string withBase = baseArea > 0 ? ", " + areaText(baseArea) + " of it the base cat's own pattern" : "";
-                        error("limit-area", path, "paints an area of " + areaText(area) + withBase + " (at most " + std::to_string(MaxAreaPerPart)
-                            + ", 1.5 times the part's grid; holes count too)");
+                        warning("limit-area", path, "paints an area of " + areaText(area) + withBase + " (more than " + std::to_string(MaxAreaPerPart)
+                            + ", so the cat may stutter when it moves; 1.5 times the part's grid; holes count too)");
                     }
                     if (!list.items.empty() && !shownToday((Part)found)) {
                         note("hidden-part", path, "no pose shows this part yet; it's kept for later poses");
@@ -1107,9 +1097,16 @@ inline std::string checkReport(const Result& r, int& exitCode) {
             const int64_t baseArea = doubleArea(underneath);
             const std::string withBase = underneath.empty() ? ""
                 : " (the base cat's own pattern: " + std::to_string(baseDrawn) + " points, area " + areaText(baseArea) + ")";
+            std::string outline;
+            if ((Part)p == Part::Head) {
+                size_t length = 0;
+                for (const auto& s : underneath) length += drawnPoints(s, (Part)p);
+                for (const auto& s : it->second) length += drawnPoints(s, (Part)p);
+                outline = "outline " + std::to_string(length) + " of " + std::to_string(HeadLength) + ", ";
+            }
             out += std::string("  ") + partName((Part)p) + ": " + std::to_string(it->second.size())
-                + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn + baseDrawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " points, area "
-                + areaText(doubleArea(it->second) + baseArea) + " of " + std::to_string(MaxAreaPerPart) + withBase + "\n";
+                + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn + baseDrawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " points, "
+                + outline + "area " + areaText(doubleArea(it->second) + baseArea) + " of " + std::to_string(MaxAreaPerPart) + withBase + "\n";
         }
         exitCode = 0;
         return out + problemLines(r.problems);
@@ -1188,10 +1185,9 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
             for (const auto& [part, shapes] : r.look->parts) all[part].insert(all[part].end(), shapes.begin(), shapes.end());
             for (const auto& [part, shapes] : all) {
                 size_t counted = 0, cut = 0;
-                const double step = part == Part::Head ? headCutStep(shapes) : 5;   // a head past HeadCutPieces: longer pieces
                 for (const auto& sh : shapes) {
-                    counted += drawnPoints(sh, part, step);
-                    if (!drawn) for (const auto& ring : flattenShape(sh, part, step)) cut += ring.size();
+                    counted += drawnPoints(sh, part);
+                    if (!drawn) for (const auto& ring : flattenShape(sh, part)) cut += ring.size();
                 }
                 if (drawn) cut = drawn(*r.look, part);
                 if (cut != counted) {

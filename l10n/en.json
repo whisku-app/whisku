@@ -128,6 +128,7 @@
   "deleteLook": "Delete",
   "makeYourOwnCat": "Make your own cat ↗",
   "lookCantBeUsed": "This look can't be used",
+  "lookMayStutter": "This look is very detailed, so the cat may stutter when it moves.",
   "copyProblems": "Copy the problems",
   "lookOutline": "Outline",
   "lookNose": "Nose",

@@ -53,6 +53,7 @@ struct State {
     int pageHeight[TabCount] = {};      // pixels below the tab strip
     int stripHeight = 0;                // pixels: the tab strip
     std::vector<HWND> notes;            // grey text
+    std::vector<HWND> warnings;         // orange text
     // Live texts, updated every second.
     HWND keyboardStatus = nullptr, breakNow = nullptr, breakNext = nullptr, linkStatus = nullptr, linkReason = nullptr;
     // Typed text kept across a rebuild.
@@ -330,6 +331,15 @@ public:
         return n;
     }
 
+    /// Orange text that wraps (a look that may make the cat stutter).
+    HWND warning(const std::wstring& text) {
+        int h = textHeight(text, width());
+        HWND n = make(L"STATIC", text, SS_LEFT | SS_NOPREFIX, left(), y_, width(), h);
+        st_.warnings.push_back(n);
+        y_ += h + px(8);
+        return n;
+    }
+
     /// A text field with a label on the left and an optional button on the right.
     HWND field(const std::wstring& label, const std::wstring& text, const wchar_t* cue, int id, int limit,
                const std::wstring& button = L"", int buttonId = 0) {
@@ -480,6 +490,8 @@ inline void buildCat(AppState& app, Builder& b) {
         std::vector<HWND> row;
         b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::deleteLook(), IdDeleteLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
         if (row.size() > 1) EnableWindow(row[1], app.lookPaint != nullptr);
+        // A look over a budget loads as it is; it may make the cat stutter.
+        if (looks::isOverBudget(looks::selected())) b.warning(Loc::lookMayStutter());
         b.colorRow(app);
         b.choice(Loc::keyboardColors(), IdKeyboard, {
             Loc::classicCreamWarmYellow(), Loc::midnightHackerBlack(),
@@ -694,6 +706,7 @@ inline void rebuild(AppState& app) {
     for (auto& page : st.pages) { for (HWND c : page) DestroyWindow(c); page.clear(); }
     if (st.tabs) DestroyWindow(st.tabs);
     st.notes.clear();
+    st.warnings.clear();
     st.keyboardStatus = st.breakNow = st.breakNext = st.linkStatus = st.linkReason = nullptr;
     if (st.font) DeleteObject(st.font);
     if (st.titleFont) DeleteObject(st.titleFont);
@@ -1153,7 +1166,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             HDC dc = (HDC)wParam;
             SetBkMode(dc, TRANSPARENT);
             bool note = std::find(st.notes.begin(), st.notes.end(), (HWND)lParam) != st.notes.end();
-            SetTextColor(dc, GetSysColor(note ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+            bool warn = std::find(st.warnings.begin(), st.warnings.end(), (HWND)lParam) != st.warnings.end();
+            SetTextColor(dc, warn ? RGB(178, 92, 0) : GetSysColor(note ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
             if (GetDlgCtrlID((HWND)lParam) == IdSupportAddress) {   // a read-only field repaints its text: draw it solid
                 SetBkMode(dc, OPAQUE);
                 SetBkColor(dc, GetSysColor(COLOR_WINDOW));
@@ -1190,6 +1204,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             st.lastTopLeft = { r.left, r.top };
             for (auto& page : st.pages) page.clear();
             st.notes.clear();
+            st.warnings.clear();
             st.tabs = nullptr;
             st.hwnd = nullptr;
             st.codeError = false;

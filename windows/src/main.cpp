@@ -1680,6 +1680,9 @@ constexpr size_t MaxListed = 200;   // a folder with thousands of files can't sl
 
 inline std::vector<Entry>& entries() { static std::vector<Entry> e; return e; }
 inline std::map<std::wstring, look::Look>& loaded() { static std::map<std::wstring, look::Look> m; return m; }
+/// Looks over a budget (points, the head's outline, area): they load, but the cat may stutter (Settings says so).
+inline std::set<std::wstring>& overBudget() { static std::set<std::wstring> s; return s; }
+inline bool isOverBudget(const std::wstring& file) { return overBudget().count(file) > 0; }
 
 /// Self-tests only: a scratch folder instead of the real one.
 inline std::wstring& testFolder() { static std::wstring f; return f; }
@@ -1722,6 +1725,7 @@ inline const look::Look* find(const std::wstring& file) {
 inline void reload() {
     entries().clear();
     loaded().clear();
+    overBudget().clear();
     const std::wstring dir = folder();
     if (dir.empty()) return;
     std::vector<std::wstring> names;
@@ -1743,6 +1747,12 @@ inline void reload() {
         if (!r.look) continue;
         entries().push_back({ name, r.look->name });
         loaded().emplace(name, *r.look);
+        for (const auto& p : r.problems) {
+            if (p.level == look::Problem::Warning && (p.code == "limit-points" || p.code == "limit-length" || p.code == "limit-area")) {
+                overBudget().insert(name);
+                break;
+            }
+        }
     }
     std::sort(entries().begin(), entries().end(), [](const Entry& a, const Entry& b) {
         std::wstring x = utf8ToWide(a.name), y = utf8ToWide(b.name);
@@ -4101,6 +4111,18 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
             FindClose(h);
         }
         RemoveDirectoryW(builtins.c_str());
+    }
+    {   // A look over a budget loads, and is marked so Settings can say the cat may stutter.
+        const std::wstring budgets = scratch + L"\\budgets";
+        CreateDirectoryW(budgets.c_str(), nullptr);
+        looks::testFolder() = budgets;
+        std::wstring comb = looks::importFile(fixtures + L"\\warn-limit-length-comb.whiskulook", problems);
+        std::wstring plain = looks::importFile(fixtures + L"\\ok-mochi.whiskulook", problems);
+        expect(!comb.empty() && looks::isOverBudget(comb) && !plain.empty() && !looks::isOverBudget(plain),
+               "a look over a budget loads, marked as one that may make the cat stutter");
+        DeleteFileW((budgets + L"\\" + comb).c_str());
+        DeleteFileW((budgets + L"\\" + plain).c_str());
+        RemoveDirectoryW(budgets.c_str());
     }
     looks::testFolder() = dir;
 

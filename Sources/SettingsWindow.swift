@@ -947,6 +947,13 @@ private struct CatTab: View {
                         Spacer()
                         Link(Loc.makeYourOwnCat, destination: URL(string: "https://whisku.app/look/")!)
                     }
+                    // A look over a budget loads as it is; it may make the cat stutter.
+                    if let file = library.selected, library.isOverBudget(file) {
+                        Label { Text(Loc.lookMayStutter).fixedSize(horizontal: false, vertical: true) }
+                            icon: { Image(systemName: "exclamationmark.triangle.fill") }
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 FlowRow(spacing: 18, lineSpacing: 8) {
                     ForEach(LookPalette.keys, id: \.self) { colorItem($0) }
