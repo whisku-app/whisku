@@ -654,18 +654,27 @@ private struct FlowRow: Layout {
         return lines
     }
 
+    // Plain loops: the same sums as map/reduce chains took a compiler on CI too long to type-check.
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        let all = lines(subviews, width: width)
-        let height = all.map { $0.map(\.size.height).max() ?? 0 }.reduce(0, +) + lineSpacing * CGFloat(max(0, all.count - 1))
-        let widest = all.map { line in line.map(\.size.width).reduce(0, +) + spacing * CGFloat(max(0, line.count - 1)) }.max() ?? 0
+        var height: CGFloat = 0, widest: CGFloat = 0
+        for (n, line) in lines(subviews, width: proposal.width ?? .infinity).enumerated() {
+            var lineWidth: CGFloat = 0, lineHeight: CGFloat = 0
+            for item in line {
+                lineWidth += item.size.width
+                lineHeight = max(lineHeight, item.size.height)
+            }
+            lineWidth += spacing * CGFloat(max(0, line.count - 1))
+            widest = max(widest, lineWidth)
+            height += lineHeight + (n > 0 ? lineSpacing : 0)
+        }
         return CGSize(width: proposal.width ?? widest, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for line in lines(subviews, width: bounds.width) {
-            let height = line.map(\.size.height).max() ?? 0
+            var height: CGFloat = 0
+            for item in line { height = max(height, item.size.height) }
             var x = bounds.minX
             for item in line {
                 subviews[item.index].place(at: CGPoint(x: x, y: y + (height - item.size.height) / 2), proposal: ProposedViewSize(item.size))
