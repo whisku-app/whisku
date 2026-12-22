@@ -53,7 +53,7 @@ def head_ball_point(u, v):
 
 
 def head_pieces(p, q):
-    # A head edge: its length on the ball, from 1-unit steps of the flat map; pieces of at most 3 cat units.
+    # A head edge: its length on the ball, from 1-unit steps of the flat map; pieces of at most 5 cat units.
     pu, pv, qu, qv = centi(p[0]), centi(p[1]), centi(q[0]), centi(q[1])
     m = pieces(qu - pu, qv - pv, rest("head"), 10000)
     length, a = 0.0, head_ball_point(pu / 100, pv / 100)
@@ -61,7 +61,7 @@ def head_pieces(p, q):
         b = head_ball_point((pu + (qu - pu) * j / m) / 100, (pv + (qv - pv) * j / m) / 100)
         length += math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2)
         a = b
-    return max(1, math.ceil(length / 3 - 1e-9))
+    return max(1, math.ceil(length / 5 - 1e-9))
 
 
 def whole_fill(shape, part):

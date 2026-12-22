@@ -4,7 +4,7 @@ import CoreGraphics
 // MARK: - A look, ready to draw
 //
 // Every shape is cut into points once, when the look is loaded, exactly as `LookCheck.drawnPoints` counts them
-// (pieces of at most 3 cat units for smooth curves, and for every edge on the head, legs and the tail). Drawing then
+// (pieces of at most 3 cat units for smooth curves and every edge on the legs and the tail, 5 on the head). Drawing then
 // only moves points: the belly and ears with one affine transform each, the head point by point as a ball that turns
 // (HeadBall), legs and the tail point by point along their bent shape. No pictures are cached (the architecture agent
 // measured vectors as cheaper on the Mac).

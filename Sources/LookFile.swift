@@ -493,10 +493,10 @@ enum LookCheck {
         return k
     }
 
-    /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the head, legs and the tail
-    /// are split into pieces of at most 3 cat units; straight edges of fills on the belly, back and ears stay one
-    /// piece (a stroke costs by its length, a fill doesn't).
-    /// On the head, by its length on the head ball (headPieces).
+    /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the legs and the tail are
+    /// split into pieces of at most 3 cat units, and every edge on the head into pieces of at most 5, by its length on
+    /// the head ball (headPieces); straight edges of fills on the belly, back and ears stay one piece (a stroke costs
+    /// by its length, a fill doesn't).
     static func drawnPoints(_ ring: [LookPoint], closed: Bool, split: Bool, size: (u: Int64, v: Int64), head: Bool = false) -> Int {
         let n = ring.count
         if !split || n < 2 { return n }
@@ -508,7 +508,7 @@ enum LookCheck {
         return Int(total) + (closed ? 0 : 1)
     }
 
-    /// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 3
+    /// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 5
     /// cat units, at least 1 (the flat map is stretched near the top of the head, so it would cut more than needed
     /// there). Every checker measures it the same way: the edge in 1-unit steps of the flat map (as `pieces` cuts), the
     /// straight distances between their ends on the ball added up.
@@ -524,7 +524,7 @@ enum LookCheck {
             len += (dx * dx + dy * dy + dz * dz).squareRoot()
             a = b
         }
-        return max(1, Int64((len / 3 - 1e-9).rounded(.up)))
+        return max(1, Int64((len / 5 - 1e-9).rounded(.up)))
     }
 
     /// Whether a fill paints a whole part: on the head, a leg or the tail, a four-cornered rectangle (no holes) that
@@ -747,7 +747,7 @@ enum LookCheck {
                         let withBase = baseDrawn > 0 ? ", \(baseDrawn) of them the base cat's own pattern" : ""
                         if drawn + baseDrawn > part.maxDrawnPoints {
                             error("limit-points", path, "counts \(drawn + baseDrawn) points\(withBase) (at most \(part.maxDrawnPoints); "
-                                  + "smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, "
+                                  + "smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, every head edge a point per 5, "
                                   + "a stroke's points count 6 times, and each shape counts 7 more)")
                         }
                         let baseArea = doubleArea(underneath)

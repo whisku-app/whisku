@@ -124,12 +124,12 @@ no limit of their own.
 - **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
   holes included, added up.
 - **On the Shorthair or orange-and-white base**, the cat's own pattern is drawn too, so its points and area count
-  with the look's (`--look-check` lists them). The orange-and-white head's pattern alone counts 332 points.
-- **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on the head, a
-  leg or the tail are cut into pieces of at most 3 cat units (those bend or wrap around the head), so a long edge
-  counts as several points. On the head, an edge is measured by its true length on the head ball (the flat map is
-  stretched near the top of the head, like a world map near the poles); past the map's edges it counts almost nothing.
-  Straight edges of filled shapes on the belly, back and ears count once.
+  with the look's (`--look-check` lists them). The orange-and-white head's pattern alone counts 221 points.
+- **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on a leg or the
+  tail are cut into pieces of at most 3 cat units, and every edge on the head into pieces of at most 5 (those bend or
+  wrap around the head), so a long edge counts as several points. On the head, an edge is measured by its true length
+  on the head ball (the flat map is stretched near the top of the head, like a world map near the poles); past the
+  map's edges it counts almost nothing. Straight edges of filled shapes on the belly, back and ears count once.
 - **A whole part:** on the head, a leg or the tail, a fill that's a four-cornered rectangle (no holes, its corners in
   order round it) covering the part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head: wherever head paint can show)
   and is drawn with its 4 points. A head colored all over this way (with other paint on top) is cheap.
@@ -154,7 +154,7 @@ Every checker counts the same way, with whole numbers:
    `(c(p.u) + du × j / m) / 100`, `(c(p.v) + dv × j / m) / 100` for `j` = 0 … m; each moved onto the head ball (the egg
    above: `θ = (u/100 − 0.5) × 200°`, `φ = −75° + v/100 × 165°`, both first held to 0–100, then
    `(47.5 sin θ cos φ, r sin φ, 29.6 cos θ cos φ)` with `r` = 40 when `φ < 0`, else 30); `L` = the sum of the straight
-   distances between neighbors; `k = max(1, ⌈L / 3 − 10⁻⁹⌉)`.
+   distances between neighbors; `k = max(1, ⌈L / 5 − 10⁻⁹⌉)`.
 4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
    first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges of fills, `"smooth":
    false`, on the belly, back and ears), a ring counts its own points. A whole-part fill (above) counts 4. A shape's

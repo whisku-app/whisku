@@ -178,7 +178,7 @@ inline void headBallPoint(double u, double v, double out[3]) {
     out[0] = 47.5 * std::sin(th) * std::cos(ph); out[1] = (ph < 0 ? 40.0 : 30.0) * std::sin(ph); out[2] = 29.6 * std::cos(th) * std::cos(ph);
 }
 
-/// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 3 cat
+/// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 5 cat
 /// units, at least 1 (the flat map is stretched near the top of the head, so it would cut more than needed there). Every
 /// checker measures it the same way: the edge in 1-unit steps of the flat map (as `pieces` cuts), the straight distances
 /// between their ends on the ball added up.
@@ -194,7 +194,7 @@ inline int64_t headPieces(const Point& p, const Point& q) {
         len += std::sqrt(dx * dx + dy * dy + dz * dz);
         a[0] = b[0]; a[1] = b[1]; a[2] = b[2];
     }
-    return std::max<int64_t>(1, (int64_t)std::ceil(len / 3 - 1e-9));
+    return std::max<int64_t>(1, (int64_t)std::ceil(len / 5 - 1e-9));
 }
 
 /// Whether a fill paints a whole part: on the head, a leg or the tail, a four-cornered rectangle (no holes) that covers
@@ -219,9 +219,9 @@ inline bool wholeFill(const Shape& shape, Part part) {
     return distinct && inOrder && u.size() == 2 && v.size() == 2 && u[0] <= 0 && u[1] >= 10000 && v[0] <= 0 && v[1] >= 10000;
 }
 
-/// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the head, legs and the tail are
-/// split into pieces of at most 3 cat units (on the head, by its length on the ball); straight edges of fills on the
-/// belly, back and ears stay one piece (a stroke costs by its length, a fill doesn't).
+/// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the legs and the tail are split
+/// into pieces of at most 3 cat units, and every edge on the head into pieces of at most 5, by its length on the ball;
+/// straight edges of fills on the belly, back and ears stay one piece (a stroke costs by its length, a fill doesn't).
 inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size, bool head = false) {
     const size_t n = ring.size();
     if (!split || n < 2) return n;
@@ -816,7 +816,7 @@ public:
                     if (drawn + baseDrawn > maxDrawnPoints(part)) {
                         const std::string withBase = baseDrawn > 0 ? ", " + std::to_string(baseDrawn) + " of them the base cat's own pattern" : "";
                         error("limit-points", path, "counts " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (at most " + std::to_string(maxDrawnPoints(part))
-                            + "; smooth curves, strokes, and every edge on the head, legs and the tail take a point per 3 cat units, a stroke's points count 6 times, and each shape counts 7 more)");
+                            + "; smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, every head edge a point per 5, a stroke's points count 6 times, and each shape counts 7 more)");
                     }
                     const int64_t baseArea = doubleArea(underneath), area = doubleArea(shapes) + baseArea;
                     if (area > MaxAreaPerPart * 2 * 10000) {
