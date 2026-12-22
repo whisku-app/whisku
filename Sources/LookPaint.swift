@@ -85,6 +85,8 @@ final class LookPaint {
         eyes = lookColors[.eyes]
         var allParts = builtin?.parts ?? [:]
         for (part, shapes) in look.parts { allParts[part, default: []] += shapes }
+        // A head with very many long edges is drawn with longer pieces, so no look draws slowly (headCutStep).
+        let headStep = (allParts[.head] ?? []).isEmpty ? 5 : LookCheck.headCutStep(allParts[.head] ?? [])
         for (part, shapes) in allParts where !shapes.isEmpty {
             var list: [Piece] = []
             var clip = false
@@ -102,9 +104,11 @@ final class LookPaint {
                 let isFill = shape.paint == .fill
                 let split = shape.smooth || part.cutsEveryEdge || !isFill   // as LookCheck.drawnPoints counts
                 let head = part == .head
-                var rings = [LookPaint.flatten(shape.points, closed: isFill, smooth: shape.smooth, split: split, size: part.restSize, head: head)]
+                var rings = [LookPaint.flatten(shape.points, closed: isFill, smooth: shape.smooth, split: split, size: part.restSize, head: head,
+                                               step: headStep)]
                 for hole in shape.holes {
-                    rings.append(LookPaint.flatten(hole, closed: true, smooth: shape.smooth, split: split, size: part.restSize, head: head))
+                    rings.append(LookPaint.flatten(hole, closed: true, smooth: shape.smooth, split: split, size: part.restSize, head: head,
+                                                   step: headStep))
                 }
                 var width: CGFloat = 0
                 if case .stroke(let w) = shape.paint { width = CGFloat(w); clip = true }
@@ -156,16 +160,17 @@ final class LookPaint {
     // MARK: Cutting shapes into points
 
     /// The points a ring or line is drawn with: smooth curves (uniform Catmull-Rom) and, where `split`, straight
-    /// edges are cut into `LookCheck.pieces` pieces each; other straight edges keep their points. The count is always
-    /// `LookCheck.drawnPoints`.
-    static func flatten(_ ring: [LookPoint], closed: Bool, smooth: Bool, split: Bool, size: (u: Int64, v: Int64), head: Bool = false) -> [LookPoint] {
+    /// edges are cut into `LookCheck.pieces` pieces each (head edges into pieces of at most `step` cat units); other
+    /// straight edges keep their points. With the default step, the count is always `LookCheck.drawnPoints`.
+    static func flatten(_ ring: [LookPoint], closed: Bool, smooth: Bool, split: Bool, size: (u: Int64, v: Int64), head: Bool = false,
+                        step: Double = 5) -> [LookPoint] {
         let n = ring.count
         guard split, n >= 2 else { return ring }
         func at(_ i: Int) -> LookPoint { closed ? ring[(i % n + n) % n] : ring[max(0, min(n - 1, i))] }
         var out: [LookPoint] = []
         for i in 0..<(closed ? n : n - 1) {
             let p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2)
-            let k = Int(head ? LookCheck.headPieces(p1, p2)
+            let k = Int(head ? LookCheck.headPieces(p1, p2, step: step)
                              : LookCheck.pieces(LookCheck.centi(p2.u) - LookCheck.centi(p1.u), LookCheck.centi(p2.v) - LookCheck.centi(p1.v), size))
             for j in 0..<k {
                 let t = Double(j) / Double(k)

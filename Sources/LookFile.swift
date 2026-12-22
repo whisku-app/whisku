@@ -75,7 +75,7 @@ enum LookPart: String, CaseIterable {
     var suggestedShapes: Int { kind == .surface ? 6 : 3 }
     /// Legs and the tail bend, and head paint wraps around the head: every edge is drawn in short pieces.
     var cutsEveryEdge: Bool { kind == .bending || self == .head }
-    var maxDrawnPoints: Int { kind == .surface ? 500 : kind == .ear ? 60 : 150 }
+    var maxDrawnPoints: Int { self == .head ? 1000 : kind == .surface ? 500 : kind == .ear ? 60 : 150 }
 
     /// The part's size at rest in cat units, for the whole 0–100 grid (u, v). Used to count drawn points, so it
     /// must be the same in every checker: legs and the tail run along u and across v.
@@ -435,6 +435,9 @@ enum LookCheck {
     }()
     static let strokeWeight = 6                       // a stroke's drawn points count 6 times (strokes draw slowly)
     static let shapePoints = 7                        // and each shape counts 7 more (each one costs a fill or a line)
+    static let headStrokeWeight = 12                  // on the head (twice the room): a line's drawn points count 12 times,
+    static let headShapePoints = 15                   // each shape 15 more, and a fill only its corners (cut when drawn)
+    static let headCutPieces = 1500                   // the most pieces a head is drawn with (headCutStep)
     static let minCoordinate = -50.0
     static let maxCoordinate = 150.0
     static let maxStrokeWidth = 12.0
@@ -497,22 +500,23 @@ enum LookCheck {
     /// split into pieces of at most 3 cat units, and every edge on the head into pieces of at most 5, by its length on
     /// the head ball (headPieces); straight edges of fills on the belly, back and ears stay one piece (a stroke costs
     /// by its length, a fill doesn't).
-    static func drawnPoints(_ ring: [LookPoint], closed: Bool, split: Bool, size: (u: Int64, v: Int64), head: Bool = false) -> Int {
+    static func drawnPoints(_ ring: [LookPoint], closed: Bool, split: Bool, size: (u: Int64, v: Int64), head: Bool = false,
+                            step: Double = 5) -> Int {
         let n = ring.count
         if !split || n < 2 { return n }
         var total: Int64 = 0
         for i in 0..<(closed ? n : n - 1) {
             let p = ring[i], q = ring[(i + 1) % n]
-            total += head ? headPieces(p, q) : pieces(centi(q.u) - centi(p.u), centi(q.v) - centi(p.v), size)
+            total += head ? headPieces(p, q, step: step) : pieces(centi(q.u) - centi(p.u), centi(q.v) - centi(p.v), size)
         }
         return Int(total) + (closed ? 0 : 1)
     }
 
-    /// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 5
-    /// cat units, at least 1 (the flat map is stretched near the top of the head, so it would cut more than needed
-    /// there). Every checker measures it the same way: the edge in 1-unit steps of the flat map (as `pieces` cuts), the
-    /// straight distances between their ends on the ball added up.
-    static func headPieces(_ p: LookPoint, _ q: LookPoint) -> Int64 {
+    /// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most
+    /// `step` cat units (5, or more past headCutPieces), at least 1 (the flat map is stretched near the top of the head,
+    /// so it would cut more than needed there). Every checker measures it the same way: the edge in 1-unit steps of the
+    /// flat map (as `pieces` cuts), the straight distances between their ends on the ball added up.
+    static func headPieces(_ p: LookPoint, _ q: LookPoint, step: Double = 5) -> Int64 {
         let pu = centi(p.u), pv = centi(p.v), qu = centi(q.u), qv = centi(q.v)
         let m = pieces(qu - pu, qv - pv, LookPart.head.restSize, step: 10000)
         var len = 0.0
@@ -524,7 +528,29 @@ enum LookCheck {
             len += (dx * dx + dy * dy + dz * dz).squareRoot()
             a = b
         }
-        return max(1, Int64((len / 5 - 1e-9).rounded(.up)))
+        return max(1, Int64((len / step - 1e-9).rounded(.up)))
+    }
+
+    /// How long the pieces of a head's edges are when drawn (cat units): 5, unless that gives the head (all its
+    /// shapes, the base cat's pattern too) more than headCutPieces pieces; then just long enough to stay within it.
+    static func headCutStep(_ shapes: [LookShape]) -> Double {
+        func count(_ step: Double) -> Int {
+            var n = 0
+            for s in shapes {
+                if wholeFill(s, in: .head) { n += 4; continue }
+                let isFill = s.paint == .fill
+                for r in [s.points] + (isFill ? s.holes : []) {
+                    n += drawnPoints(r, closed: isFill, split: true, size: LookPart.head.restSize, head: true, step: step)
+                }
+            }
+            return n
+        }
+        let total = count(5)
+        if total <= headCutPieces { return 5 }
+        var step = 5 * Double(total) / Double(headCutPieces)
+        var tries = 0
+        while tries < 60 && count(step) > headCutPieces { step *= 1.1; tries += 1 }
+        return step
     }
 
     /// Whether a fill paints a whole part: on the head, a leg or the tail, a four-cornered rectangle (no holes) that
@@ -543,18 +569,24 @@ enum LookCheck {
             && us[0] <= 0 && us[1] >= 10000 && vs[0] <= 0 && vs[1] >= 10000
     }
 
-    static func drawnPoints(_ shape: LookShape, in part: LookPart) -> Int {
+    static func drawnPoints(_ shape: LookShape, in part: LookPart, headStep: Double = 5) -> Int {
         if wholeFill(shape, in: part) { return 4 }
         let isFill = shape.paint == .fill
         let split = shape.smooth || part.cutsEveryEdge || !isFill
         let head = part == .head
-        return drawnPoints(shape.points, closed: isFill, split: split, size: part.restSize, head: head)
-            + shape.holes.reduce(0) { $0 + drawnPoints($1, closed: true, split: split, size: part.restSize, head: head) }
+        return drawnPoints(shape.points, closed: isFill, split: split, size: part.restSize, head: head, step: headStep)
+            + shape.holes.reduce(0) { $0 + drawnPoints($1, closed: true, split: split, size: part.restSize, head: head, step: headStep) }
     }
 
-    /// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke, and 7 more.
+    /// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke, and 7 more. On the
+    /// head, a fill counts its corners (4 for a whole-head fill), a line its drawn points 12 times, and each shape 15 more.
     static func cost(_ shape: LookShape, in part: LookPart) -> Int {
-        drawnPoints(shape, in: part) * (shape.paint == .fill ? 1 : strokeWeight) + shapePoints
+        if part == .head {
+            guard shape.paint == .fill else { return drawnPoints(shape, in: part) * headStrokeWeight + headShapePoints }
+            let corners = wholeFill(shape, in: part) ? 4 : shape.points.count + shape.holes.reduce(0) { $0 + $1.count }
+            return corners + headShapePoints
+        }
+        return drawnPoints(shape, in: part) * (shape.paint == .fill ? 1 : strokeWeight) + shapePoints
     }
 
     /// Twice a ring's area, in 1/10,000 grid units² (the shoelace formula; exact).
@@ -747,8 +779,10 @@ enum LookCheck {
                         let withBase = baseDrawn > 0 ? ", \(baseDrawn) of them the base cat's own pattern" : ""
                         if drawn + baseDrawn > part.maxDrawnPoints {
                             error("limit-points", path, "counts \(drawn + baseDrawn) points\(withBase) (at most \(part.maxDrawnPoints); "
-                                  + "smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, every head edge a point per 5, "
-                                  + "a stroke's points count 6 times, and each shape counts 7 more)")
+                                  + (part == .head
+                                     ? "on the head a fill counts its corners, a line a point per 5 cat units 12 times, and each shape counts 15 more)"
+                                     : "smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, a stroke's points count 6 times, "
+                                       + "and each shape counts 7 more)"))
                         }
                         let baseArea = doubleArea(underneath)
                         let area = doubleArea(shapes) + baseArea
@@ -990,13 +1024,15 @@ enum LookCheck {
             let errors = Set(problems.filter { $0.level == .error }.map(\.code))
             let warnings = Set(problems.filter { $0.level == .warning }.map(\.code))
             let got = "errors [\(errors.sorted().joined(separator: ","))] warnings [\(warnings.sorted().joined(separator: ","))]"
-            // The drawing code cuts shapes into exactly as many points as the limits count.
+            // The drawing code cuts shapes into exactly as many points as counted here (a head past headCutPieces
+            // with longer pieces).
             if let look {
                 let paint = LookPaint(look)
                 let underneath = builtinLooks[look.base]?.parts ?? [:]   // the base cat's own paint is drawn too
                 for part in Set(look.parts.keys).union(underneath.keys) {
                     let shapes = (underneath[part] ?? []) + (look.parts[part] ?? [])
-                    let counted = shapes.reduce(0) { $0 + drawnPoints($1, in: part) }
+                    let step = part == .head ? headCutStep(shapes) : 5
+                    let counted = shapes.reduce(0) { $0 + drawnPoints($1, in: part, headStep: step) }
                     let cut = paint.pieces[part]?.reduce(0) { $0 + $1.rings.reduce(0) { $0 + $1.count } } ?? 0
                     if cut != counted { expect(false, "\(file): \(part.rawValue) is drawn with \(cut) points, the check counts \(counted)") }
                 }

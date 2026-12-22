@@ -56,7 +56,7 @@ inline Kind kind(Part p) {
 /// No limit on shapes (colors), but Windows pays per filled shape: more than this many gets a note (the speed
 /// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color. Points and area are limits.
 inline size_t suggestedShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
-inline size_t maxDrawnPoints(Part p) { return kind(p) == Kind::Surface ? 500 : kind(p) == Kind::Ear ? 60 : 150; }
+inline size_t maxDrawnPoints(Part p) { return p == Part::Head ? 1000 : kind(p) == Kind::Surface ? 500 : kind(p) == Kind::Ear ? 60 : 150; }
 
 /// The part's size at rest in cat units, for the whole 0-100 grid (u, v). Used to count drawn points, so it
 /// must be the same in every checker: legs and the tail run along u and across v.
@@ -121,6 +121,9 @@ constexpr size_t MaxNameLength = 40;
 constexpr int64_t MaxAreaPerPart = 15000;           // grid units², 1.5 times the part's 100 x 100 grid
 constexpr size_t StrokeWeight = 6;                  // a stroke's drawn points count 6 times (strokes draw slowly)
 constexpr size_t ShapePoints = 7;                   // and each shape counts 7 more (each one costs a fill or a line)
+constexpr size_t HeadStrokeWeight = 12;             // on the head (twice the room): a line's drawn points count 12 times,
+constexpr size_t HeadShapePoints = 15;              // each shape 15 more, and a fill only its corners (cut when drawn)
+constexpr size_t HeadCutPieces = 1500;              // the most pieces a head is drawn with (headCutStep)
 constexpr double MinCoordinate = -50.0;
 constexpr double MaxCoordinate = 150.0;
 constexpr double MaxStrokeWidth = 12.0;
@@ -178,11 +181,11 @@ inline void headBallPoint(double u, double v, double out[3]) {
     out[0] = 47.5 * std::sin(th) * std::cos(ph); out[1] = (ph < 0 ? 40.0 : 30.0) * std::sin(ph); out[2] = 29.6 * std::cos(th) * std::cos(ph);
 }
 
-/// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 5 cat
-/// units, at least 1 (the flat map is stretched near the top of the head, so it would cut more than needed there). Every
-/// checker measures it the same way: the edge in 1-unit steps of the flat map (as `pieces` cuts), the straight distances
-/// between their ends on the ball added up.
-inline int64_t headPieces(const Point& p, const Point& q) {
+/// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most `step`
+/// cat units (5, or more past HeadCutPieces), at least 1 (the flat map is stretched near the top of the head, so it would
+/// cut more than needed there). Every checker measures it the same way: the edge in 1-unit steps of the flat map (as
+/// `pieces` cuts), the straight distances between their ends on the ball added up.
+inline int64_t headPieces(const Point& p, const Point& q, double step = 5) {
     const int64_t pu = centi(p.u), pv = centi(p.v), qu = centi(q.u), qv = centi(q.v);
     const int64_t m = pieces(qu - pu, qv - pv, restSize(Part::Head), 10000);
     double len = 0, a[3], b[3];
@@ -194,7 +197,7 @@ inline int64_t headPieces(const Point& p, const Point& q) {
         len += std::sqrt(dx * dx + dy * dy + dz * dz);
         a[0] = b[0]; a[1] = b[1]; a[2] = b[2];
     }
-    return std::max<int64_t>(1, (int64_t)std::ceil(len / 5 - 1e-9));
+    return std::max<int64_t>(1, (int64_t)std::ceil(len / step - 1e-9));
 }
 
 /// Whether a fill paints a whole part: on the head, a leg or the tail, a four-cornered rectangle (no holes) that covers
@@ -222,31 +225,52 @@ inline bool wholeFill(const Shape& shape, Part part) {
 /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the legs and the tail are split
 /// into pieces of at most 3 cat units, and every edge on the head into pieces of at most 5, by its length on the ball;
 /// straight edges of fills on the belly, back and ears stay one piece (a stroke costs by its length, a fill doesn't).
-inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size, bool head = false) {
+inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size, bool head = false, double step = 5) {
     const size_t n = ring.size();
     if (!split || n < 2) return n;
     int64_t total = 0;
     for (size_t i = 0; i < (closed ? n : n - 1); ++i) {
         const Point& p = ring[i];
         const Point& q = ring[(i + 1) % n];
-        total += head ? headPieces(p, q) : pieces(centi(q.u) - centi(p.u), centi(q.v) - centi(p.v), size);
+        total += head ? headPieces(p, q, step) : pieces(centi(q.u) - centi(p.u), centi(q.v) - centi(p.v), size);
     }
     return (size_t)total + (closed ? 0 : 1);
 }
 
-inline size_t drawnPoints(const Shape& shape, Part part) {
+inline size_t drawnPoints(const Shape& shape, Part part, double headStep = 5) {
     if (wholeFill(shape, part)) return 4;
     const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
     const bool head = part == Part::Head;
-    size_t n = drawnPoints(shape.points, !shape.stroke, split, restSize(part), head);
-    for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part), head);
+    size_t n = drawnPoints(shape.points, !shape.stroke, split, restSize(part), head, headStep);
+    for (const auto& h : shape.holes) n += drawnPoints(h, true, split, restSize(part), head, headStep);
     return n;
 }
 
+/// How long the pieces of a head's edges are when drawn (cat units): 5, unless that gives the head (all its shapes,
+/// the base cat's pattern too) more than HeadCutPieces pieces; then just long enough to stay within it.
+inline double headCutStep(const std::vector<Shape>& shapes) {
+    auto count = [&](double step) {
+        size_t n = 0;
+        for (const auto& s : shapes) {
+            if (wholeFill(s, Part::Head)) { n += 4; continue; }
+            n += drawnPoints(s.points, !s.stroke, true, restSize(Part::Head), true, step);
+            if (!s.stroke) for (const auto& h : s.holes) n += drawnPoints(h, true, true, restSize(Part::Head), true, step);
+        }
+        return n;
+    };
+    const size_t total = count(5);
+    if (total <= HeadCutPieces) return 5;
+    double step = 5 * (double)total / (double)HeadCutPieces;
+    for (int i = 0; i < 60 && count(step) > HeadCutPieces; ++i) step *= 1.1;
+    return step;
+}
+
 /// The points a ring or line is drawn with: smooth curves (uniform Catmull-Rom) and, where `split`, straight edges
-/// are cut into `pieces` pieces each; other straight edges keep their points. The count is always `drawnPoints`.
-/// (Sources/LookPaint.swift's flatten does exactly the same.)
-inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, bool smooth, bool split, RestSize size, bool head = false) {
+/// are cut into `pieces` pieces each (head edges into pieces of at most `step` cat units); other straight edges keep
+/// their points. With the default step, the count is always `drawnPoints`. (Sources/LookPaint.swift's flatten does
+/// exactly the same.)
+inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, bool smooth, bool split, RestSize size, bool head = false,
+                                  double step = 5) {
     const long n = (long)ring.size();
     if (!split || n < 2) return ring;
     auto at = [&](long i) -> const Point& {
@@ -255,7 +279,7 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
     std::vector<Point> out;
     for (long i = 0; i < (closed ? n : n - 1); ++i) {
         const Point &p0 = at(i - 1), &p1 = at(i), &p2 = at(i + 1), &p3 = at(i + 2);
-        const int64_t k = head ? headPieces(p1, p2) : pieces(centi(p2.u) - centi(p1.u), centi(p2.v) - centi(p1.v), size);
+        const int64_t k = head ? headPieces(p1, p2, step) : pieces(centi(p2.u) - centi(p1.u), centi(p2.v) - centi(p1.v), size);
         for (int64_t j = 0; j < k; ++j) {
             const double t = (double)j / (double)k;
             if (smooth) {
@@ -274,18 +298,27 @@ inline std::vector<Point> flatten(const std::vector<Point>& ring, bool closed, b
 }
 
 /// A shape's rings (a fill's outline and holes, or a stroke's line) cut into the points they're drawn with.
-inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part) {
+inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part part, double headStep = 5) {
     if (wholeFill(shape, part)) return { shape.points };   // drawn as one fill of the part's outline: its 4 corners
     const bool split = shape.smooth || cutsEveryEdge(part) || shape.stroke;
     std::vector<std::vector<Point>> rings;
     const bool head = part == Part::Head;
-    rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part), head));
-    for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part), head));
+    rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part), head, headStep));
+    for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part), head, headStep));
     return rings;
 }
 
-/// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke.
-inline size_t cost(const Shape& shape, Part part) { return drawnPoints(shape, part) * (shape.stroke ? StrokeWeight : 1) + ShapePoints; }
+/// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke, and 7 more. On the head,
+/// a fill counts its corners (4 for a whole-head fill), a line its drawn points 12 times, and each shape 15 more.
+inline size_t cost(const Shape& shape, Part part) {
+    if (part == Part::Head) {
+        if (shape.stroke) return drawnPoints(shape, part) * HeadStrokeWeight + HeadShapePoints;
+        size_t corners = shape.points.size();
+        for (const auto& h : shape.holes) corners += h.size();
+        return (wholeFill(shape, part) ? 4 : corners) + HeadShapePoints;
+    }
+    return drawnPoints(shape, part) * (shape.stroke ? StrokeWeight : 1) + ShapePoints;
+}
 
 /// Twice a ring's area, in 1/10,000 grid units² (the shoelace formula; exact).
 inline int64_t doubleArea(const std::vector<Point>& ring) {
@@ -816,7 +849,9 @@ public:
                     if (drawn + baseDrawn > maxDrawnPoints(part)) {
                         const std::string withBase = baseDrawn > 0 ? ", " + std::to_string(baseDrawn) + " of them the base cat's own pattern" : "";
                         error("limit-points", path, "counts " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (at most " + std::to_string(maxDrawnPoints(part))
-                            + "; smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, every head edge a point per 5, a stroke's points count 6 times, and each shape counts 7 more)");
+                            + (part == Part::Head
+                               ? "; on the head a fill counts its corners, a line a point per 5 cat units 12 times, and each shape counts 15 more)"
+                               : "; smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, a stroke's points count 6 times, and each shape counts 7 more)"));
                     }
                     const int64_t baseArea = doubleArea(underneath), area = doubleArea(shapes) + baseArea;
                     if (area > MaxAreaPerPart * 2 * 10000) {
@@ -1153,9 +1188,10 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
             for (const auto& [part, shapes] : r.look->parts) all[part].insert(all[part].end(), shapes.begin(), shapes.end());
             for (const auto& [part, shapes] : all) {
                 size_t counted = 0, cut = 0;
+                const double step = part == Part::Head ? headCutStep(shapes) : 5;   // a head past HeadCutPieces: longer pieces
                 for (const auto& sh : shapes) {
-                    counted += drawnPoints(sh, part);
-                    if (!drawn) for (const auto& ring : flattenShape(sh, part)) cut += ring.size();
+                    counted += drawnPoints(sh, part, step);
+                    if (!drawn) for (const auto& ring : flattenShape(sh, part, step)) cut += ring.size();
                 }
                 if (drawn) cut = drawn(*r.look, part);
                 if (cut != counted) {

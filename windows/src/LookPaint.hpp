@@ -1,5 +1,5 @@
-// A look, ready to draw (Windows). Every shape is cut into points once (look::flattenShape, exactly as the limits
-// count them); drawing then only moves points: the belly and ears under one transform each, the head point by point
+// A look, ready to draw (Windows). Every shape is cut into points once (look::flattenShape, as the limits count them;
+// a head past HeadCutPieces with longer pieces); drawing then only moves points: the belly and ears under one transform each, the head point by point
 // as a ball that turns (HeadBall), legs and the tail point by point along their bent shape. Sources/LookPaint.swift does the same on the Mac; the rules are in
 // docs/look-format.md.
 #pragma once
@@ -296,6 +296,9 @@ public:
         std::map<Part, std::vector<Shape>> allParts;
         if (builtinBase) allParts = builtinBase->parts;
         for (const auto& [part, shapes] : look.parts) allParts[part].insert(allParts[part].end(), shapes.begin(), shapes.end());
+        // A head with very many long edges is drawn with longer pieces, so no look draws slowly (headCutStep).
+        const auto headIt = allParts.find(Part::Head);
+        const double headStep = headIt == allParts.end() || headIt->second.empty() ? 5 : headCutStep(headIt->second);
         for (const auto& [part, shapes] : allParts) {
             if (shapes.empty()) continue;
             std::vector<Piece> list;
@@ -318,7 +321,7 @@ public:
                 }
                 if (shape.stroke) clip = true;
                 const double uMax = part == Part::Tail ? 90 : 70;   // see Sources/LookPaint.swift
-                for (const auto& ring : flattenShape(shape, part)) {
+                for (const auto& ring : flattenShape(shape, part, part == Part::Head ? headStep : 5)) {
                     std::vector<Gdiplus::PointF> pts;
                     pts.reserve(ring.size());
                     for (const auto& p : ring) {

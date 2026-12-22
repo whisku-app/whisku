@@ -101,9 +101,9 @@ ok-base-pattern-area.whiskulook ok -
 bad-base-pattern-area.whiskulook bad limit-area
 ok-points-belly-500.whiskulook ok -
 bad-limit-points-belly.whiskulook bad limit-points
-ok-points-head-500.whiskulook ok -
+ok-points-head-1000.whiskulook ok -
 bad-limit-points-head.whiskulook bad limit-points
-ok-points-head-straight-split.whiskulook ok -
+ok-points-head-corners.whiskulook ok -
 ok-points-belly-smooth-500.whiskulook ok -
 bad-limit-points-belly-smooth.whiskulook bad limit-points
 ok-points-ear-60.whiskulook ok -
@@ -119,6 +119,8 @@ ok-stroke-weight-belly-500.whiskulook ok -
 bad-limit-points-stroke-belly.whiskulook bad limit-points
 ok-stroke-weight-leg-150.whiskulook ok -
 bad-limit-points-stroke-leg.whiskulook bad limit-points
+ok-stroke-weight-head-1000.whiskulook ok -
+bad-limit-points-stroke-head.whiskulook bad limit-points
 ok-stroke-weight-ear-60.whiskulook ok -
 bad-limit-points-stroke-ear.whiskulook bad limit-points
 bad-limit-points-stroke-straight-head.whiskulook bad limit-points
