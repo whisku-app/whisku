@@ -4,7 +4,7 @@ every visible part at its limits, after the architecture agent's make-worst-look
     python3 tests/looks-bench/make-bench-looks.py
 - max-fill-black:  every part's shapes, points and area, all inside the grid (legs and tail need no clip)
 - max-clip-black:  the same, reaching past the grid, so legs and tail are clipped
-- max-stroke-black: every part's points spent on width-12 strokes (strokes count in 3-unit pieces, 6 times)
+- max-stroke-black: every part's points spent on width-12 strokes (strokes count in 3-unit pieces, 5 on the head, 6 times)
 - tabby-bar: an empty look on the Shorthair, so "now - before" is what the silver tabby itself costs
 - many-*: as many tiny shapes as the points allow (no shape cap); *-alpha: see-through, a layer per head line
 """
@@ -16,9 +16,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # Sources/LookFile.swift LookPart.suggestedShapes
 POINTS = {"surface": 500, "ear": 60, "bending": 150}   # LookPart.maxDrawnPoints
 CHARGE = 7   # each shape counts this many more (LookCheck.shapePoints)
-# This file counts head edges by their flat-map length, more than the checker's length on the head ball, so the head's
-# fills get a bigger budget to come near its limit (they reach about 462 of 500; --look-check passes every file).
-HEAD_BOOST = 1.15
 SIZE = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}
 LEGS = ["leftArmFront", "leftArmBack", "rightArmFront", "rightArmBack", "leftHindFront", "leftHindBack",
@@ -48,18 +45,39 @@ def centi(x):
     return int(r) * (1 if x >= 0 else -1)
 
 
-def pieces(du, dv, s):
+def pieces(du, dv, s, step=30000):
     k = 1
-    while (30000 * k) ** 2 < (du * s[0]) ** 2 + (dv * s[1]) ** 2:
+    while (step * k) ** 2 < (du * s[0]) ** 2 + (dv * s[1]) ** 2:
         k += 1
     return k
+
+
+def head_ball_point(u, v):
+    # The head ball (docs/look-format.md), as tests/looks/make-fixtures.py has it.
+    u = min(100.0, max(0.0, u)); v = min(100.0, max(0.0, v))
+    th = (u / 100 - 0.5) * 2 * 100 * math.pi / 180
+    ph = (-75 + v / 100 * (90 - -75)) * math.pi / 180
+    return (47.5 * math.sin(th) * math.cos(ph), (40 if ph < 0 else 30) * math.sin(ph), 29.6 * math.cos(th) * math.cos(ph))
+
+
+def head_pieces(p, q):
+    # A head edge, counted as the checker does: its length on the head ball, in pieces of at most 5 cat units.
+    pu, pv, qu, qv = centi(p[0]), centi(p[1]), centi(q[0]), centi(q[1])
+    m = pieces(qu - pu, qv - pv, SIZE["head"], 10000)
+    length, a = 0.0, head_ball_point(pu / 100, pv / 100)
+    for j in range(1, m + 1):
+        b = head_ball_point((pu + (qu - pu) * j / m) / 100, (pv + (qv - pv) * j / m) / 100)
+        length += math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2)
+        a = b
+    return max(1, math.ceil(length / 5 - 1e-9))
 
 
 def drawn(points, closed, split, part):
     n = len(points)
     if not split:
         return n
-    total = sum(pieces(centi(points[(i + 1) % n][0]) - centi(points[i][0]),
+    total = sum(head_pieces(points[i], points[(i + 1) % n]) if part == "head" else
+                pieces(centi(points[(i + 1) % n][0]) - centi(points[i][0]),
                        centi(points[(i + 1) % n][1]) - centi(points[i][1]), size(part))
                 for i in range(n if closed else n - 1))
     return total + (0 if closed else 1)
@@ -82,7 +100,7 @@ def fit(part, cx, cy, rx, ry, budget):
 
 def fills(part, past_grid):
     k = kind(part)
-    count, budget = SHAPES[k], (int(POINTS[k] * HEAD_BOOST) if part == "head" else POINTS[k])
+    count, budget = SHAPES[k], POINTS[k]
     if k == "surface":
         r = math.sqrt(14900 / count / math.pi)                    # about 14,900 painted of 15,000
         centers = [(25, 25), (50, 25), (75, 25), (25, 75), (50, 75), (75, 75)][:count]
@@ -117,7 +135,7 @@ def strokes(part):
     for i in range(count):
         want = (left // (count - i) - CHARGE) // 6
         best = None
-        for c in range(1, 20001):
+        for c in range(1, 9501):   # stay inside the grid (past it the head ball counts nothing more)
             pts = [[5.0, 10 + i * 25 % 90], [round(5 + c / 100, 2), 10 + i * 25 % 90]]
             if drawn(pts, False, True, part) <= want:
                 best = pts
