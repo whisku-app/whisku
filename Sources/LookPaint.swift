@@ -75,6 +75,24 @@ final class LookPaint {
         self.init(look, baseCoat: base)
     }
 
+    /// The same paint with other cat colors (fur, eyes, nose, outline…): a color picked in Settings. Paint keeps its own
+    /// colors, so the pieces and pictures are shared, not made again.
+    func recolored(_ look: Look) -> LookPaint { LookPaint(recolor: self, look: look) }
+
+    private init(recolor base: LookPaint, look: Look) {
+        self.look = look
+        baseCoat = base.baseCoat
+        coat = base.coat
+        let lookColors = LookPaint.allColors(look)
+        colors = lookColors.mapValues(\.nsColor)
+        eyes = lookColors[.eyes]
+        pieces = base.pieces
+        needsClip = base.needsClip
+        pawPieces = base.pawPieces
+        gpuPictures = base.gpuPictures
+        turned = base.turned
+    }
+
     private init(_ look: Look, baseCoat: CatCoatTheme) {
         self.look = look
         // On a Shorthair or Orange & white base, the built-in look's colors and paint come first (their pattern is

@@ -300,7 +300,13 @@ final class LookPictures {
 // MARK: Laying the pictures on, for the GPU
 
 extension LookPaint {
-    /// This look's pictures for `gpu` (made the first time).
+    /// Makes the pictures now if the GPU draws the cat (LookLoader calls this off the main thread).
+    func preparePictures() {
+        guard gpuPictures == nil, GPUCanvas.preferred, let gpu = GPUCanvas.GPU.shared else { return }
+        gpuPictures = LookPictures(self, gpu: gpu)
+    }
+
+    /// This look's pictures for `gpu` (made the first time, if LookLoader hasn't already).
     func pictures(for gpu: GPUCanvas) -> LookPictures {
         if let p = gpuPictures as? LookPictures { return p }
         let p = ProcessInfo.processInfo.environment["WHISKU_CPU_PICTURES"] == "1"

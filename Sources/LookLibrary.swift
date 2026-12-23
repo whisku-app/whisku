@@ -143,26 +143,106 @@ final class LookLibrary {
 
     /// Reads the folder again. Files that aren't looks, or have errors, are left out.
     func reload() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        let found = LookLibrary.scan(folder)
+        entries = found.entries
+        looks = found.looks
+    }
+
+    /// Reads the folder again off the main thread (checking up to 400 files can take a while), then updates the list
+    /// and its looks together on the main thread, and calls `done`. Calls made while one is
+    /// running are folded into one more read when it ends.
+    func reloadInBackground(_ done: @escaping () -> Void) {
+        reloadWaiters.append(done)
+        guard !reloading else { reloadAgain = true; return }
+        reloading = true
+        let dir = folder
+        LookLibrary.scanQueue.async { [weak self] in
+            let found = LookLibrary.scan(dir)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.reloading = false
+                if self.reloadAgain { self.reloadAgain = false; let w = self.reloadWaiters; self.reloadWaiters = []
+                    for d in w { self.reloadInBackground(d) }; return }
+                self.entries = found.entries
+                self.looks = found.looks
+                let waiters = self.reloadWaiters
+                self.reloadWaiters = []
+                for d in waiters { d() }
+            }
+        }
+    }
+    private var reloading = false, reloadAgain = false
+    private var reloadWaiters: [() -> Void] = []
+    static let scanQueue = DispatchQueue(label: "app.whisku.look-library", qos: .userInitiated)
+
+    /// The looks in `dir`: at most maxListed, and at most twice that many files read (broken ones count too).
+    static func scan(_ dir: URL) -> (entries: [Entry], looks: [String: Look]) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         var list: [Entry] = [], loaded: [String: Look] = [:]
         var read = 0
-        for name in names.sorted() where Self.isLookFile(name) && !name.hasPrefix(".") {
-            // At most maxListed looks, and at most twice that many files read (broken ones count too).
-            guard list.count < Self.maxListed, read < Self.maxListed * 2 else { break }
+        for name in names.sorted() where isLookFile(name) && !name.hasPrefix(".") {
+            guard list.count < maxListed, read < maxListed * 2 else { break }
             read += 1
-            let read = LookCheck.read(path: folder.appendingPathComponent(name).path)
+            let read = LookCheck.read(path: dir.appendingPathComponent(name).path)
             if let look = read.look {
                 list.append(Entry(file: name, name: look.name))
                 loaded[name] = look
             }
         }
-        entries = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        looks = loaded
+        return (list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, loaded)
     }
 
     enum ImportResult {
         case added(Entry)
         case refused([LookProblem])
+    }
+
+    /// importFile off the main thread (a big file takes a while to check); `done` gets the result on the main thread.
+    func importFileInBackground(_ url: URL, done: @escaping (ImportResult) -> Void) {
+        let dir = folder
+        LookLibrary.scanQueue.async {
+            let result = LookLibrary.copyIn(url, to: dir)
+            DispatchQueue.main.async {
+                guard case .added = result.result else { done(result.result); return }
+                // Only the new file changes the list: added without reading the whole folder again.
+                if let (entry, look) = result.added, self.looks[entry.file] == nil {
+                    self.looks[entry.file] = look
+                    self.entries = (self.entries + [entry]).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                }
+                done(result.result)
+            }
+        }
+    }
+
+    /// Checks a file and copies it into `dir`; what to add to the list if it was added.
+    private static func copyIn(_ url: URL, to dir: URL) -> (result: ImportResult, added: (Entry, Look)?) {
+        let read = LookCheck.readBytes(path: url.path)
+        guard let bytes = read.bytes else { return (.refused(read.problem.map { [$0] } ?? []), nil) }
+        let (look, problems) = LookCheck.check(bytes)
+        guard let look else { return (.refused(problems.filter { $0.level == .error }), nil) }
+        let fm = FileManager.default
+        let data = Data(bytes)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            var stem = url.deletingPathExtension().lastPathComponent
+                .components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)).joined()
+                .trimmingCharacters(in: .whitespaces)
+            if stem.count > 60 { stem = String(stem.prefix(60)) }
+            if stem.isEmpty || stem.hasPrefix(".") { stem = "Look" }
+            var name = stem + ".whiskulook"
+            var n = 2
+            while fm.fileExists(atPath: dir.appendingPathComponent(name).path) {
+                if fm.contents(atPath: dir.appendingPathComponent(name).path) == data { break }
+                name = "\(stem) \(n).whiskulook"
+                n += 1
+            }
+            let target = dir.appendingPathComponent(name)
+            if !fm.fileExists(atPath: target.path) { try data.write(to: target, options: .atomic) }
+            let entry = Entry(file: name, name: look.name)
+            return (.added(entry), (entry, look))
+        } catch {
+            return (.refused([LookProblem(level: .error, code: "file", path: "", detail: "can't copy the file into the looks folder")]), nil)
+        }
     }
 
     /// Checks a file and copies it into the folder (under a new name if one is taken by a different file).

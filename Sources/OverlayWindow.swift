@@ -51,9 +51,7 @@ final class CatCanvasView: NSView {
 
     /// Draw with the GPU (Metal) instead of Core Graphics: a hidden switch for now (`defaults write <app id>
     /// Whisku.GPU -bool true`, read when the view is made), and only where Metal works.
-    static var prefersGPU: Bool {
-        UserDefaults.standard.bool(forKey: "Whisku.GPU") || ProcessInfo.processInfo.environment["WHISKU_GPU"] == "1"
-    }
+    static var prefersGPU: Bool { GPUCanvas.preferred }
     private(set) lazy var gpuCanvas: GPUCanvas? = CatCanvasView.prefersGPU ? GPUCanvas() : nil
     /// Frames the GPU has put on screen (for the bench).
     private(set) var gpuFramesShown = 0

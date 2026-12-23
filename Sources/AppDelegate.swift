@@ -545,9 +545,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Puts a look on. It's got ready off the main thread (LookLoader: a huge look takes a while to cut into pieces and
+    /// make into pictures); the cat keeps what it wears until then. Colors picked but not saved for this look stay on.
     private func wear(_ look: Look, notifyFriend: Bool) {
-        let paint = LookPaint(look)
-        CatRenderer.activeLook = paint
+        let file = LookLibrary.shared.selected
+        LookLoader.shared.prepare(look) { [weak self] paint in
+            guard let self else { return }
+            self.worn = file.map { (file: $0, paint: paint) }
+            if let file, ColorDraft.shared.file == file {
+                CatRenderer.activeLook = paint.recolored(ColorDraft.shared.applied(to: look, file: file))
+            } else {
+                CatRenderer.activeLook = paint
+            }
+            self.wearSettings(paint, notifyFriend: notifyFriend)
+        }
+    }
+
+    /// The look ready on the cat, without colors picked but not saved: those are laid on it (recolored).
+    private var worn: (file: String, paint: LookPaint)?
+
+    private func wearSettings(_ paint: LookPaint, notifyFriend: Bool) {
         let settings = CatSettings.shared
         let eye = paint.eyes.map(EyeColorTheme.nearest) ?? paint.baseCoat.defaultEye
         guard settings.coatTheme != paint.baseCoat || settings.eyeTheme != eye else { return }
@@ -565,7 +582,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let library = LookLibrary.shared
         guard let file = library.selected, let look = library.look(file) else { return }
         ColorDraft.shared.set(key, color, file: file, look: look)
-        CatRenderer.activeLook = LookPaint(ColorDraft.shared.applied(to: look, file: file))
+        // Only the cat's colors change: the paint, its pieces and pictures stay (made again only if not ready yet).
+        if let worn, worn.file == file {
+            CatRenderer.activeLook = worn.paint.recolored(ColorDraft.shared.applied(to: look, file: file))
+        } else {
+            wear(look, notifyFriend: false)
+        }
         SettingsWindow.shared.looksChanged()
     }
 
@@ -659,10 +681,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         library.findBuiltinLooks()
         if library.selected.flatMap({ library.look($0) }) == nil { library.selected = library.preferred(for: settings.coatTheme) }
         if let file = library.selected, let look = library.look(file) {
+            // Colors picked but not saved stay on the cat (only for this look; wear lays them on).
+            if ColorDraft.shared.file != nil && ColorDraft.shared.file != file { ColorDraft.shared.clear() }
             wear(look, notifyFriend: notifyFriend)
-            // Colors picked but not saved stay on the cat (only for this look).
-            if ColorDraft.shared.file == file { CatRenderer.activeLook = LookPaint(ColorDraft.shared.applied(to: look, file: file)) }
-            else if ColorDraft.shared.file != nil { ColorDraft.shared.clear() }
         } else {   // nothing to wear (the folder can't be written): the coat setting's cat
             library.selected = nil
             CatRenderer.activeLook = nil
@@ -682,7 +703,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.canChooseDirectories = false
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
-            switch LookLibrary.shared.importFile(url) {
+            LookLibrary.shared.importFileInBackground(url) { [weak self] result in
+            guard let self else { return }
+            switch result {
             case .added(let entry):
                 self.setLook(entry.file)
             case .refused(let problems):
@@ -703,6 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let window { alert.beginSheetModal(for: window, completionHandler: copy) } else { copy(alert.runModal()) }
             }
             SettingsWindow.shared.looksChanged()
+            }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }

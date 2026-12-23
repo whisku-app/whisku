@@ -210,6 +210,12 @@ final class GPUCanvas: Canvas {
         init(msaa: MTLTexture, stencil: MTLTexture, resolve: MTLTexture) { self.msaa = msaa; self.stencil = stencil; self.resolve = resolve }
     }
 
+    /// Whether the cat is drawn by the GPU: a hidden switch for now (`defaults write <app id> Whisku.GPU -bool true`,
+    /// or WHISKU_GPU=1 for tests).
+    static var preferred: Bool {
+        UserDefaults.standard.bool(forKey: "Whisku.GPU") || ProcessInfo.processInfo.environment["WHISKU_GPU"] == "1"
+    }
+
     let gpu: GPU
     private(set) var width = 0, height = 0
     private var states: [GState] = []
