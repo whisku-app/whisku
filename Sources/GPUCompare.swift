@@ -235,8 +235,9 @@ enum GPUCompare {
                     view.clearFrameRecord()
                 } else if measuring && elapsed >= seconds {
                     let cpu = RenderBenchmark.Presenter.processCPUSeconds() - cpu0
-                    var text = String(format: "%@, %@ at %.0f fps: process %.1f%% of one core (%.3f ms a tick)",
-                                      gpu ? "GPU" : "Core Graphics", sceneName as NSString, fps, cpu / elapsed * 100, cpu * 1000 / Double(max(ticks, 1)))
+                    var text = String(format: "%@, %@ at %.0f fps: process %.1f%% of one core (%.3f ms a tick, %.1f ticks a second)",
+                                      gpu ? "GPU" : "Core Graphics", sceneName as NSString, fps, cpu / elapsed * 100, cpu * 1000 / Double(max(ticks, 1)),
+                                      Double(ticks) / elapsed)
                     if let a = server0, let b = RenderBenchmark.Presenter.windowServerCPUSeconds() {
                         text += String(format: "; window server %.1f%%", (b - a) / elapsed * 100)
                     }
