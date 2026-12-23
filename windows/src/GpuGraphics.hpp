@@ -927,7 +927,7 @@ private:
             pg.SetTransform(&m);
             // The box back in user units, to fill with the brush there.
             Gdiplus::Matrix inv; get(inv); inv.Invert();
-            Gdiplus::PointF c[4] = { { x0, y0 }, { x1, y0 }, { x0, y1 }, { x1, y1 } };
+            Gdiplus::PointF c[4] = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };   // round the box (not crossing itself)
             inv.TransformPoints(c, 4);
             Gdiplus::GraphicsPath area; area.AddPolygon(c, 4);
             pg.FillPath(brush, &area);
