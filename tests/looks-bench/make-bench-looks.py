@@ -13,7 +13,8 @@ every visible part at its limits, after the architecture agent's make-worst-look
 - stack-all-black: solid whole fills stacked on every part, as many as the points allow (no area budget any more)
 - comb-all-black: a comb on every part, its outline as long as the part's budget allows
 - tabby-bar: an empty look on the Shorthair, so "now - before" is what the silver tabby itself costs
-- many-*: as many tiny shapes as the points allow (no shape cap); *-alpha: see-through, a layer per head line
+- many-*: as many tiny shapes as the points allow (no shape cap); *-alpha: see-through colors, which paint no longer
+  has (since 2026-12-23 they load with a see-through warning and are drawn solid)
 - head-comb-black: one head fill shaped like a comb (120 thin teeth), its outline as long as HEAD_PIECES allows: a
   fill costs by how many edges each row of pixels crosses, which corners don't count (the architecture agent, 12-22)
 """
@@ -316,8 +317,7 @@ write("max-stroke-black-outline.whiskulook", outlined(make("Max strokes, outline
 # each part's points limit. A fill triangle of 1 grid unit counts 3 points (one piece per edge even where edges are
 # cut), plus 7 for the shape: belly/back 50, ears 6, legs/tail 15; on the head 3 + 15: 55. A 2-point stroke counts
 # 2 x 6 + 7 = 19: 26 / 3 / 7; on the head 2 x 12 + 15 = 39: 25. `big`: belly, back
-# and ear triangles as large as the area limit allows (their straight edges count once). `alpha`: every color at 50%,
-# drawn through a layer each on the head.
+# and ear triangles as large as the outline budget allows. `alpha`: every color at 50% in the file (drawn solid).
 PALETTE = ["#F4F1EA", "#D98C4A", "#6B4A3A", "#E8C9A0", "#B0B0B0", "#FFFFFF", "#3A2F2A", "#C46A5A"]
 
 
@@ -335,6 +335,9 @@ def many_shapes(name, shape, alpha=False, big=False, parts=ALL):
     for part in parts:
         n = limit(part) // ((3 if shape == "tri" else 2 * weight(part)) + charge(part))
         s = math.sqrt(2 * 14900 / n) if big and shape == "tri" and part in ("belly", "back", "leftEar", "rightEar") else 1.0
+        tri = lambda s: [[0, 0], [s, 0], [0, s]]
+        while s > 1 and n * outline(tri(s), True, part) > max_length(part):
+            s *= 0.95
         shapes = []
         for i, (u, v) in enumerate(spots(part, n)):
             if shape == "tri":
