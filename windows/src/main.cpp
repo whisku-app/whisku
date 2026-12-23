@@ -4091,8 +4091,9 @@ int runRender() {
             };
             while (nowSeconds() < scene.realTimeUntil) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); Sleep(16); ++s.frame; }
             next = nowSeconds();
-            for (int i = 0; i < 120; ++i, ++s.frame) {
-                if (gpuVsGdiplus) { benchWay = (i / 30) % ways; benchLook = lookPaint.get(); }
+            const int warmup = intArgument(L"--warmup", 120);   // fewer for huge looks drawn the old way
+            for (int i = 0; i < warmup; ++i, ++s.frame) {
+                if (gpuVsGdiplus) { benchWay = (i / std::max(1, warmup / (2 * ways))) % ways; benchLook = lookPaint.get(); }
                 prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); pace();
             }
             std::vector<double> draw[3], step[3], waits[3];
@@ -4172,6 +4173,13 @@ int runPresent() {
     Gdiplus::GdiplusStartupInput in;
     ULONG_PTR token = 0;
     Gdiplus::GdiplusStartup(&token, &in, nullptr);
+    // `--look <file>`: the cat wears it (the drawing way comes from WHISKU_GPU / WHISKU_CPU_PICTURES, as in the app).
+    std::unique_ptr<look::Paint> lookPaint;
+    if (auto lookFile = stringArgument(L"--look")) {
+        look::Result r = readLookFile(*lookFile);
+        if (r.look) lookPaint = std::make_unique<look::Paint>(*r.look);
+    }
+    benchLook = lookPaint.get();
     l10n::useForTest(L"en");
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc = {};
@@ -4256,6 +4264,9 @@ int runPresent() {
         }
     }
     DestroyWindow(hwnd);
+    if (lookPaint) log += "Wearing the look \"" + lookPaint->look().name + "\"\n";
+    benchLook = nullptr;
+    lookPaint.reset();   // its GDI+ objects can't outlive GDI+
     writeLog(L"whisku-bench-present.txt", log);
     l10n::useForTest(nullptr);
     textcache::shutdownGdiplus(token);
