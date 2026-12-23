@@ -32,7 +32,7 @@ final class GPUCanvas: Canvas {
         let radial: [Blend: MTLRenderPipelineState]
         let image: [Blend: MTLRenderPipelineState]
         let headBall: [Blend: MTLRenderPipelineState]
-        let windNonZero: MTLDepthStencilState, windEvenOdd: MTLDepthStencilState
+        let windNonZero: MTLDepthStencilState, windEvenOdd: MTLDepthStencilState, windAny: MTLDepthStencilState
         let cover: MTLDepthStencilState, inClip: MTLDepthStencilState
         let clipSetAll: MTLDepthStencilState, clipCut: MTLDepthStencilState, clearCount: MTLDepthStencilState
         let nearest: MTLSamplerState, smooth: MTLSamplerState
@@ -162,6 +162,8 @@ final class GPUCanvas: Canvas {
             windNonZero = ds(front: st(.equal, read: 0x80, write: 0x7F, pass: .incrementWrap),
                              back: st(.equal, read: 0x80, write: 0x7F, pass: .decrementWrap))
             windEvenOdd = ds(front: st(.equal, read: 0x80, write: 0x01, pass: .invert))
+            // Covered at all (any number of triangles, either way round): count set to 1 (reference 0x81).
+            windAny = ds(front: st(.equal, read: 0x80, write: 0x7F, pass: .replace))
             // Painting where the count isn't 0, and setting it back to 0 there.
             cover = ds(front: st(.notEqual, read: 0x7F, write: 0x7F, pass: .zero))
             inClip = ds(front: st(.equal, read: 0x80, write: 0, pass: .keep))
@@ -578,6 +580,35 @@ final class GPUCanvas: Canvas {
     }
 
     func fillPath(using rule: CGPathFillRule) { fillDevicePath(takePath(), rule: rule, color: gs.fill) }
+
+    /// Paints everything any of `triangles` (device pixels) covers, in one color: overlaps count once. For lines made
+    /// of pieces (segments and round dabs) when look paint is made into pictures.
+    func fillUnion(_ triangles: [SIMD2<Float>], color: CGColor) {
+        guard triangles.count >= 3 else { return }
+        var minX = Float.infinity, minY = Float.infinity, maxX = -Float.infinity, maxY = -Float.infinity
+        for p in triangles { minX = min(minX, p.x); maxX = max(maxX, p.x); minY = min(minY, p.y); maxY = max(maxY, p.y) }
+        let bytes = triangles.count * 8
+        let (buf, off) = reserve(bytes)
+        triangles.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
+        vertexCount += triangles.count
+        applyClip()
+        let e = enc
+        e.setRenderPipelineState(gpu.stencilOnly)
+        e.setStencilReferenceValue(0x81)
+        e.setDepthStencilState(gpu.windAny)
+        e.setVertexBuffer(buf, offset: off, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: triangles.count)
+        let box = CGRect(x: CGFloat(minX), y: CGFloat(minY), width: CGFloat(maxX - minX), height: CGFloat(maxY - minY)).insetBy(dx: -1, dy: -1)
+        guard let q = quad(box) else { return }
+        var c = premultiplied(GPUCanvas.rgba(color))
+        e.setRenderPipelineState(gpu.color[gs.blend]!)
+        e.setStencilReferenceValue(0)
+        e.setDepthStencilState(gpu.cover)
+        e.setFragmentBytes(&c, length: 16, index: 0)
+        e.setVertexBuffer(q.0, offset: q.1, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        drawCalls += 2
+    }
 
     private func strokeDevicePath(_ path: CGPath) {
         guard !path.isEmpty else { return }
