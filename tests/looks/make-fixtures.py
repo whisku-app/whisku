@@ -133,6 +133,11 @@ def part_length(shapes, part):
 
 def add(name, kind, codes, content):
     data = content if isinstance(content, bytes) else content.encode("utf-8")
+    # No points or outline budgets since 2026-12-23: the files built just over one are heavy files that load cleanly
+    # (kept for the renderers' speed and drawing checks). The counting below only builds them to size.
+    if codes in ("limit-points", "limit-length"):
+        name = name.replace("warn-limit-", "ok-heavy-").replace("warn-base-pattern-", "ok-heavy-base-pattern-")
+        kind, codes = "ok", "-"
     cases.append((name, kind, codes, data))
 
 
@@ -485,7 +490,7 @@ add("bad-several.whiskulook", "bad", "color,number,width,name", js({
                        {"stroke": "#000000", "width": 20, "points": [[1, 1], [500, 1]]}]}}))
 
 
-# More shapes than suggested load, with a note (many-shapes): there's no budget for shapes, only points and outline.
+# Many shapes load cleanly (no note any more).
 add("ok-many-shapes-head.whiskulook", "ok", "-", js(head(*[FILL] * 7)))
 add("ok-many-shapes-ear.whiskulook", "ok", "-", js(look(parts={"rightEar": [FILL] * 4})))
 add("ok-many-shapes-leg.whiskulook", "ok", "-", js(look(parts={"leftHindBack": [FILL] * 4})))

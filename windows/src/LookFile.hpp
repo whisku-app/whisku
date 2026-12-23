@@ -53,12 +53,6 @@ inline Kind kind(Part p) {
     return Kind::Bending;
 }
 
-/// No limit on shapes (colors), but Windows pays per filled shape: more than this many gets a note (the speed
-/// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color. Points and outline are budgets.
-inline size_t suggestedShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
-inline size_t maxDrawnPoints(Part p) { return p == Part::Head ? 1000 : kind(p) == Kind::Surface ? 500 : 150; }
-/// The outline: every edge of every shape in 5-unit pieces, at most this many (fill time follows it).
-inline size_t maxLength(Part p) { return p == Part::Head ? 750 : kind(p) == Kind::Surface ? 500 : 200; }
 
 /// The part's size at rest in cat units, for the whole 0-100 grid (u, v). Used to count drawn points, so it
 /// must be the same in every checker: legs and the tail run along u and across v.
@@ -118,12 +112,8 @@ struct Result {
     std::vector<Problem> problems;
 };
 
-constexpr size_t MaxFileBytes = 512 * 1024;   // room for every limit even pretty-printed (a number per line)
+constexpr size_t MaxFileBytes = 512 * 1024;   // the one size limit
 constexpr size_t MaxNameLength = 40;
-constexpr size_t StrokeWeight = 6;                  // a line's drawn points count 6 times (lines draw slowly), a fill only its corners;
-constexpr size_t ShapePoints = 7;                   // each shape counts 7 more (each one costs a fill or a line)
-constexpr size_t HeadStrokeWeight = 12;             // on the head (twice the room): a line's drawn points count 12 times,
-constexpr size_t HeadShapePoints = 15;              // and each shape 15 more
 constexpr double MinCoordinate = -50.0;
 constexpr double MaxCoordinate = 150.0;
 constexpr double MaxStrokeWidth = 12.0;
@@ -285,27 +275,6 @@ inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part par
     rings.push_back(flatten(shape.points, !shape.stroke, shape.smooth, split, restSize(part), head));
     for (const auto& h : shape.holes) rings.push_back(flatten(h, true, shape.smooth, split, restSize(part), head));
     return rings;
-}
-
-/// What a shape counts toward its part's point limit: a fill its corners (all its rings; 4 for a whole-part fill), a
-/// line its drawn points 6 times, and each shape 7 more. On the head, a line counts 12 times and each shape 15 more.
-inline size_t cost(const Shape& shape, Part part) {
-    const bool head = part == Part::Head;
-    const size_t charge = head ? HeadShapePoints : ShapePoints;
-    if (shape.stroke) return drawnPoints(shape, part) * (head ? HeadStrokeWeight : StrokeWeight) + charge;
-    size_t corners = shape.points.size();
-    for (const auto& h : shape.holes) corners += h.size();
-    return (wholeFill(shape, part) ? 4 : corners) + charge;
-}
-
-/// What a shape adds to its part's outline: every edge in 5-unit pieces (on the head, by its length on the ball), fills
-/// and lines alike, at least 1 per edge, a line 1 more for its end; a whole-part fill counts 4.
-inline size_t length(const Shape& shape, Part part) {
-    if (wholeFill(shape, part)) return 4;
-    const bool head = part == Part::Head;
-    size_t n = drawnPoints(shape.points, !shape.stroke, true, restSize(part), head);
-    for (const auto& h : shape.holes) n += drawnPoints(h, true, true, restSize(part), head);
-    return n;
 }
 
 /// The base cat's own paint on a part: the built-in Shorthair's or Orange & white's (builtinLook), else none.
@@ -790,39 +759,9 @@ public:
                         error("type", path, "must be a list [ ] of shapes");
                         continue;
                     }
-                    const Part part = (Part)found;
-                    if (list.items.size() > suggestedShapes(part)) {
-                        note("many-shapes", path, "has " + std::to_string(list.items.size()) + " shapes (more than "
-                             + std::to_string(suggestedShapes(part)) + " can make Whisku use a little more CPU and battery)");
-                    }
                     std::vector<Shape> shapes;
                     for (size_t s = 0; s < list.items.size(); ++s) {
                         if (auto sh = shape(list.items[s], path + "[" + std::to_string(s) + "]")) shapes.push_back(std::move(*sh));
-                    }
-                    // Counted on the shapes without errors (the others are refused anyway), with the base cat's own
-                    // paint (the Shorthair's, the Orange & white's) drawn under them.
-                    static const std::vector<Shape> none;
-                    const std::vector<Shape>& underneath = look.base == Base::Black ? none : builtinPart(look.base, part);
-                    size_t drawn = 0, baseDrawn = 0;
-                    for (const auto& sh : shapes) drawn += cost(sh, part);
-                    for (const auto& sh : underneath) baseDrawn += cost(sh, part);
-                    // Over a budget, the look still loads, but the cat may stutter when it moves.
-                    if (drawn + baseDrawn > maxDrawnPoints(part)) {
-                        const std::string withBase = baseDrawn > 0 ? ", " + std::to_string(baseDrawn) + " of them the base cat's own pattern" : "";
-                        warning("limit-points", path, "counts " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (more than " + std::to_string(maxDrawnPoints(part))
-                            + ", so the cat may stutter when it moves; a fill counts its corners, " + (part == Part::Head
-                               ? "a line a point per 5 cat units 12 times, and each shape counts 15 more)"
-                               : "a line a point per 5 cat units 6 times, and each shape counts 7 more)"));
-                    }
-                    size_t total = 0, baseLength = 0;
-                    for (const auto& sh : shapes) total += length(sh, part);
-                    for (const auto& sh : underneath) baseLength += length(sh, part);
-                    total += baseLength;
-                    if (total > maxLength(part)) {
-                        const std::string withBase = baseLength > 0 ? ", " + std::to_string(baseLength) + " of them the base cat's own pattern" : "";
-                        warning("limit-length", path, "has an outline " + std::to_string(total) + " pieces long" + withBase + " (more than "
-                            + std::to_string(maxLength(part)) + ", so the cat may stutter when it moves; every edge counts a piece per 5 cat units of its length"
-                            + (part == Part::Head ? " on the head ball" : "") + ", at least 1)");
                     }
                     if (!list.items.empty() && !shownToday((Part)found)) {
                         note("hidden-part", path, "no pose shows this part yet; it's kept for later poses");
@@ -1027,7 +966,7 @@ inline Result check(const std::string& bytes) {
 }
 
 /// The built-in Shorthair and Orange & white as looks (fur + paint, base black; shared/BuiltinLooks.hpp), read once. A
-/// look on either base gets their paint under its own, and the two count together toward the limits.
+/// look on either base gets their paint under its own.
 inline const Look* builtinLook(Base base) {
     static const std::map<Base, Look> looks = [] {
         std::map<Base, Look> out;
@@ -1072,20 +1011,10 @@ inline std::string checkReport(const Result& r, int& exitCode) {
         for (int p = 0; p < (int)Part::Count; ++p) {
             auto it = r.look->parts.find((Part)p);
             if (it == r.look->parts.end() || it->second.empty()) continue;
-            // With the base cat's own pattern drawn under it (the Shorthair's, the Orange & white's), as checked.
-            const auto& underneath = builtinPart(r.look->base, (Part)p);
-            size_t drawn = 0, baseDrawn = 0;
-            for (const auto& s : it->second) drawn += cost(s, (Part)p);
-            for (const auto& s : underneath) baseDrawn += cost(s, (Part)p);
-            size_t total = 0, baseLength = 0;
-            for (const auto& s : underneath) baseLength += length(s, (Part)p);
-            for (const auto& s : it->second) total += length(s, (Part)p);
-            total += baseLength;
-            const std::string withBase = underneath.empty() ? ""
-                : " (the base cat's own pattern: " + std::to_string(baseDrawn) + " points, outline " + std::to_string(baseLength) + ")";
+            // Over the base cat's own pattern (the Shorthair's, the Orange & white's), if it has one there.
+            const std::string withBase = builtinPart(r.look->base, (Part)p).empty() ? "" : " (over the base cat's own pattern)";
             out += std::string("  ") + partName((Part)p) + ": " + std::to_string(it->second.size())
-                + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn + baseDrawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " points, "
-                + "outline " + std::to_string(total) + " of " + std::to_string(maxLength((Part)p)) + withBase + "\n";
+                + (it->second.size() == 1 ? " shape" : " shapes") + withBase + "\n";
         }
         exitCode = 0;
         return out + problemLines(r.problems);
@@ -1157,7 +1086,7 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
             if (p.level == Problem::Warning) warnings.insert(p.code);
         }
         std::string got = "errors [" + join(errors) + "] warnings [" + join(warnings) + "]";
-        // The drawing code cuts shapes into exactly as many points as the limits count, the base cat's own pattern too.
+        // The drawing code cuts shapes into exactly as many points as drawnPoints counts, the base cat's own pattern too.
         if (r.look) {
             std::map<Part, std::vector<Shape>> all;
             if (const Look* base = builtinLook(r.look->base)) all = base->parts;
@@ -1198,9 +1127,9 @@ inline std::string selfTest(const std::optional<std::string>& manifest, const st
     expect(big.problems.size() == 1 && big.problems[0].code == "too-big",
            "a file of " + std::to_string(MaxFileBytes + 1) + " bytes is refused (too-big)");
 
-    // The built-in Shorthair and Orange & white are looks too, inside the same limits.
-    expect(check(builtin_looks::shorthair).look.has_value(), "the built-in Shorthair look loads, inside the limits");
-    expect(check(builtin_looks::orangeWhite).look.has_value(), "the built-in Orange & white look loads, inside the limits");
+    // The built-in Shorthair and Orange & white are looks too.
+    expect(check(builtin_looks::shorthair).look.has_value(), "the built-in Shorthair look loads");
+    expect(check(builtin_looks::orangeWhite).look.has_value(), "the built-in Orange & white look loads");
 
     if (more) log += more(failures);   // the app's own cases (the looks folder), before the summary
     log += failures == 0 ? "ALL PASS\n" : std::to_string(failures) + " FAILED\n";

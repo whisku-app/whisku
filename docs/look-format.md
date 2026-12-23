@@ -2,7 +2,7 @@
 
 A look is paint on top of one of Whisku's four cats: patches, spots, stripes and colors. Looks are made on
 whisku.app or by an AI agent, and added to Whisku in Settings › Cat. This is format version 1 (draft until
-Whisku 1.6.0; the limits may still change).
+Whisku 1.6.0).
 
 ## The file
 
@@ -110,46 +110,20 @@ with a warning (`see-through`) and is drawn without its see-through part. Only t
 
 ## Limits
 
-Each part has two budgets, points and outline, so a look stays quick to draw. A look over a budget still loads, with a
-warning: the cat may stutter when it moves (Settings › Cat says so). Shapes have no limit of their own, and neither has
-how much a part paints: paint is solid, so shapes may cover each other freely.
-
-| Part | Points | Outline | Shapes before a note |
-|---|---|---|---|
-| `head` | 1000 | 750 | 6 |
-| `belly`, `back` | 500 | 500 | 6 |
-| `leftEar`, `rightEar` | 150 | 200 | 3 |
-| legs and `tail` | 150 | 200 | 3 |
-
-- **Points:** a fill (straight or smooth) counts the points written in the file, its holes' too, plus 7 (15 on the
-  head): every shape costs a fill or a line, however small, so a look made of many tiny shapes still draws quickly.
-  Long edges cost no points (they count in the outline).
-- **Lines count their drawn points 6 times** (12 on the head), plus 7 (15 on the head): lines are much slower to draw
-  than filled shapes. For stripes, a thin filled shape is cheaper than a line.
-- **Outline:** every edge of every shape (fills and lines, with the base cat's pattern) in pieces of at most 5 cat
-  units. Filling a shape takes time along its outline (each row of pixels works out where it crosses it), so a long
-  outline on few corners, like a comb, is what draws slowly.
-- **Shapes:** a part with more than the number above gets a note (`many-shapes`): the look loads, and can make Whisku
-  use a little more CPU and battery.
-- **On the Shorthair or orange-and-white base**, the cat's own pattern is drawn too, so its points and outline count
-  with the look's (`--look-check` lists them). The orange-and-white head's pattern alone counts 155 points and an
-  outline of 207.
-- **Drawn points** are the points a shape is drawn with. A smooth curve, every line, and every edge on the head, a leg
-  or the tail are cut into pieces of at most 5 cat units (those bend or wrap around the head). On the head, an edge is
-  measured by its true length on the head ball (the flat map is stretched near the top of the head, like a world map
-  near the poles); past the map's edges it counts almost nothing. Straight edges of filled shapes on the belly, back
-  and ears are drawn whole.
+- A file may be at most 512 KB; a bigger one is refused unread.
+- Shapes, points and outlines have no limits: Whisku draws a look's paint from pictures it makes once when the look
+  loads, so a frame costs the same however much paint there is. Paint is solid, so shapes may cover each other freely.
 - **A whole part:** on the head, a leg or the tail, a fill that's a four-cornered rectangle (no holes, its corners in
-  order round it) covering the part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head: wherever head paint can show):
-  its outline counts 4. A part colored all over this way (with other paint on top) is cheap.
-- A file over a budget loads with a warning (`limit-points`, `limit-length`): the cat may stutter when it moves.
-  `--look-check` prints each part's numbers.
-- Fewer shapes draw faster: put all the paint of one color in one shape: the first ring in `points`, the
-  others in `holes` (rings that cross each other draw wrongly; separate islands are fine).
+  order round it) covering the part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head:
+  wherever head paint can show).
+- Put the paint of one color in one shape if you like: the first ring in `points`, the others in `holes` (rings that
+  cross each other draw wrongly; separate islands are fine).
 
-### Counting exactly
+### How edges are cut
 
-Every checker counts the same way, with whole numbers:
+Where Whisku draws a look point by point (without the GPU), every app cuts edges the same way, with whole numbers. A
+smooth curve, every line, and every edge on the head, a leg or the tail are cut into pieces of at most 5 cat units
+(those bend or wrap around the head); straight edges of filled shapes on the belly, back and ears are drawn whole.
 
 1. Round each coordinate to hundredths of a grid unit, half away from zero: `c = round(x × 100)`.
 2. Each part has a size at rest, in cat units for its whole grid (u, v): head 166 × 93, belly and back 104 × 76,
@@ -165,10 +139,6 @@ Every checker counts the same way, with whole numbers:
    first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges of fills, `"smooth":
    false`, on the belly, back and ears), a ring is drawn with its own points. A whole-part fill (above) is drawn with
    its 4. A shape's drawn points are those of all its rings.
-5. Points: a fill counts its points as written (all its rings; a whole-part fill 4) plus 7, a stroke its drawn points
-   6 times plus 7. On the head: plus 15, and a stroke 12 times.
-6. A part's outline is the sum, over all its shapes (with the base cat's pattern), of `k` over every segment of every
-   ring (the edges of fills on the belly, back and ears too), plus 1 for each stroke; a whole-part fill counts 4.
 
 ## Adding a look to Whisku
 
@@ -196,7 +166,7 @@ Every checker counts the same way, with whole numbers:
 
 ## Checking a file
 
-- `Whisku --look-check <file>` prints `OK` (with each painted part's numbers) or one line per problem, then exits
+- `Whisku --look-check <file>` prints `OK` (with each painted part's number of shapes) or one line per problem, then exits
   with 0 (the look loads), 1 (refused) or 2 (the file can't be read).
 - `Whisku --look-preview <file> <out.png>` also draws the look in eight poses (sitting, typing, the mouse, waving,
   covering its eyes, grumpy, the hind foot, asleep).

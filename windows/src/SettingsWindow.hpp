@@ -490,8 +490,6 @@ inline void buildCat(AppState& app, Builder& b) {
         std::vector<HWND> row;
         b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::deleteLook(), IdDeleteLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
         if (row.size() > 1) EnableWindow(row[1], app.lookPaint != nullptr);
-        // A look over a budget loads as it is; it may make the cat stutter.
-        if (looks::isOverBudget(looks::selected())) b.warning(Loc::lookMayStutter());
         b.colorRow(app);
         b.choice(Loc::keyboardColors(), IdKeyboard, {
             Loc::classicCreamWarmYellow(), Loc::midnightHackerBlack(),
