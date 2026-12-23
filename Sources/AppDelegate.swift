@@ -313,7 +313,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         let engine = InputEngine.shared
 
-        if DevBuild.isDev { menu.addItem(disabledItem(Loc.whiskuDevTestBuild(DevBuild.name))) }
+        if DevBuild.isDev {
+            menu.addItem(disabledItem(Loc.whiskuDevTestBuild(DevBuild.name)))
+            // Test copies only, while the GPU drawing is being tried (English only: never in a release).
+            let gpu = NSMenuItem(title: "Draw with the GPU (restarts)", action: #selector(toggleGPUDrawing), keyEquivalent: "")
+            gpu.target = self
+            gpu.state = GPUCanvas.preferred ? .on : .off
+            menu.addItem(gpu)
+        }
 
         // Only while the keyboard permission is missing: how to fix it, then a restart to pick it up.
         if engine.status == .needsPermission {
@@ -782,6 +789,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func quitApp() {
         NSApp.terminate(nil)
+    }
+
+    /// Test copies: switch between the GPU drawing and Core Graphics (the view picks one when it's made), then restart.
+    @objc private func toggleGPUDrawing() {
+        UserDefaults.standard.set(!GPUCanvas.preferred, forKey: "Whisku.GPU")
+        relaunchApp()
     }
 
     // MARK: - Auto Update Checker & In-App Self-Updater
