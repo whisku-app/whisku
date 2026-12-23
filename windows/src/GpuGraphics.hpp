@@ -640,18 +640,34 @@ float4 psHead(VOut i) : SV_Target {
         return out;
     }
 
-    /// Fills a path made only of convex figures (round dabs) in one color as their union: any figure counts, so no
-    /// number of overlaps adds up (the winding count has 7 bits) and see-through dabs don't darken where they overlap.
-    void fillConvexUnion(const Gdiplus::GraphicsPath& path, Gdiplus::Color color) {
-        std::unique_ptr<Gdiplus::GraphicsPath> p(path.Clone());
-        p->Transform(&matrix());
-        std::vector<Gdiplus::PointF> tri;
-        Gdiplus::RectF box;
-        if (!fans(*p, tri, box)) return;
+    /// A union of triangles (user units, in threes) sent in batches: beginUnion, then addUnion for each batch, then
+    /// endUnion lays `color` once over everything any triangle covers. Overlaps count once, even across batches, and
+    /// there's no winding count to overflow.
+    void beginUnion() { unionAny_ = false; unionBox_[0] = unionBox_[1] = 1e30f; unionBox_[2] = unionBox_[3] = -1e30f; }
+    void addUnion(const std::vector<Gdiplus::PointF>& tris) {
+        if (tris.size() < 3) return;
+        Gdiplus::REAL e[6];
+        matrix().GetElements(e);
+        std::vector<Gdiplus::PointF> dev;
+        dev.reserve(tris.size() - tris.size() % 3);
+        for (size_t i = 0; i + 2 < tris.size(); i += 3) {
+            for (size_t k = i; k < i + 3; ++k) {
+                const float x = e[0] * tris[k].X + e[2] * tris[k].Y + e[4], y = e[1] * tris[k].X + e[3] * tris[k].Y + e[5];
+                unionBox_[0] = std::min(unionBox_[0], x); unionBox_[1] = std::min(unionBox_[1], y);
+                unionBox_[2] = std::max(unionBox_[2], x); unionBox_[3] = std::max(unionBox_[3], y);
+                dev.emplace_back(x, y);
+            }
+        }
         applyClip();
-        drawPos(tri, d_.psColor, d_.blendNone, d_.windAny, 0x81);
+        drawPos(dev, d_.psColor, d_.blendNone, d_.windAny, 0x81);
+        unionAny_ = true;
+    }
+    void endUnion(Gdiplus::Color color) {
+        if (!unionAny_) return;
+        unionAny_ = false;
+        applyClip();
         setColor(color, state_.alpha);
-        drawQuadDevice(std::floor(box.X) - 1, std::floor(box.Y) - 1, std::ceil(box.GetRight()) + 1, std::ceil(box.GetBottom()) + 1,
+        drawQuadDevice(std::floor(unionBox_[0]) - 1, std::floor(unionBox_[1]) - 1, std::ceil(unionBox_[2]) + 1, std::ceil(unionBox_[3]) + 1,
                        d_.psColor, d_.blendNormal, d_.cover, 0);
     }
 
@@ -724,6 +740,8 @@ private:
         return *matrix_;
     }
     std::unique_ptr<Gdiplus::Matrix> matrix_;
+    bool unionAny_ = false;
+    float unionBox_[4] = {};   // the union's box so far, frame pixels: x0, y0, x1, y1
     void get(Gdiplus::Matrix& m) const { m.SetElements(state_.m[0], state_.m[1], state_.m[2], state_.m[3], state_.m[4], state_.m[5]); }
     void set(const Gdiplus::Matrix& m) { m.GetElements(state_.m); }
 

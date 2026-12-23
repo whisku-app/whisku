@@ -260,6 +260,98 @@ private:
     Gdiplus::PointF startDir_{ 0, 1 }, endDir_{ 0, 1 };
 };
 
+/// A line with round ends and joins as triangles (picture units, in threes), handed to `send` in batches of about
+/// `batch` points; `send` returns false to stop, and then so does this (the Mac's LookPictures.lineTriangles). The work
+/// grows with the line's points, not its length: a quad per piece, a fan over only the outside of each turn (none where
+/// the gap wouldn't show), a disc at each end. `pxX`, `pxY`: picture pixels per unit. `stretched`: the head's map, where
+/// `scales(x, y)` gives cat units per unit across x and y, so the line is as wide as on the head ball, and pieces are cut
+/// every 5 cat units on the ball; otherwise straight stretches are drawn as one piece.
+template <class Scales, class Send>
+inline bool lineTriangles(const std::vector<Gdiplus::PointF>& line, float half, float pxX, float pxY, bool stretched,
+                          Scales scales, Send send, size_t batch = 1 << 16) {
+    if (line.empty() || half <= 0) return true;
+    using P = Gdiplus::PointF;
+    using S = std::pair<float, float>;
+    std::vector<P> out;
+    out.reserve(batch + 128);
+    bool going = true;
+    const float twoPi = 6.28318531f;
+    auto sc = [&](P p) { return stretched ? scales(p.X, p.Y) : S(1.0f, 1.0f); };
+    auto flushIfFull = [&] {
+        if (out.size() < batch) return;
+        if (going) going = send(out);
+        out.clear();
+    };
+    auto sides = [&](S s) {   // of a whole disc, by its size in pixels
+        return std::max(8, std::min(40, (int)std::ceil(std::max(half / s.first * pxX, half / s.second * pxY) * 1.2f)));
+    };
+    // The pen: a circle of radius `half` on the ball (an ellipse on a stretched map), gone round by turning one vector.
+    auto fan = [&](P p, S s, float a0, float sweep, int steps) {
+        const int n = std::max(1, steps);
+        const float rx = half / s.first, ry = half / s.second, step = sweep / n, cs = std::cos(step), sn = std::sin(step);
+        float ux = std::cos(a0), uy = std::sin(a0);
+        P last(p.X + ux * rx, p.Y + uy * ry);
+        for (int j = 0; j < n; ++j) {
+            const float tx = ux * cs - uy * sn, ty = ux * sn + uy * cs;
+            ux = tx; uy = ty;
+            const P q(p.X + ux * rx, p.Y + uy * ry);
+            out.push_back(p); out.push_back(last); out.push_back(q);
+            last = q;
+        }
+        flushIfFull();
+    };
+    P prev = line[0];
+    S sPrev = sc(prev);
+    bool haveDir = false;
+    float d0x = 0, d0y = 0;
+    fan(prev, sPrev, 0, twoPi, sides(sPrev));   // the round start
+    auto visit = [&](P p) {
+        const S s1 = sc(p);
+        const float smx = (sPrev.first + s1.first) / 2, smy = (sPrev.second + s1.second) / 2;
+        const float dx = (p.X - prev.X) * smx, dy = (p.Y - prev.Y) * smy, len = std::sqrt(dx * dx + dy * dy);   // on the ball
+        if (len < 1e-6f) return;
+        const float ex = dx / len, ey = dy / len;
+        if (haveDir) {
+            // Turning toward +n (the direction turned +90 degrees) leaves the gap on the -n side, and the other way round.
+            const float turn = std::atan2(d0x * ey - d0y * ex, d0x * ex + d0y * ey);
+            if (half * std::fabs(turn) * std::max(pxX / sPrev.first, pxY / sPrev.second) > 0.2f) {
+                const float n0 = std::atan2(d0x, -d0y);
+                const int steps = (int)std::ceil(std::fabs(turn) / twoPi * sides(sPrev));
+                fan(prev, sPrev, turn > 0 ? n0 + twoPi / 2 : n0, turn, steps);
+            }
+        }
+        const float nx = -ey * half, ny = ex * half;
+        const P a1(prev.X + nx / sPrev.first, prev.Y + ny / sPrev.second), a2(prev.X - nx / sPrev.first, prev.Y - ny / sPrev.second);
+        const P b1(p.X + nx / s1.first, p.Y + ny / s1.second), b2(p.X - nx / s1.first, p.Y - ny / s1.second);
+        out.push_back(a1); out.push_back(b1); out.push_back(b2); out.push_back(a1); out.push_back(b2); out.push_back(a2);
+        flushIfFull();
+        d0x = ex; d0y = ey; haveDir = true; prev = p; sPrev = s1;
+    };
+    for (size_t i = 1; i < line.size() && going; ++i) {
+        const P a = line[i - 1], b = line[i];
+        if (!stretched) {
+            if (i + 1 < line.size()) {   // a point on a straight stretch needs no quad or turn of its own
+                const P c = line[i + 1];
+                const float ax = b.X - prev.X, ay = b.Y - prev.Y, bx = c.X - b.X, by = c.Y - b.Y;
+                const float la = std::sqrt(ax * ax + ay * ay), lb = std::sqrt(bx * bx + by * by);
+                if (la > 1e-9f && lb > 1e-9f && std::fabs(ax * by - ay * bx) < 1e-4f * la * lb && ax * bx + ay * by > 0) continue;
+            }
+            visit(b);
+            continue;
+        }
+        const S s = sc(P((a.X + b.X) / 2, (a.Y + b.Y) / 2));
+        const float bx = (b.X - a.X) * s.first, by = (b.Y - a.Y) * s.second;
+        const int pieces = std::max(1, (int)std::ceil(std::sqrt(bx * bx + by * by) / 5));
+        for (int k = 1; k <= pieces; ++k) {
+            const float t = (float)k / pieces;
+            visit(k == pieces ? b : P(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t));
+        }
+    }
+    if (going && line.size() > 1) fan(prev, sPrev, 0, twoPi, sides(sPrev));   // the round end
+    if (going && !out.empty()) going = send(out);
+    return going;
+}
+
 class Paint {
 public:
     struct Piece {
@@ -803,38 +895,27 @@ private:
                 for (const Piece& piece : list) {
                     Gdiplus::SolidBrush brush(piece.color);
                     if (piece.whole) { pg.FillRectangle(&brush, r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2); continue; }
-                    if (part == Part::Head && piece.stroke) {
-                        const float half = piece.width / 2;
-                        Gdiplus::GraphicsPath dabs;
-                        auto dab = [&](float u, float v) {
-                            auto [a, b] = headScales(u, v);
-                            dabs.AddEllipse(u - half / a, v - half / b, 2 * half / a, 2 * half / b);
-                        };
-                        if (piece.rings.empty()) continue;
-                        for (const auto& run : HeadBall::cutToMap(piece.rings[0])) {
-                            const auto& line = run.points;
-                            if (line.empty()) continue;
-                            dab(line[0].X, line[0].Y);
-                            for (size_t i = 1; i < line.size(); ++i) {
-                                const auto a = line[i - 1], b = line[i];
-                                auto [ku, kv] = headScales((a.X + b.X) / 2, (a.Y + b.Y) / 2);
-                                const float len = std::hypot((b.X - a.X) * ku, (b.Y - a.Y) * kv);   // cat units on the ball
-                                const int n = std::max(1, (int)std::ceil(len / std::max(0.2f, half / 3)));
-                                for (int s = 1; s <= n; ++s) dab(a.X + (b.X - a.X) * s / n, a.Y + (b.Y - a.Y) * s / n);
-                            }
+                    std::vector<std::vector<Gdiplus::PointF>> rings;
+                    if (part == Part::Head && piece.stroke) {   // a head line stops at the map's edges (cut there)
+                        if (!piece.rings.empty()) for (auto& run : HeadBall::cutToMap(piece.rings[0])) rings.push_back(std::move(run.points));
+                    } else if (bending) {   // legs and tail: grid → rest cat units
+                        for (const auto& ring : piece.rings) {
+                            std::vector<Gdiplus::PointF> pts;
+                            pts.reserve(ring.size());
+                            for (const auto& q : ring) pts.emplace_back(q.X * su, q.Y * sv);
+                            rings.push_back(std::move(pts));
                         }
-                        pg.fillConvexUnion(dabs, piece.color);
-                        continue;
+                    } else {
+                        rings = piece.rings;
                     }
-                    if (!bending) { paint(pg, piece, *makePath(piece, piece.rings)); continue; }
-                    std::vector<std::vector<Gdiplus::PointF>> rings;   // legs and tail: grid → rest cat units
-                    for (const auto& ring : piece.rings) {
-                        std::vector<Gdiplus::PointF> pts;
-                        pts.reserve(ring.size());
-                        for (const auto& q : ring) pts.emplace_back(q.X * su, q.Y * sv);
-                        rings.push_back(std::move(pts));
-                    }
-                    paint(pg, piece, *makePath(piece, rings));
+                    if (!piece.stroke) { paint(pg, piece, *makePath(piece, rings)); continue; }
+                    // Lines: triangles in batches into one union, so overlaps count once and nothing piles up.
+                    pg.beginUnion();
+                    auto send = [&](const std::vector<Gdiplus::PointF>& tris) { pg.addUnion(tris); return true; };
+                    const bool head = part == Part::Head;
+                    for (const auto& line : rings)
+                        lineTriangles(line, piece.width / 2, w / r.Width, h / r.Height, head, [](float u, float v) { return headScales(u, v); }, send);
+                    pg.endUnion(piece.color);
                 }
             });
             pictures_[part] = pic;
