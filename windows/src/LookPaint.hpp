@@ -4,6 +4,8 @@
 // docs/look-format.md.
 #pragma once
 
+#include "GpuGraphics.hpp"
+#include <type_traits>
 #include "LookFile.hpp"
 
 namespace look {
@@ -202,6 +204,9 @@ struct View {
 /// (100) (the tail: its upper edge at rest to its lower edge). Past either end, the grid goes on straight.
 class LimbGrid {
 public:
+    /// Grid u at each sample along the limb (the grid is straight between them).
+    std::vector<float> columns() const { std::vector<float> c; for (float l : lengths_) c.push_back(l / total_ * 100); return c; }
+
     LimbGrid(std::vector<Gdiplus::PointF> inner, std::vector<Gdiplus::PointF> outer, float tipLength)
         : inner_(std::move(inner)), outer_(std::move(outer)) {
         float sum = 0;
@@ -458,6 +463,7 @@ public:
     template <class G> void drawRigid(G& g, Part part, const Gdiplus::Matrix& m) const {
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
+        if constexpr (std::is_same_v<G, GpuGraphics>) { gpuRigid(g, part, &m); return; }
         Gdiplus::GraphicsState st = g.Save();
         g.MultiplyTransform(&m, Gdiplus::MatrixOrderPrepend);
         for (const auto& piece : it->second) {
@@ -473,6 +479,27 @@ public:
         template <class G, class Weight> void drawShifted(G& g, Part part, const Gdiplus::Matrix& m, float shift, Weight weight) const {
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
+        if constexpr (std::is_same_v<G, GpuGraphics>) {
+            // The belly's picture on rows (every 3 rest units), each moved sideways by shift × its weight.
+            const Pic* pic = picture(g, part);
+            if (!pic) return;
+            const Gdiplus::RectF r = pic->rect;
+            const int rows = std::max(2, (int)std::ceil(r.Height / 3));
+            std::vector<float> v;
+            v.reserve(rows * 24);
+            auto vert = [&](float x, float y, float uu, float vv) { v.insert(v.end(), { x + shift * weight(y), y, uu, vv }); };
+            for (int k = 0; k < rows; ++k) {
+                const float y0 = r.Y + r.Height * k / rows, y1 = r.Y + r.Height * (k + 1) / rows;
+                const float v0 = (float)k / rows, v1 = (float)(k + 1) / rows;
+                vert(r.X, y0, 0, v0); vert(r.GetRight(), y0, 1, v0); vert(r.X, y1, 0, v1);
+                vert(r.GetRight(), y0, 1, v0); vert(r.GetRight(), y1, 1, v1); vert(r.X, y1, 0, v1);
+            }
+            Gdiplus::GraphicsState st = g.Save();
+            g.MultiplyTransform(&m, Gdiplus::MatrixOrderPrepend);
+            g.drawMesh(pic->tex.srv, v);
+            g.Restore(st);
+            return;
+        }
         auto cached = turned_.find(part);
         if (cached == turned_.end()) cached = turned_.emplace(part, turnCut(it->second, weight)).first;
         Gdiplus::GraphicsState st = g.Save();
@@ -533,6 +560,38 @@ public:
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.
     template <class G> void drawBending(G& g, Part part, const LimbGrid& grid) const {
+        if constexpr (std::is_same_v<G, GpuGraphics>) {
+            // The picture on a mesh: columns where the limb's samples are (straight between them, with a few more),
+            // rows across, every corner moved by the grid exactly as drawMapped moves points.
+            const Pic* pic = picture(g, part);
+            if (!pic) return;
+            const Gdiplus::RectF r = pic->rect;
+            const RestSize rs = restSize(part);
+            const float su = rs.u / 100.0f, sv = rs.v / 100.0f;
+            std::vector<float> us = { -50 };
+            for (float u : grid.columns()) if (u > -50 && u < 150 && u - us.back() > 0.5f) us.push_back(u);
+            std::vector<float> dense;
+            for (size_t i = 0; i < us.size(); ++i) {
+                const float next = i + 1 < us.size() ? us[i + 1] : 150.0f;
+                const int n = std::max(1, (int)std::ceil((next - us[i]) / 4));
+                for (int k = 0; k < n; ++k) dense.push_back(us[i] + (next - us[i]) * k / n);
+            }
+            dense.push_back(150);
+            const float vs[] = { -50, -15, 0, 25, 50, 75, 100, 115, 150 };
+            auto corner = [&](float u, float vv, std::vector<float>& out) {
+                Gdiplus::PointF p = grid.map(u, vv);
+                out.insert(out.end(), { p.X, p.Y, (u * su - r.X) / r.Width, (vv * sv - r.Y) / r.Height });
+            };
+            std::vector<float> v;
+            for (size_t i = 1; i < dense.size(); ++i) {
+                for (size_t j = 1; j < sizeof vs / sizeof vs[0]; ++j) {
+                    corner(dense[i - 1], vs[j - 1], v); corner(dense[i], vs[j - 1], v); corner(dense[i - 1], vs[j], v);
+                    corner(dense[i], vs[j - 1], v); corner(dense[i], vs[j], v); corner(dense[i - 1], vs[j], v);
+                }
+            }
+            g.drawMesh(pic->tex.srv, v);
+            return;
+        }
         drawMapped(g, part, [&](float u, float v) { return grid.map(u, v); });
     }
 
@@ -562,6 +621,20 @@ public:
     template <class G> void drawHead(G& g, Gdiplus::PointF center, float yaw, float pitch, float tilt, const Gdiplus::GraphicsPath* cover = nullptr) const {
         auto it = pieces_.find(Part::Head);
         if (it == pieces_.end()) return;
+        if constexpr (std::is_same_v<G, GpuGraphics>) {
+            // Each pixel of the head finds its spot on the head ball (GpuGraphics::drawHeadBall), cut to the cover.
+            const Pic* pic = picture(g, Part::Head);
+            if (!pic) return;
+            const HeadBall::View v(yaw, pitch);
+            const float rows[9] = { v.r0[0], v.r0[1], v.r0[2], v.r1[0], v.r1[1], v.r1[2], v.r2[0], v.r2[1], v.r2[2] };
+            Gdiplus::GraphicsState st = g.Save();
+            Gdiplus::GraphicsPath own;
+            if (!cover) headCover(own, center, yaw, pitch, tilt);
+            g.SetClip(cover ? cover : &own, Gdiplus::CombineModeIntersect);
+            g.drawHeadBall(pic->tex.srv, rows, center, tilt);
+            g.Restore(st);
+            return;
+        }
         const HeadBall::View view(yaw, pitch);
         const float c = std::cos(tilt), s = std::sin(tilt);
         auto place = [&](Gdiplus::PointF q) { return Gdiplus::PointF(center.X + q.X * c - q.Y * s, center.Y + q.X * s + q.Y * c); };
@@ -653,6 +726,7 @@ public:
     template <class G> void drawPawPaint(G& g) const {
         auto it = pieces_.find(Part::Belly);
         if (it == pieces_.end()) return;
+        if constexpr (std::is_same_v<G, GpuGraphics>) { gpuRigid(g, Part::Belly, nullptr); return; }   // body-local, inside the paws' clip
         for (size_t i : pawPieces_) {
             const Piece& piece = it->second[i];
             if (!piece.path) piece.path = makePath(piece, piece.rings);
@@ -660,7 +734,113 @@ public:
         }
     }
 
+    // MARK: Paint as pictures for the GPU (as the Mac's LookPictures)
+
+    struct Pic { GpuGraphics::Tex tex; Gdiplus::RectF rect; };
+    ~Paint() { for (auto& kv : pictures_) kv.second.tex.release(); }
+
+    /// What a part's picture covers: grid −50…150 in the part's rest cat units (the head: its map 0…100).
+    static Gdiplus::RectF pictureRect(Part part) {
+        if (part == Part::Head) return Gdiplus::RectF(0, 0, 100, 100);
+        if (kind(part) == Kind::Bending) {
+            const RestSize rs = restSize(part);
+            const float su = rs.u / 100.0f, sv = rs.v / 100.0f;
+            return Gdiplus::RectF(-50 * su, -50 * sv, 200 * su, 200 * sv);
+        }
+        const Gdiplus::PointF c[4] = { restPoint(part, -50, -50), restPoint(part, 150, -50), restPoint(part, -50, 150), restPoint(part, 150, 150) };
+        float x0 = c[0].X, y0 = c[0].Y, x1 = c[0].X, y1 = c[0].Y;
+        for (const auto& q : c) { x0 = std::min(x0, q.X); y0 = std::min(y0, q.Y); x1 = std::max(x1, q.X); y1 = std::max(y1, q.Y); }
+        return Gdiplus::RectF(x0, y0, x1 - x0, y1 - y0);
+    }
+
 private:
+    mutable std::map<Part, Pic> pictures_;
+    mutable bool picturesMade_ = false;
+
+    /// A part's picture (all made the first time the GPU draws this look).
+    const Pic* picture(GpuGraphics& g, Part part) const {
+        if (!picturesMade_) { picturesMade_ = true; makePictures(g); }
+        auto it = pictures_.find(part);
+        return it == pictures_.end() || !it->second.tex.srv ? nullptr : &it->second;
+    }
+
+    template <class G> void gpuRigid(G& g, Part part, const Gdiplus::Matrix* m) const {
+        const Pic* pic = picture(g, part);
+        if (!pic) return;
+        const Gdiplus::RectF r = pic->rect;
+        const std::vector<float> v = { r.X, r.Y, 0, 0, r.GetRight(), r.Y, 1, 0, r.X, r.GetBottom(), 0, 1,
+                                       r.GetRight(), r.Y, 1, 0, r.GetRight(), r.GetBottom(), 1, 1, r.X, r.GetBottom(), 0, 1 };
+        Gdiplus::GraphicsState st = g.Save();
+        if (m) g.MultiplyTransform(m, Gdiplus::MatrixOrderPrepend);
+        g.drawMesh(pic->tex.srv, v);
+        g.Restore(st);
+    }
+
+    /// Cat units per grid unit across u and v, on the head ball at map point (u, v).
+    static std::pair<float, float> headScales(float u, float v) {
+        auto d = [](HeadBall::Point a, HeadBall::Point b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); };
+        return { std::max(0.05f, d(HeadBall::point(u + 0.5f, v), HeadBall::point(u - 0.5f, v))),
+                 std::max(0.05f, d(HeadBall::point(u, v + 0.5f), HeadBall::point(u, v - 0.5f))) };
+    }
+
+    /// Every part's paint drawn into its picture from its pieces (cut as the drawing cuts them): fills even-odd, lines
+    /// with round ends and joins; head lines stop at the map's edges and are drawn as round dabs as wide as the line
+    /// on the ball (the map is stretched), as the Mac's LookPictures.
+    void makePictures(GpuGraphics& g) const {
+        for (const auto& [part, list] : pieces_) {
+            const Gdiplus::RectF r = pictureRect(part);
+            const RestSize rs = restSize(part);
+            const float k = 4;   // pixels per cat unit (the head: its map laid out flat, 166 × 93)
+            const int w = (int)std::ceil(part == Part::Head ? rs.u * k : r.Width * k);
+            const int h = (int)std::ceil(part == Part::Head ? rs.v * k : r.Height * k);
+            const bool bending = kind(part) == Kind::Bending;
+            const float su = rs.u / 100.0f, sv = rs.v / 100.0f;
+            Pic pic;
+            pic.rect = r;
+            pic.tex = g.renderPicture(w, h, [&](GpuGraphics& pg) {
+                pg.ScaleTransform(w / r.Width, h / r.Height);
+                pg.TranslateTransform(-r.X, -r.Y);
+                for (const Piece& piece : list) {
+                    Gdiplus::SolidBrush brush(piece.color);
+                    if (piece.whole) { pg.FillRectangle(&brush, r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2); continue; }
+                    if (part == Part::Head && piece.stroke) {
+                        const float half = piece.width / 2;
+                        Gdiplus::GraphicsPath dabs;
+                        auto dab = [&](float u, float v) {
+                            auto [a, b] = headScales(u, v);
+                            dabs.AddEllipse(u - half / a, v - half / b, 2 * half / a, 2 * half / b);
+                        };
+                        if (piece.rings.empty()) continue;
+                        for (const auto& run : HeadBall::cutToMap(piece.rings[0])) {
+                            const auto& line = run.points;
+                            if (line.empty()) continue;
+                            dab(line[0].X, line[0].Y);
+                            for (size_t i = 1; i < line.size(); ++i) {
+                                const auto a = line[i - 1], b = line[i];
+                                auto [ku, kv] = headScales((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+                                const float len = std::hypot((b.X - a.X) * ku, (b.Y - a.Y) * kv);   // cat units on the ball
+                                const int n = std::max(1, (int)std::ceil(len / std::max(0.2f, half / 3)));
+                                for (int s = 1; s <= n; ++s) dab(a.X + (b.X - a.X) * s / n, a.Y + (b.Y - a.Y) * s / n);
+                            }
+                        }
+                        pg.fillConvexUnion(dabs, piece.color);
+                        continue;
+                    }
+                    if (!bending) { paint(pg, piece, *makePath(piece, piece.rings)); continue; }
+                    std::vector<std::vector<Gdiplus::PointF>> rings;   // legs and tail: grid → rest cat units
+                    for (const auto& ring : piece.rings) {
+                        std::vector<Gdiplus::PointF> pts;
+                        pts.reserve(ring.size());
+                        for (const auto& q : ring) pts.emplace_back(q.X * su, q.Y * sv);
+                        rings.push_back(std::move(pts));
+                    }
+                    paint(pg, piece, *makePath(piece, rings));
+                }
+            });
+            pictures_[part] = pic;
+        }
+    }
+
     Look look_;
     std::map<Part, std::vector<Piece>> pieces_;
     mutable std::map<Part, std::vector<std::vector<std::vector<float>>>> turned_;   // drawShifted's cut belly, made once

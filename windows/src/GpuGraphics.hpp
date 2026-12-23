@@ -523,6 +523,53 @@ float4 psHead(VOut i) : SV_Target {
     struct Tex { ID3D11Texture2D* t = nullptr; ID3D11ShaderResourceView* srv = nullptr; int w = 0, h = 0;
                  void release() { if (srv) srv->Release(); if (t) t->Release(); *this = Tex(); } };
 
+    /// A picture w × h drawn by `draw` with this canvas's calls (look paint), returned as a texture with mipmaps. Can be
+    /// called in the middle of a frame: the frame's target, transform and clip are put back after.
+    template <class Draw> Tex renderPicture(int w, int h, Draw draw) {
+        Tex out;
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return out;
+        Target t = makeTarget(RECT{ 0, 0, w, h });
+        const State savedState = state_;
+        const std::vector<State> savedStates = states_;
+        targets_.push_back(&t);
+        bind(t, true);
+        state_ = State();
+        states_.clear();
+        draw(*this);
+        resolve(t);
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = w; td.Height = h; td.MipLevels = 0; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        if (SUCCEEDED(d_.dev->CreateTexture2D(&td, nullptr, &out.t))) {
+            d_.ctx->CopySubresourceRegion(out.t, 0, 0, 0, 0, t.resolved, 0, nullptr);
+            d_.dev->CreateShaderResourceView(out.t, nullptr, &out.srv);
+            d_.ctx->GenerateMips(out.srv);
+            out.w = w; out.h = h;
+        }
+        t.release();
+        targets_.pop_back();
+        state_ = savedState;
+        states_ = savedStates;
+        if (!targets_.empty()) bind(*targets_.back(), false);
+        return out;
+    }
+
+    /// Fills a path made only of convex figures (round dabs) in one color as their union: any figure counts, so no
+    /// number of overlaps adds up (the winding count has 7 bits) and see-through dabs don't darken where they overlap.
+    void fillConvexUnion(const Gdiplus::GraphicsPath& path, Gdiplus::Color color) {
+        std::unique_ptr<Gdiplus::GraphicsPath> p(path.Clone());
+        p->Transform(&matrix());
+        std::vector<Gdiplus::PointF> tri;
+        Gdiplus::RectF box;
+        if (!fans(*p, tri, box)) return;
+        applyClip();
+        drawPos(tri, d_.psColor, d_.blendNone, d_.windAny, 0x81);
+        setColor(color, state_.alpha);
+        drawQuadDevice(std::floor(box.X) - 1, std::floor(box.Y) - 1, std::ceil(box.GetRight()) + 1, std::ceil(box.GetBottom()) + 1,
+                       d_.psColor, d_.blendNormal, d_.cover, 0);
+    }
+
     /// A texture with mipmaps from premultiplied BGRA pixels (look pictures).
     Tex makePicture(const void* pixels, int w, int h) {
         Tex t; t.w = w; t.h = h;
