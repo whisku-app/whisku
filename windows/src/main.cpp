@@ -3572,7 +3572,7 @@ int runGpuCheck() {
     for (int i = 1; argv && i < argc; ++i) {
         if (wcscmp(argv[i], L"--gpu-check") == 0 && i + 1 < argc) {
             folder = argv[i + 1];
-            for (int k = i + 2; k < argc; ++k) files.push_back(argv[k]);
+            for (int k = i + 2; k < argc; ++k) if (wcsncmp(argv[k], L"--", 2) != 0) files.push_back(argv[k]);   // not the options
             break;
         }
     }
