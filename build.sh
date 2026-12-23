@@ -143,6 +143,7 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/GPUCanvas.swift"
     "$ROOT/Sources/LookPictures.swift"
     "$ROOT/Sources/LookLoader.swift"
+    "$ROOT/Sources/LookFallback.swift"
     "$ROOT/Sources/GPUCompare.swift"
     "$ROOT/Sources/GPULoadTest.swift"
     "$ROOT/Sources/main.swift"

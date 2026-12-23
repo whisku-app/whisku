@@ -1,0 +1,350 @@
+import Foundation
+import CoreGraphics
+
+/// The fallback where there's no usable GPU (prototype, phase 1B): the cat is drawn by Core Graphics as always, and a
+/// look's paint comes from pictures laid on by the CPU, so even a huge look costs a fixed amount per frame.
+///
+/// Pictures are made once by Core Graphics at 2 pixels per cat unit (the screen's own density at 2×). Each frame, a
+/// part's picture is laid onto it: the head by working out each pixel's spot on the head ball (on a 4-pixel grid,
+/// filled in between), everything else as small textured triangles, all by `Raster` below, into one small picture
+/// per part that Core Graphics then pastes in place (inside the caller's clip).
+final class LookFallbackPictures {
+    struct Picture { let raster: Raster; let rect: CGRect }
+    private(set) var parts: [LookPart: Picture] = [:]
+    private(set) var buildMs: Double = 0
+    static let density: CGFloat = 2
+
+    init(_ paint: LookPaint) {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        for (part, list) in LookPictures.pictureShapes(paint) {
+            let r = LookPictures.rect(for: part)
+            let k = LookFallbackPictures.density / LookPictures.density
+            var (w, h) = LookPictures.pixelSize(part, r)
+            w = max(1, Int((CGFloat(w) * k).rounded(.up))); h = max(1, Int((CGFloat(h) * k).rounded(.up)))
+            guard let raster = LookFallbackPictures.draw(part, list, rect: r, w: w, h: h) else { continue }
+            parts[part] = Picture(raster: raster, rect: r)
+        }
+        buildMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
+    }
+
+    private static func draw(_ part: LookPart, _ list: [LookPaint.Piece], rect r: CGRect, w: Int, h: Int) -> Raster? {
+        var raster = Raster(w: w, h: h)
+        let ok = raster.px.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            else { return false }
+            ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
+            ctx.scaleBy(x: CGFloat(w) / r.width, y: CGFloat(h) / r.height)
+            ctx.translateBy(x: -r.minX, y: -r.minY)
+            for piece in list {
+                ctx.setFillColor(piece.color); ctx.setStrokeColor(piece.color)
+                if piece.whole { ctx.fill(r.insetBy(dx: -1, dy: -1)); continue }
+                let rings = piece.rings   // in the picture's units (pictureShapes)
+                let p = CGMutablePath()
+                for ring in rings { p.addLines(between: ring); if !piece.isStroke { p.closeSubpath() } }
+                ctx.addPath(p)
+                if piece.isStroke {
+                    if part == .head {   // as on the GPU: as wide as the line on the head ball (a dab per point)
+                        ctx.beginPath()
+                        let tris = LookPictures.headLineTriangles(piece, .identity)
+                        var i = 0
+                        while i + 2 < tris.count {
+                            ctx.move(to: CGPoint(x: CGFloat(tris[i].x), y: CGFloat(tris[i].y)))
+                            ctx.addLine(to: CGPoint(x: CGFloat(tris[i + 1].x), y: CGFloat(tris[i + 1].y)))
+                            ctx.addLine(to: CGPoint(x: CGFloat(tris[i + 2].x), y: CGFloat(tris[i + 2].y)))
+                            ctx.closePath(); i += 3
+                        }
+                        ctx.fillPath()
+                    } else {
+                        ctx.setLineWidth(piece.width); ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.strokePath()
+                    }
+                } else {
+                    ctx.fillPath(using: .evenOdd)
+                }
+            }
+            return true
+        }
+        return ok ? raster : nil
+    }
+}
+
+/// A small premultiplied BGRA picture (as Core Graphics' byteOrder32Little + premultipliedFirst), and the CPU
+/// routines that lay one onto another.
+struct Raster {
+    var w: Int, h: Int
+    var px: [UInt32]
+    init(w: Int, h: Int) { self.w = w; self.h = h; px = [UInt32](repeating: 0, count: w * h) }
+
+    /// Lays `tex` onto this picture through textured triangles: `tris` are (x, y in this picture's pixels, u, v 0…1)
+    /// in threes. Each pixel takes the nearest texel, laid over what's there.
+    mutating func drawTriangles(_ tris: [SIMD4<Float>], from tex: Raster) {
+        let tw = Float(tex.w), th = Float(tex.h)
+        tex.px.withUnsafeBufferPointer { src in
+            px.withUnsafeMutableBufferPointer { dst in
+                var t = 0
+                while t + 2 < tris.count {
+                    let a = tris[t], b = tris[t + 1], c = tris[t + 2]
+                    t += 3
+                    let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+                    if abs(area) < 1e-6 { continue }
+                    let inv = 1 / area
+                    let x0 = max(0, Int(min(a.x, b.x, c.x).rounded(.down))), x1 = min(w - 1, Int(max(a.x, b.x, c.x).rounded(.up)))
+                    let y0 = max(0, Int(min(a.y, b.y, c.y).rounded(.down))), y1 = min(h - 1, Int(max(a.y, b.y, c.y).rounded(.up)))
+                    if x0 > x1 || y0 > y1 { continue }
+                    for y in y0...y1 {
+                        let py = Float(y) + 0.5
+                        for x in x0...x1 {
+                            let pxf = Float(x) + 0.5
+                            let w0 = ((b.x - pxf) * (c.y - py) - (c.x - pxf) * (b.y - py)) * inv
+                            let w1 = ((c.x - pxf) * (a.y - py) - (a.x - pxf) * (c.y - py)) * inv
+                            let w2 = 1 - w0 - w1
+                            // Inside, with shared edges counted once (half-open on one side).
+                            if w0 < 0 || w1 < 0 || w2 <= 0 { continue }
+                            let u = w0 * a.z + w1 * b.z + w2 * c.z, v = w0 * a.w + w1 * b.w + w2 * c.w
+                            let tx = min(tex.w - 1, max(0, Int(u * tw))), ty = min(tex.h - 1, max(0, Int(v * th)))
+                            let s = src[ty * tex.w + tx]
+                            let sa = s >> 24
+                            if sa == 0 { continue }
+                            let i = y * w + x
+                            if sa == 255 { dst[i] = s; continue }
+                            dst[i] = Raster.over(s, dst[i])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Source over destination, premultiplied, per channel.
+    @inline(__always) static func over(_ s: UInt32, _ d: UInt32) -> UInt32 {
+        let k = 255 - (s >> 24)
+        func ch(_ shift: UInt32) -> UInt32 {
+            let sc = (s >> shift) & 0xFF, dc = (d >> shift) & 0xFF
+            return min(255, sc + (dc * k + 127) / 255) << shift
+        }
+        return ch(0) | ch(8) | ch(16) | ch(24)
+    }
+
+    func image() -> CGImage? {
+        let data = px.withUnsafeBufferPointer { Data(buffer: $0) }
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+}
+
+// MARK: Laying the pictures on, with the CPU
+
+extension LookPaint {
+    /// Prototype switch for the bench: draw paint from CPU pictures in Core Graphics (the fallback).
+    static var fallbackPictures: Bool { ProcessInfo.processInfo.environment["WHISKU_FALLBACK_PICTURES"] == "1" }
+    /// The CG limb mesh instead of the CPU routine, to compare (WHISKU_FALLBACK_CGMESH=1).
+    static var fallbackCGMesh: Bool { ProcessInfo.processInfo.environment["WHISKU_FALLBACK_CGMESH"] == "1" }
+
+    func fallbackPictures() -> LookFallbackPictures {
+        if let p = cpuPictures as? LookFallbackPictures { return p }
+        let p = LookFallbackPictures(self)
+        cpuPictures = p
+        return p
+    }
+
+    /// Lays out a device-pixel area (`box`, in whatever device space the context has now: a transparency layer has
+    /// its own), has `fill` paint into it (its row 0 is the box's top, device y = box.maxY), and pastes it in place,
+    /// inside the current clip.
+    private func pasteDevice(_ ctx: CGContext, box: CGRect, fill: (inout Raster, CGRect) -> Void) {
+        let clip = ctx.boundingBoxOfClipPath.applying(ctx.userSpaceToDeviceSpaceTransform)
+        let b = box.integral.intersection(clip.integral)
+        guard !b.isNull, b.width >= 1, b.height >= 1, b.width * b.height <= 4096 * 4096 else { return }
+        var out = Raster(w: Int(b.width), h: Int(b.height))
+        fill(&out, b)
+        guard let img = out.image() else { return }
+        ctx.saveGState()
+        ctx.concatenate(ctx.userSpaceToDeviceSpaceTransform.inverted())
+        ctx.interpolationQuality = .none
+        ctx.draw(img, in: b)   // first row at b.maxY: the top
+        ctx.restoreGState()
+    }
+
+    /// Device pixels for a user-space point.
+    private func device(_ ctx: CGContext, _ p: CGPoint) -> SIMD2<Float> {
+        let q = p.applying(ctx.userSpaceToDeviceSpaceTransform)
+        return SIMD2(Float(q.x), Float(q.y))
+    }
+
+    private func drawMesh(_ ctx: CGContext, _ pic: LookFallbackPictures.Picture, verts: [SIMD4<Float>]) {
+        var minX = Float.infinity, minY = Float.infinity, maxX = -Float.infinity, maxY = -Float.infinity
+        for v in verts { minX = min(minX, v.x); maxX = max(maxX, v.x); minY = min(minY, v.y); maxY = max(maxY, v.y) }
+        pasteDevice(ctx, box: CGRect(x: CGFloat(minX), y: CGFloat(minY), width: CGFloat(maxX - minX), height: CGFloat(maxY - minY))) { out, b in
+            // Into the box's rows: x from its left, y down from its top.
+            let local = verts.map { SIMD4($0.x - Float(b.minX), Float(b.maxY) - $0.y, $0.z, $0.w) }
+            out.drawTriangles(local, from: pic.raster)
+        }
+    }
+
+    func fallbackDrawRigid(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform) {
+        guard let pic = fallbackPictures().parts[part] else { return }
+        let r = pic.rect
+        func v(_ x: CGFloat, _ y: CGFloat, _ u: Float, _ w: Float) -> SIMD4<Float> {
+            let d = device(ctx, CGPoint(x: x, y: y).applying(transform)); return SIMD4(d.x, d.y, u, w)
+        }
+        let a = v(r.minX, r.minY, 0, 0), b = v(r.maxX, r.minY, 1, 0), c = v(r.minX, r.maxY, 0, 1), d = v(r.maxX, r.maxY, 1, 1)
+        drawMesh(ctx, pic, verts: [a, b, c, b, d, c])
+    }
+
+    func fallbackDrawShifted(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform, shift: CGFloat, weight: (CGFloat) -> CGFloat) {
+        guard let pic = fallbackPictures().parts[part] else { return }
+        let r = pic.rect
+        let rows = max(2, Int((r.height / 3).rounded(.up)))
+        var verts: [SIMD4<Float>] = []
+        func v(_ x: CGFloat, _ y: CGFloat, _ u: Float, _ w: Float) -> SIMD4<Float> {
+            let d = device(ctx, CGPoint(x: x + shift * weight(y), y: y).applying(transform)); return SIMD4(d.x, d.y, u, w)
+        }
+        var y0 = r.minY
+        for k in 1...rows {
+            let y1 = r.minY + r.height * CGFloat(k) / CGFloat(rows)
+            let v0 = Float((y0 - r.minY) / r.height), v1 = Float((y1 - r.minY) / r.height)
+            let a = v(r.minX, y0, 0, v0), b = v(r.maxX, y0, 1, v0), c = v(r.minX, y1, 0, v1), d = v(r.maxX, y1, 1, v1)
+            verts += [a, b, c, b, d, c]
+            y0 = y1
+        }
+        drawMesh(ctx, pic, verts: verts)
+    }
+
+    func fallbackDrawBending(_ part: LookPart, in ctx: CGContext, grid: LimbGrid) {
+        guard let pic = fallbackPictures().parts[part] else { return }
+        let r = pic.rect, s = LookPictures.restScale(part)
+        var us: [CGFloat] = [-50]
+        for u in grid.columns where u > -50 && u < 150 { if u - us.last! > 0.5 { us.append(u) } }
+        us.append(150)
+        if LookPaint.fallbackCGMesh {
+            // Plain Core Graphics: each column strip (two triangles) as its own clip and picture draw.
+            guard let img = pic.raster.image() else { return }
+            for i in 1..<us.count {
+                for (va, vb) in [(CGFloat(-50), CGFloat(150))] {
+                    let p00 = grid.map(CGPoint(x: us[i - 1], y: va)), p10 = grid.map(CGPoint(x: us[i], y: va))
+                    let p01 = grid.map(CGPoint(x: us[i - 1], y: vb)), p11 = grid.map(CGPoint(x: us[i], y: vb))
+                    for (t0, t1, t2, g0, g1, g2) in [(p00, p10, p01, CGPoint(x: us[i - 1], y: va), CGPoint(x: us[i], y: va), CGPoint(x: us[i - 1], y: vb)),
+                                                     (p10, p11, p01, CGPoint(x: us[i], y: va), CGPoint(x: us[i], y: vb), CGPoint(x: us[i - 1], y: vb))] {
+                        // The affine map from the picture (rest units) to canvas for this triangle.
+                        func rest(_ g: CGPoint) -> CGPoint { CGPoint(x: g.x * s.width, y: g.y * s.height) }
+                        let m = LookPaint.transform(from: (rest(g0), rest(g1), rest(g2)), to: (t0, t1, t2))
+                        ctx.saveGState()
+                        let tri = CGMutablePath(); tri.addLines(between: [t0, t1, t2]); tri.closeSubpath()
+                        ctx.addPath(tri); ctx.clip()
+                        ctx.concatenate(m)
+                        ctx.translateBy(x: 0, y: r.minY + r.maxY); ctx.scaleBy(x: 1, y: -1)   // first row at r.minY
+                        ctx.draw(img, in: r)
+                        ctx.restoreGState()
+                    }
+                }
+            }
+            return
+        }
+        var dense: [CGFloat] = []
+        for (i, u) in us.enumerated() where i + 1 < us.count {
+            dense.append(u)
+            let n = max(1, Int(((us[i + 1] - u) / 4).rounded(.up)))
+            for k in 1..<n { dense.append(u + (us[i + 1] - u) * CGFloat(k) / CGFloat(n)) }
+        }
+        dense.append(150)
+        let vs: [CGFloat] = [-50, -15, 0, 50, 100, 115, 150]
+        func vert(_ u: CGFloat, _ v: CGFloat) -> SIMD4<Float> {
+            let d = device(ctx, grid.map(CGPoint(x: u, y: v)))
+            return SIMD4(d.x, d.y, Float((u * s.width - r.minX) / r.width), Float((v * s.height - r.minY) / r.height))
+        }
+        var verts: [SIMD4<Float>] = []
+        var prev = vs.map { vert(dense[0], $0) }
+        for i in 1..<dense.count {
+            let cur = vs.map { vert(dense[i], $0) }
+            for j in 1..<vs.count { verts += [prev[j - 1], cur[j - 1], prev[j], cur[j - 1], cur[j], prev[j]] }
+            prev = cur
+        }
+        drawMesh(ctx, pic, verts: verts)
+    }
+
+    func fallbackDrawPawPaint(in ctx: CGContext) {
+        guard fallbackPictures().parts[.belly] != nil else { return }
+        fallbackDrawRigid(.belly, in: ctx, transform: .identity)
+    }
+
+    /// The head: each pixel's spot on the head ball, worked out on a 4-pixel grid and filled in between.
+    func fallbackDrawHead(in ctx: CGContext, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat, cover: CGPath) {
+        guard let pic = fallbackPictures().parts[.head] else { return }
+        let view = HeadBall.View(yaw: yaw, pitch: pitch)
+        let c = cos(tilt), s = sin(tilt)
+        var minX = Float.infinity, minY = Float.infinity, maxX = -Float.infinity, maxY = -Float.infinity
+        for (lx, ly) in [(CGFloat(-52), CGFloat(-52)), (52, -52), (-52, 52), (52, 52)] {
+            let px: CGFloat = center.x + lx * c - ly * s
+            let py: CGFloat = center.y + lx * s + ly * c
+            let d = device(ctx, CGPoint(x: px, y: py))
+            minX = min(minX, d.x); maxX = max(maxX, d.x); minY = min(minY, d.y); maxY = max(maxY, d.y)
+        }
+        // Device pixel → head-local point, before the tilt.
+        let toCanvas = ctx.userSpaceToDeviceSpaceTransform.inverted()
+        func local(_ x: CGFloat, _ y: CGFloat) -> (CGFloat, CGFloat) {
+            let p = CGPoint(x: x, y: y).applying(toCanvas), dx = p.x - center.x, dy = p.y - center.y
+            return (dx * c + dy * s, -dx * s + dy * c)
+        }
+        let r0 = view.r0, r1 = view.r1, r2 = view.r2
+        func mapUV(_ lx: CGFloat, _ ly: CGFloat) -> (Float, Float)? {
+            let a = (r0.0 * lx + r1.0 * ly, r0.1 * lx + r1.1 * ly, r0.2 * lx + r1.2 * ly), cc = r2
+            var best: (z: CGFloat, p: (CGFloat, CGFloat, CGFloat), b: CGFloat)?
+            for b in [HeadBall.up, HeadBall.down] {
+                let d = (1 / (HeadBall.side * HeadBall.side), 1 / (b * b), 1 / (HeadBall.deep * HeadBall.deep))
+                let A = cc.0 * cc.0 * d.0 + cc.1 * cc.1 * d.1 + cc.2 * cc.2 * d.2
+                let B = 2 * (a.0 * cc.0 * d.0 + a.1 * cc.1 * d.1 + a.2 * cc.2 * d.2)
+                let C = a.0 * a.0 * d.0 + a.1 * a.1 * d.1 + a.2 * a.2 * d.2 - 1
+                let disc = B * B - 4 * A * C
+                if disc < 0 { continue }
+                let z = (-B + disc.squareRoot()) / (2 * A)
+                let p = (a.0 + z * cc.0, a.1 + z * cc.1, a.2 + z * cc.2)
+                let own = b == HeadBall.up ? p.1 <= 0 : p.1 >= 0
+                if own && (best == nil || z > best!.z) { best = (z, p, b) }
+            }
+            guard let hit = best else { return nil }
+            let th = atan2(hit.p.0 / HeadBall.side, hit.p.2 / HeadBall.deep)
+            let ph = asin(min(1, max(-1, hit.p.1 / hit.b))) * 180 / .pi
+            let u = th / (2 * HeadBall.round * .pi / 180) + 0.5, v = (ph - HeadBall.top) / (HeadBall.bottom - HeadBall.top)
+            guard u >= 0, u <= 1, v >= 0, v <= 1 else { return nil }
+            return (Float(u), Float(v))
+        }
+        ctx.saveGState()
+        ctx.addPath(cover); ctx.clip()
+        pasteDevice(ctx, box: CGRect(x: CGFloat(minX), y: CGFloat(minY), width: CGFloat(maxX - minX), height: CGFloat(maxY - minY))) { out, b in
+            let step = 4, gw = out.w / step + 2, gh = out.h / step + 2
+            var grid = [(Float, Float)?](repeating: nil, count: gw * gh)
+            for gy in 0..<gh { for gx in 0..<gw {
+                let (lx, ly) = local(b.minX + CGFloat(gx * step) + 0.5, b.maxY - CGFloat(gy * step) - 0.5)
+                grid[gy * gw + gx] = mapUV(lx, ly)
+            } }
+            let tex = pic.raster, tw = Float(tex.w), th = Float(tex.h)
+            tex.px.withUnsafeBufferPointer { src in
+                out.px.withUnsafeMutableBufferPointer { dst in
+                    for y in 0..<out.h {
+                        let gy = y / step, fy = Float(y % step) / Float(step)
+                        for x in 0..<out.w {
+                            let gx = x / step, fx = Float(x % step) / Float(step)
+                            guard let a = grid[gy * gw + gx], let b = grid[gy * gw + gx + 1],
+                                  let c2 = grid[(gy + 1) * gw + gx], let d = grid[(gy + 1) * gw + gx + 1] else {
+                                // Near the ball's edge: work the pixel out exactly.
+                                let (lx, ly) = local(b.minX + CGFloat(x) + 0.5, b.maxY - CGFloat(y) - 0.5)
+                                guard let uv = mapUV(lx, ly) else { continue }
+                                let s = src[min(tex.h - 1, Int(uv.1 * th)) * tex.w + min(tex.w - 1, Int(uv.0 * tw))]
+                                if s >> 24 != 0 { dst[y * out.w + x] = s }
+                                continue
+                            }
+                            let u = (a.0 * (1 - fx) + b.0 * fx) * (1 - fy) + (c2.0 * (1 - fx) + d.0 * fx) * fy
+                            let v = (a.1 * (1 - fx) + b.1 * fx) * (1 - fy) + (c2.1 * (1 - fx) + d.1 * fx) * fy
+                            let s = src[min(tex.h - 1, max(0, Int(v * th))) * tex.w + min(tex.w - 1, max(0, Int(u * tw)))]
+                            if s >> 24 != 0 { dst[y * out.w + x] = s }
+                        }
+                    }
+                }
+            }
+        }
+        ctx.restoreGState()
+    }
+}

@@ -27,14 +27,23 @@ final class LookPaint {
     let coat: CatCoatTheme
     /// The cat the look starts from (the Shorthair or the Orange & white for their built-in looks).
     let baseCoat: CatCoatTheme
+    /// The look's shapes by part, the base cat's own pattern first.
+    private let shapesByPart: [LookPart: [LookShape]]
     /// Belly, back, ears: points in the part's rest cat units (see `restPoint`). Head, legs and tail: grid units.
-    private(set) var pieces: [LookPart: [Piece]] = [:]
-    /// Legs and tail: true when some paint could fall outside the drawn part, so it has to be clipped.
-    private(set) var needsClip: [LookPart: Bool] = [:]
+    /// For Core Graphics drawing only, so made the first time it's needed (the GPU draws from pictures instead).
+    var pieces: [LookPart: [Piece]] { builtPieces().pieces }
     /// The belly pieces that reach the tucked hind paws (sitting), which show the belly's paint.
-    private(set) var pawPieces: [Piece] = []
+    var pawPieces: [Piece] { builtPieces().paws }
+    private var built: (pieces: [LookPart: [Piece]], paws: [Piece])?
+    private let buildLock = NSLock()
+    /// Legs and tail: true when some paint could fall outside the drawn part, so it has to be clipped.
+    let needsClip: [LookPart: Bool]
+    /// Whether some belly paint reaches the tucked hind paws.
+    let hasPawPaint: Bool
     /// The paint as pictures for the GPU (LookPictures), made the first time the GPU draws this look.
     var gpuPictures: AnyObject?
+    /// The paint as CPU pictures for the fallback without a GPU (LookFallbackPictures; prototype).
+    var cpuPictures: AnyObject?
     /// The look's colors (fur, nose, mouth, whiskers, outline, pads, eyes), over its base's own (`baseColors`).
     let colors: [LookColorKey: NSColor]
     /// The look's eye color, if it sets one (else the cat has its base cat's own).
@@ -86,10 +95,12 @@ final class LookPaint {
         let lookColors = LookPaint.allColors(look)
         colors = lookColors.mapValues(\.nsColor)
         eyes = lookColors[.eyes]
-        pieces = base.pieces
+        shapesByPart = base.shapesByPart
         needsClip = base.needsClip
-        pawPieces = base.pawPieces
+        hasPawPaint = base.hasPawPaint
+        built = base.built
         gpuPictures = base.gpuPictures
+        cpuPictures = base.cpuPictures
         turned = base.turned
     }
 
@@ -105,9 +116,47 @@ final class LookPaint {
         eyes = lookColors[.eyes]
         var allParts = builtin?.parts ?? [:]
         for (part, shapes) in look.parts { allParts[part, default: []] += shapes }
-        for (part, shapes) in allParts where !shapes.isEmpty {
+        allParts = allParts.filter { !$0.value.isEmpty }
+        shapesByPart = allParts
+        // Worked out from the shapes, so nothing has to be cut into pieces to know them.
+        var clips: [LookPart: Bool] = [:]
+        for (part, shapes) in allParts where part.kind == .bending {
+            // Paint that stays inside the grid stays inside the leg (u up to 70: past that, a short arm's round paw
+            // begins), so it needs no clip. Straight edges cut into pieces stay between their corners.
+            let uMax: CGFloat = part == .tail ? 90 : 70   // the tail's round tip begins past about 90
+            clips[part] = shapes.contains { shape in
+                if shape.paint != .fill || LookCheck.wholeFill(shape, in: part) { return true }
+                return ([shape.points] + shape.holes).contains { ring in
+                    let pts = shape.smooth ? LookPaint.flatten(ring, closed: true, smooth: true, split: true, size: part.restSize) : ring
+                    return pts.contains { $0.u < 0 || $0.u > Double(uMax) || $0.v < 0 || $0.v > 100 }
+                }
+            }
+        }
+        for part in allParts.keys where clips[part] == nil { clips[part] = false }
+        needsClip = clips
+        let paws = [LookPaint.tuckedPaws.left, LookPaint.tuckedPaws.right]
+        hasPawPaint = (allParts[.belly] ?? []).contains { shape in
+            var width: CGFloat = 0
+            if case .stroke(let w) = shape.paint { width = CGFloat(w) }
+            let pts = ([shape.points] + shape.holes).flatMap { ring in
+                shape.smooth ? LookPaint.flatten(ring, closed: shape.paint == .fill, smooth: true, split: true, size: LookPart.belly.restSize) : ring
+            }.map { LookPaint.restPoint(.belly, CGPoint(x: $0.u, y: $0.v)) }
+            guard let x0 = pts.map(\.x).min(), let x1 = pts.map(\.x).max(), let y0 = pts.map(\.y).min(), let y1 = pts.map(\.y).max()
+            else { return false }
+            let box = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).insetBy(dx: -width / 2, dy: -width / 2)
+            return paws.contains { $0.intersects(box) }
+        }
+    }
+
+    /// Cuts the shapes into pieces for Core Graphics now, if not yet (LookLoader does it off the main thread).
+    func preparePieces() { _ = builtPieces() }
+
+    private func builtPieces() -> (pieces: [LookPart: [Piece]], paws: [Piece]) {
+        buildLock.lock(); defer { buildLock.unlock() }
+        if let built { return built }
+        var pieces: [LookPart: [Piece]] = [:]
+        for (part, shapes) in shapesByPart {
             var list: [Piece] = []
-            var clip = false
             for shape in shapes {
                 if LookCheck.wholeFill(shape, in: part) {
                     // The whole part: drawn as one fill of the part's own outline (on the head, where head paint shows).
@@ -115,7 +164,6 @@ final class LookPaint {
                     var piece = Piece(rings: [shape.points.map { CGPoint(x: $0.u, y: $0.v) }], isStroke: false, width: 0,
                                       color: LookPaint.cgColor(shape.color), path: nil)
                     piece.whole = true
-                    if part.kind == .bending { clip = true }
                     list.append(piece)
                     continue
                 }
@@ -127,14 +175,11 @@ final class LookPaint {
                     rings.append(LookPaint.flatten(hole, closed: true, smooth: shape.smooth, split: split, size: part.restSize, head: head))
                 }
                 var width: CGFloat = 0
-                if case .stroke(let w) = shape.paint { width = CGFloat(w); clip = true }
+                if case .stroke(let w) = shape.paint { width = CGFloat(w) }
                 var piece = Piece(rings: rings.map { $0.map { CGPoint(x: $0.u, y: $0.v) } }, isStroke: !isFill, width: width,
                                   color: LookPaint.cgColor(shape.color), path: nil)
                 if part.kind == .bending {
-                    // Paint that stays inside the grid stays inside the leg (u up to 70: past that, a short arm's
-                    // round paw begins), so it needs no clip.
-                    let uMax: CGFloat = part == .tail ? 90 : 70   // the tail's round tip begins past about 90
-                    if piece.rings.joined().contains(where: { $0.x < 0 || $0.x > uMax || $0.y < 0 || $0.y > 100 }) { clip = true }
+                    // grid units, moved onto the bent limb when drawn
                 } else if part == .head && isFill {
                     piece.ball = piece.rings.map { $0.map { HeadBall.point(u: $0.x, v: $0.y) } }
                 } else if part == .head {   // a line stops at the map's edges (cut there, not moved onto them)
@@ -154,20 +199,21 @@ final class LookPaint {
                 list.append(piece)
             }
             pieces[part] = list
-            needsClip[part] = clip
         }
         let paws = [LookPaint.tuckedPaws.left, LookPaint.tuckedPaws.right]
-        pawPieces = (pieces[.belly] ?? []).filter { piece in
+        let pawPieces = (pieces[.belly] ?? []).filter { piece in
             guard let box = piece.path?.boundingBoxOfPath.insetBy(dx: -piece.width / 2, dy: -piece.width / 2) else { return false }
             return paws.contains { $0.intersects(box) }
         }
+        built = (pieces, pawPieces)
+        return (pieces, pawPieces)
     }
 
     /// The tucked hind paws' paint, body-local: the paw (CatRenderer draws it at y 3–14) down to the curved line under
     /// it (at y 16), so painted toes have no gap above that line. Part of the look format: they show the belly's paint.
     static let tuckedPaws = (left: CGRect(x: -35, y: 1, width: 17, height: 15), right: CGRect(x: 18, y: 1, width: 17, height: 15))
 
-    func has(_ part: LookPart) -> Bool { pieces[part] != nil }
+    func has(_ part: LookPart) -> Bool { shapesByPart[part] != nil }
 
     static func cgColor(_ c: LookColor) -> CGColor {
         CGColor(srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: CGFloat(c.a) / 255)
@@ -242,8 +288,10 @@ final class LookPaint {
 
     /// Belly, back or an ear: the prepared paths under one transform (rest cat units → canvas).
     func drawRigid(_ part: LookPart, in ctx: Canvas, transform: CGAffineTransform) {
-        guard let list = pieces[part] else { return }
+        guard has(part) else { return }
         if let g = ctx as? GPUCanvas { gpuDrawRigid(part, in: g, transform: transform); return }
+        if LookPaint.fallbackPictures, let cg = ctx.cgContext { fallbackDrawRigid(part, in: cg, transform: transform); return }
+        guard let list = pieces[part] else { return }
         ctx.saveGState()
         ctx.concatenate(transform)
         for piece in list { if let path = piece.path { paint(piece, path: path, in: ctx) } }
@@ -269,8 +317,12 @@ final class LookPaint {
     /// so a long edge bends with the move (see turnCut); the cut points and their weights are worked out once.
     func drawShifted(_ part: LookPart, in ctx: Canvas, transform: CGAffineTransform, shift: CGFloat,
                      weight: (CGFloat) -> CGFloat) {
-        guard let list = pieces[part] else { return }
+        guard has(part) else { return }
         if let g = ctx as? GPUCanvas { gpuDrawShifted(part, in: g, transform: transform, shift: shift, weight: weight); return }
+        if LookPaint.fallbackPictures, let cg = ctx.cgContext {
+            fallbackDrawShifted(part, in: cg, transform: transform, shift: shift, weight: weight); return
+        }
+        guard let list = pieces[part] else { return }
         if turned[part] == nil { turned[part] = LookPaint.turnCut(list, weight: weight) }
         guard let cut = turned[part] else { return }
         ctx.saveGState()
@@ -321,12 +373,14 @@ final class LookPaint {
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.
     func drawBending(_ part: LookPart, in ctx: Canvas, grid: LimbGrid) {
         if let g = ctx as? GPUCanvas { gpuDrawBending(part, in: g, grid: grid); return }
+        if LookPaint.fallbackPictures, let cg = ctx.cgContext { fallbackDrawBending(part, in: cg, grid: grid); return }
         drawMapped(part, in: ctx) { grid.map($0) }
     }
 
     /// The belly's paint on the tucked hind paws (the caller has moved to body-local space and clipped to the paws).
     func drawPawPaint(in ctx: Canvas) {
         if let g = ctx as? GPUCanvas { gpuDrawPawPaint(in: g); return }
+        if LookPaint.fallbackPictures, let cg = ctx.cgContext { fallbackDrawPawPaint(in: cg); return }
         for piece in pawPieces { if let path = piece.path { paint(piece, path: path, in: ctx) } }
     }
 
@@ -334,12 +388,18 @@ final class LookPaint {
     /// moved to the head center. Paint turned behind the ball is cut off along its edge.
     /// `cover`: the head's cover (headCover) if the caller has built it this frame already.
     func drawHead(in ctx: Canvas, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat, cover: CGPath? = nil) {
-        guard let list = pieces[.head] else { return }
+        guard has(.head) else { return }
         if let g = ctx as? GPUCanvas {
             gpuDrawHead(in: g, center: center, yaw: yaw, pitch: pitch, tilt: tilt,
                         cover: cover ?? LookPaint.headCover(center: center, yaw: yaw, pitch: pitch, tilt: tilt))
             return
         }
+        if LookPaint.fallbackPictures, let cg = ctx.cgContext {
+            fallbackDrawHead(in: cg, center: center, yaw: yaw, pitch: pitch, tilt: tilt,
+                             cover: cover ?? LookPaint.headCover(center: center, yaw: yaw, pitch: pitch, tilt: tilt))
+            return
+        }
+        guard let list = pieces[.head] else { return }
         let view = HeadBall.View(yaw: yaw, pitch: pitch)
         let c = cos(tilt), s = sin(tilt)
         func place(_ p: CGPoint) -> CGPoint { CGPoint(x: center.x + p.x * c - p.y * s, y: center.y + p.x * s + p.y * c) }

@@ -20,7 +20,11 @@ final class LookLoader {
         queue.async { [weak self] in
             guard let self, request == self.latest else { return }   // already replaced: don't even start
             let paint = LookPaint(look)
-            paint.preparePictures()
+            // What drawing it will need: pictures for the GPU, pieces for Core Graphics (and the fallback's pictures).
+            if GPUCanvas.preferred && GPUCanvas.GPU.shared != nil { paint.preparePictures() } else {
+                paint.preparePieces()
+                if LookPaint.fallbackPictures { _ = paint.fallbackPictures() }
+            }
             DispatchQueue.main.async {
                 guard request == self.latest else { return }
                 done(paint)

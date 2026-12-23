@@ -1030,7 +1030,7 @@ enum CatRenderer {
         ctx.fillEllipse(in: CGRect(x: -35, y: 3, width: 17, height: 11))
         if rightPawTucked { ctx.fillEllipse(in: CGRect(x: 18, y: 3, width: 17, height: 11)) }
         // A look's belly paint goes on over the toes too (this space is the belly's own).
-        if let look = drawingLook, !look.pawPieces.isEmpty {
+        if let look = drawingLook, look.hasPawPaint {
             ctx.saveGState()
             ctx.addEllipse(in: paws.left)
             if rightPawTucked { ctx.addEllipse(in: paws.right) }

@@ -25,7 +25,7 @@ final class LookPictures {
     init(_ paint: LookPaint, gpu: GPUCanvas.GPU) {
         let t0 = DispatchTime.now().uptimeNanoseconds
         if let canvas = GPUCanvas() {
-            for (part, list) in paint.pieces {
+            for (part, list) in LookPictures.pictureShapes(paint) {
                 if let p = LookPictures.buildGPU(part, list, canvas: canvas) { parts[part] = p }
             }
         }
@@ -39,6 +39,46 @@ final class LookPictures {
             if let p = LookPictures.build(part, list, device: device, queue: queue) { parts[part] = p }
         }
         buildMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
+    }
+
+    /// What to draw into a part's picture, straight from the look's shapes (the base cat's pattern first), in the
+    /// picture's own units (`rect(for:)`): straight edges stay one edge (a picture needs no cutting into pieces); smooth
+    /// curves are cut as the drawing cuts them.
+    static func pictureShapes(_ paint: LookPaint) -> [LookPart: [LookPaint.Piece]] {
+        let look = paint.look
+        var all = LookCheck.builtinLooks[look.base]?.parts ?? [:]
+        for (part, shapes) in look.parts { all[part, default: []] += shapes }
+        var out: [LookPart: [LookPaint.Piece]] = [:]
+        for (part, shapes) in all where !shapes.isEmpty {
+            let scale = restScale(part)
+            func place(_ g: LookPoint) -> CGPoint {
+                if part == .head { return CGPoint(x: g.u, y: g.v) }
+                if part.kind == .bending { return CGPoint(x: g.u * scale.width, y: g.v * scale.height) }
+                return LookPaint.restPoint(part, CGPoint(x: g.u, y: g.v))
+            }
+            var list: [LookPaint.Piece] = []
+            for shape in shapes {
+                let color = LookPaint.cgColor(shape.color)
+                if LookCheck.wholeFill(shape, in: part) {
+                    var piece = LookPaint.Piece(rings: [], isStroke: false, width: 0, color: color, path: nil)
+                    piece.whole = true
+                    list.append(piece); continue
+                }
+                let isFill = shape.paint == .fill
+                func ring(_ pts: [LookPoint], closed: Bool) -> [CGPoint] {
+                    let flat = shape.smooth
+                        ? LookPaint.flatten(pts, closed: closed, smooth: true, split: true, size: part.restSize, head: part == .head) : pts
+                    return flat.map(place)
+                }
+                var rings = [ring(shape.points, closed: isFill)]
+                if isFill { rings += shape.holes.map { ring($0, closed: true) } }
+                var width: CGFloat = 0
+                if case .stroke(let w) = shape.paint { width = CGFloat(w) }
+                list.append(LookPaint.Piece(rings: rings, isStroke: !isFill, width: width, color: color, path: nil))
+            }
+            out[part] = list
+        }
+        return out
     }
 
     /// The picture's size in pixels.
@@ -62,30 +102,18 @@ final class LookPictures {
         canvas.translateBy(x: -r.minX, y: -r.minY)
         let m = canvas.userSpaceToDeviceSpaceTransform
         let pxPerUnit = (abs(m.a) + abs(m.d)) / 2
-        let scale = restScale(part)
         for piece in list {
             canvas.setFillColor(piece.color)
             if piece.whole { canvas.fill(r.insetBy(dx: -1, dy: -1)); continue }
-            if part == .head {
-                if piece.isStroke {
-                    canvas.fillUnion(headLineTriangles(piece, m), color: piece.color)
-                } else {
-                    let p = CGMutablePath()
-                    for ring in piece.rings { p.addLines(between: ring); p.closeSubpath() }
-                    canvas.addPath(p); canvas.fillPath(using: .evenOdd)
-                }
+            if part == .head && piece.isStroke {
+                canvas.fillUnion(color: piece.color) { send in send(headLineTriangles(piece, m)) }
                 continue
             }
-            let rings: [[CGPoint]]
-            if part.kind == .bending {
-                rings = piece.rings.map { $0.map { CGPoint(x: $0.x * scale.width, y: $0.y * scale.height) } }
-            } else {
-                rings = piece.rings   // already rest cat units
-            }
+            let rings = piece.rings   // already in the picture's units (pictureShapes)
             if piece.isStroke {
-                var tris: [SIMD2<Float>] = []
-                for ring in rings { strokeTriangles(ring, half: piece.width / 2, m: m, pxPerUnit: pxPerUnit, into: &tris) }
-                canvas.fillUnion(tris, color: piece.color)
+                canvas.fillUnion(color: piece.color) { send in
+                    for ring in rings { strokeTriangles(ring, half: piece.width / 2, m: m, pxPerUnit: pxPerUnit, send: send) }
+                }
             } else {
                 let p = CGMutablePath()
                 for ring in rings { p.addLines(between: ring); p.closeSubpath() }
@@ -100,8 +128,12 @@ final class LookPictures {
     }
 
     /// A line with round ends and joins, as triangles (device pixels): a rectangle per segment and a round dab per point.
-    static func strokeTriangles(_ line: [CGPoint], half: CGFloat, m: CGAffineTransform, pxPerUnit: CGFloat, into out: inout [SIMD2<Float>]) {
+    static func strokeTriangles(_ line: [CGPoint], half: CGFloat, m: CGAffineTransform, pxPerUnit: CGFloat,
+                                send: ([SIMD2<Float>]) -> Void) {
         guard !line.isEmpty, half > 0 else { return }
+        var out: [SIMD2<Float>] = []
+        out.reserveCapacity(1 << 16)
+        defer { if !out.isEmpty { send(out) } }
         // Points along a straight stretch (the drawing cuts long edges into pieces) need no dab: keep only corners.
         var pts: [CGPoint] = [line[0]]
         if line.count > 2 {
@@ -132,6 +164,7 @@ final class LookPictures {
             let a1 = v(CGPoint(x: a.x + nx, y: a.y + ny)), b1 = v(CGPoint(x: p.x + nx, y: p.y + ny))
             let b2 = v(CGPoint(x: p.x - nx, y: p.y - ny)), a2 = v(CGPoint(x: a.x - nx, y: a.y - ny))
             out += [a1, b1, b2, a1, b2, a2]
+            if out.count >= 1 << 16 { send(out); out.removeAll(keepingCapacity: true) }   // in batches of 64K points
         }
     }
 

@@ -587,23 +587,30 @@ final class GPUCanvas: Canvas {
 
     func fillPath(using rule: CGPathFillRule) { fillDevicePath(takePath(), rule: rule, color: gs.fill) }
 
-    /// Paints everything any of `triangles` (device pixels) covers, in one color: overlaps count once. For lines made
-    /// of pieces (segments and round dabs) when look paint is made into pictures.
-    func fillUnion(_ triangles: [SIMD2<Float>], color: CGColor) {
-        guard triangles.count >= 3 else { return }
+    /// Paints everything any of the triangles (device pixels) covers, in one color: overlaps count once. For lines made
+    /// of pieces (segments and round dabs) when look paint is made into pictures. `make` hands over the triangles in
+    /// batches (call `send` as often as needed), so a huge line never needs all its triangles at once.
+    func fillUnion(color: CGColor, _ make: (_ send: ([SIMD2<Float>]) -> Void) -> Void) {
         var minX = Float.infinity, minY = Float.infinity, maxX = -Float.infinity, maxY = -Float.infinity
-        for p in triangles { minX = min(minX, p.x); maxX = max(maxX, p.x); minY = min(minY, p.y); maxY = max(maxY, p.y) }
-        let bytes = triangles.count * 8
-        let (buf, off) = reserve(bytes)
-        triangles.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
-        vertexCount += triangles.count
+        var any = false
         applyClip()
         let e = enc
         e.setRenderPipelineState(gpu.stencilOnly)
         e.setStencilReferenceValue(0x81)
         e.setDepthStencilState(gpu.windAny)
-        e.setVertexBuffer(buf, offset: off, index: 0)
-        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: triangles.count)
+        make { triangles in
+            guard triangles.count >= 3 else { return }
+            for p in triangles { minX = min(minX, p.x); maxX = max(maxX, p.x); minY = min(minY, p.y); maxY = max(maxY, p.y) }
+            let bytes = triangles.count * 8
+            let (buf, off) = reserve(bytes)
+            triangles.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
+            vertexCount += triangles.count
+            e.setVertexBuffer(buf, offset: off, index: 0)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: triangles.count)
+            drawCalls += 1
+            any = true
+        }
+        guard any else { return }
         let box = CGRect(x: CGFloat(minX), y: CGFloat(minY), width: CGFloat(maxX - minX), height: CGFloat(maxY - minY)).insetBy(dx: -1, dy: -1)
         guard let q = quad(box) else { return }
         var c = premultiplied(GPUCanvas.rgba(color))
@@ -613,7 +620,7 @@ final class GPUCanvas: Canvas {
         e.setFragmentBytes(&c, length: 16, index: 0)
         e.setVertexBuffer(q.0, offset: q.1, index: 0)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-        drawCalls += 2
+        drawCalls += 1
     }
 
     private func strokeDevicePath(_ path: CGPath) {

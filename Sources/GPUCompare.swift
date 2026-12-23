@@ -202,6 +202,9 @@ enum GPUCompare {
             print(pad(scene.name, 16) + pad(String(format: "%.3f", med(cgCPU)), 12) + pad(String(format: "%.3f", med(gpuCPU)), 12)
                   + pad(String(format: "%.3f", med(gpuTime)), 13) + pad("\(draws)", 7) + pad("\(verts)", 10) + diffText)
         }
+        if LookPaint.fallbackPictures, let p = CatRenderer.activeLook?.cpuPictures as? LookFallbackPictures {
+            print(String(format: "Fallback CPU pictures made in %.0f ms", p.buildMs))
+        }
         print("Pictures in \(out.path)")
         exit(0)
     }
