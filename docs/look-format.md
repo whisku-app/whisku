@@ -34,7 +34,8 @@ Whisku 1.6.0; the limits may still change).
 | `parts` | Optional: part name → list of shapes. |
 | `shape` | Reserved for later (body shape); ignored. |
 
-Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
+Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB). Paint is solid: a shape's `fill` or `stroke` in `"#RRGGBBAA"` loads
+with a warning (`see-through`) and is drawn without its see-through part. Only these cat colors may be see-through.
 
 - `fur`: the cat's main color: the body, legs, ears and tail, under all the paint (the Shorthair's gray, the
   orange-and-white cat's white). The Siamese keeps its dark points, and the Shorthair and orange-and-white cats their
@@ -109,46 +110,40 @@ Colors are `"#RRGGBB"` or `"#RRGGBBAA"` (sRGB).
 
 ## Limits
 
-Each part has a budget of points and painted area, and the head also one of outline length, so a look stays quick to
-draw. A look over a budget still loads, with a warning: the cat may stutter when it moves (Settings › Cat says so). A
-part's points are its shapes' drawn points (below), plus 7 for each shape: every shape costs a fill or a line, however
-small. The head counts differently (below): a fill counts only its corners, a line its drawn points 12 times, and each
-shape 15 more. Shapes have no limit of their own.
+Each part has two budgets, points and outline, so a look stays quick to draw. A look over a budget still loads, with a
+warning: the cat may stutter when it moves (Settings › Cat says so). Shapes have no limit of their own, and neither has
+how much a part paints: paint is solid, so shapes may cover each other freely.
 
 | Part | Points | Outline | Shapes before a note |
 |---|---|---|---|
 | `head` | 1000 | 750 | 6 |
-| `belly`, `back` | 500 | | 6 |
-| `leftEar`, `rightEar` | 60 | | 3 |
-| legs and `tail` | 150 | | 3 |
+| `belly`, `back` | 500 | 500 | 6 |
+| `leftEar`, `rightEar` | 60 | 120 | 3 |
+| legs and `tail` | 150 | 200 | 3 |
 
+- **Points:** a fill (straight or smooth) counts the points written in the file, its holes' too, plus 7 (15 on the
+  head): every shape costs a fill or a line, however small, so a look made of many tiny shapes still draws quickly.
+  Long edges cost no points (they count in the outline).
+- **Lines count their drawn points 6 times** (12 on the head), plus 7 (15 on the head): lines are much slower to draw
+  than filled shapes. For stripes, a thin filled shape is cheaper than a line.
+- **Outline:** every edge of every shape (fills and lines, with the base cat's pattern) in pieces of at most 5 cat
+  units. Filling a shape takes time along its outline (each row of pixels works out where it crosses it), so a long
+  outline on few corners, like a comb, is what draws slowly.
 - **Shapes:** a part with more than the number above gets a note (`many-shapes`): the look loads, and can make Whisku
   use a little more CPU and battery.
-- **Painted area:** at most 15,000 per part (1.5 times its 100 × 100 grid): the area of every ring of every fill,
-  holes included, added up.
-- **On the Shorthair or orange-and-white base**, the cat's own pattern is drawn too, so its points and area count
+- **On the Shorthair or orange-and-white base**, the cat's own pattern is drawn too, so its points and outline count
   with the look's (`--look-check` lists them). The orange-and-white head's pattern alone counts 155 points and an
   outline of 207.
-- **Drawn points** are the points a part is drawn with. A smooth curve, every stroke, and every edge on a leg or the
-  tail are cut into pieces of at most 3 cat units, and every edge on the head into pieces of at most 5 (those bend or
-  wrap around the head), so a long edge counts as several points. On the head, an edge is measured by its true length
-  on the head ball (the flat map is stretched near the top of the head, like a world map near the poles); past the
-  map's edges it counts almost nothing. Straight edges of filled shapes on the belly, back and ears count once.
-- **The head counts corners:** a fill on the head (straight or smooth) counts the points written in the file, its
-  holes' too, plus 15; long edges cost nothing more. A line on the head counts its drawn points 12 times, plus 15 (lines
-  are the slowest thing to draw, so they keep paying for their length: the same share of the head as before).
-- **The head's outline:** every edge of the head's shapes (fills and lines, with the base cat's pattern) in pieces of
-  at most 5 cat units, as they're drawn: at most 750. Filling a shape takes time along its outline (each row of pixels
-  works out where it crosses it), so a long outline on few corners, like a comb, is what draws slowly.
+- **Drawn points** are the points a shape is drawn with. A smooth curve, every line, and every edge on the head, a leg
+  or the tail are cut into pieces of at most 5 cat units (those bend or wrap around the head). On the head, an edge is
+  measured by its true length on the head ball (the flat map is stretched near the top of the head, like a world map
+  near the poles); past the map's edges it counts almost nothing. Straight edges of filled shapes on the belly, back
+  and ears are drawn whole.
 - **A whole part:** on the head, a leg or the tail, a fill that's a four-cornered rectangle (no holes, its corners in
-  order round it) covering the part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head: wherever head paint can show)
-  and is drawn with its 4 points (on the head it counts 4 + 15). A head colored all over this way (with other paint on
-  top) is cheap.
-- **Strokes count 6 times** (12 on the head): lines are much slower to draw than filled shapes, so each drawn point of
-  a stroke counts as 6. For stripes, a thin filled shape is cheaper than a stroke.
-- **Each shape counts 7 more** (15 on the head): so a look made of many tiny shapes still draws quickly.
-- A file over a budget (points, the head's outline, or area) loads with a warning (`limit-points`, `limit-length`,
-  `limit-area`): the cat may stutter when it moves. `--look-check` prints each part's numbers.
+  order round it) covering the part's whole 0–100 grid is drawn as one fill of the part's own outline (on the head: wherever head paint can show):
+  its outline counts 4. A part colored all over this way (with other paint on top) is cheap.
+- A file over a budget loads with a warning (`limit-points`, `limit-length`): the cat may stutter when it moves.
+  `--look-check` prints each part's numbers.
 - Fewer shapes draw faster: put all the paint of one color in one shape: the first ring in `points`, the
   others in `holes` (rings that cross each other draw wrongly; separate islands are fine).
 
@@ -160,22 +155,20 @@ Every checker counts the same way, with whole numbers:
 2. Each part has a size at rest, in cat units for its whole grid (u, v): head 166 × 93, belly and back 104 × 76,
    ears 28 × 45, legs 60 × 16 (u runs along the leg), tail 70 × 11 (u runs along the tail).
 3. A segment from point p to point q with `du = c(q.u) − c(p.u)` and `dv = c(q.v) − c(p.v)` is drawn with `k`
-   pieces: the smallest `k ≥ 1` with `(30000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.
-   On the head, instead: take `m`, the same count with 10000 in place of 30000 (1-unit steps); the points
+   pieces: the smallest `k ≥ 1` with `(50000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.
+   On the head, instead: take `m`, the same count with 10000 in place of 50000 (1-unit steps); the points
    `(c(p.u) + du × j / m) / 100`, `(c(p.v) + dv × j / m) / 100` for `j` = 0 … m; each moved onto the head ball (the egg
    above: `θ = (u/100 − 0.5) × 200°`, `φ = −75° + v/100 × 165°`, both first held to 0–100, then
    `(47.5 sin θ cos φ, r sin φ, 29.6 cos θ cos φ)` with `r` = 40 when `φ < 0`, else 30); `L` = the sum of the straight
    distances between neighbors; `k = max(1, ⌈L / 5 − 10⁻⁹⌉)`.
 4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
    first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges of fills, `"smooth":
-   false`, on the belly, back and ears), a ring counts its own points. A whole-part fill (above) counts 4. A shape's
-   drawn points are those of all its rings. Toward the part's limit a shape counts its drawn points (6 times for a
-   stroke) plus 7. On the head: a fill counts its points as written (all its rings; a whole-head fill 4) plus 15, a
-   stroke its drawn points 12 times plus 15.
-6. The head's outline is the sum of the drawn points of all its shapes (with the base cat's pattern): fills and
-   strokes alike, a whole-head fill 4.
-5. The area of a ring is half of `|Σ (c(pᵢ.u) × c(pᵢ₊₁.v) − c(pᵢ₊₁.u) × c(pᵢ.v))|`, in 1/10,000 grid units²; strokes
-   have no area.
+   false`, on the belly, back and ears), a ring is drawn with its own points. A whole-part fill (above) is drawn with
+   its 4. A shape's drawn points are those of all its rings.
+5. Points: a fill counts its points as written (all its rings; a whole-part fill 4) plus 7, a stroke its drawn points
+   6 times plus 7. On the head: plus 15, and a stroke 12 times.
+6. A part's outline is the sum, over all its shapes (with the base cat's pattern), of `k` over every segment of every
+   ring (the edges of fills on the belly, back and ears too), plus 1 for each stroke; a whole-part fill counts 4.
 
 ## Adding a look to Whisku
 

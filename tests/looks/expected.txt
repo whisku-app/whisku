@@ -99,8 +99,8 @@ ok-base-pattern-points.whiskulook ok -
 warn-base-pattern-points.whiskulook warn limit-points
 ok-base-pattern-length.whiskulook ok -
 warn-base-pattern-length.whiskulook warn limit-length
-ok-base-pattern-area.whiskulook ok -
-warn-base-pattern-area.whiskulook warn limit-area
+ok-base-pattern-length-ear.whiskulook ok -
+warn-base-pattern-length-ear.whiskulook warn limit-length
 ok-points-belly-500.whiskulook ok -
 warn-limit-points-belly.whiskulook warn limit-points
 ok-points-head-1000.whiskulook ok -
@@ -117,9 +117,18 @@ ok-points-ear-smooth-60.whiskulook ok -
 warn-limit-points-ear-smooth.whiskulook warn limit-points
 ok-points-tail-150.whiskulook ok -
 warn-limit-points-tail.whiskulook warn limit-points
-ok-points-leg-straight-split.whiskulook ok -
+ok-points-leg-corners.whiskulook ok -
 ok-points-leg-150.whiskulook ok -
 warn-limit-points-leg.whiskulook warn limit-points
+ok-length-belly-500.whiskulook ok -
+warn-limit-length-belly.whiskulook warn limit-length
+ok-length-leftEar-120.whiskulook ok -
+warn-limit-length-leftEar.whiskulook warn limit-length
+ok-length-rightArmFront-200.whiskulook ok -
+warn-limit-length-rightArmFront.whiskulook warn limit-length
+ok-length-tail-200.whiskulook ok -
+warn-limit-length-tail.whiskulook warn limit-length
+warn-limit-length-belly-comb.whiskulook warn limit-length
 ok-stroke-weight-belly-500.whiskulook ok -
 warn-limit-points-stroke-belly.whiskulook warn limit-points
 ok-stroke-weight-leg-150.whiskulook ok -
@@ -130,9 +139,7 @@ ok-stroke-weight-ear-60.whiskulook ok -
 warn-limit-points-stroke-ear.whiskulook warn limit-points
 warn-limit-points-stroke-straight-head.whiskulook warn limit-points
 ok-stroke-smooth-tail.whiskulook ok -
-ok-area-15000.whiskulook ok -
-warn-limit-area.whiskulook warn limit-area
-warn-limit-area-holes-count.whiskulook warn limit-area
+ok-stacked-fills.whiskulook ok -
 ok-holes-outside.whiskulook ok -
 warn-unknown-key.whiskulook warn unknown-key
 warn-unknown-color.whiskulook warn unknown-key
@@ -142,3 +149,4 @@ warn-unknown-part-anything.whiskulook warn unknown-part
 warn-unknown-shape-key.whiskulook warn unknown-key
 warn-stroke-holes.whiskulook warn stroke-ignores
 warn-fill-width.whiskulook warn stroke-ignores
+warn-see-through.whiskulook warn see-through

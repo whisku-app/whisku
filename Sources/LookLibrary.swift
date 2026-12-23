@@ -18,9 +18,9 @@ final class LookLibrary {
 
     private(set) var entries: [Entry] = []
     private var looks: [String: Look] = [:]
-    /// Looks over a budget (points, the head's outline, area): they load, but the cat may stutter (Settings says so).
+    /// Looks over a budget (points, outline): they load, but the cat may stutter (Settings says so).
     private var overBudget: Set<String> = []
-    static let budgetCodes: Set<String> = ["limit-points", "limit-length", "limit-area"]
+    static let budgetCodes: Set<String> = ["limit-points", "limit-length"]
     func isOverBudget(_ file: String) -> Bool { overBudget.contains(file) }
 
     /// Self-tests only: a scratch folder instead of the real one.

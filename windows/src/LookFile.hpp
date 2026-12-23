@@ -54,9 +54,11 @@ inline Kind kind(Part p) {
 }
 
 /// No limit on shapes (colors), but Windows pays per filled shape: more than this many gets a note (the speed
-/// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color. Points and area are limits.
+/// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color. Points and outline are budgets.
 inline size_t suggestedShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
 inline size_t maxDrawnPoints(Part p) { return p == Part::Head ? 1000 : kind(p) == Kind::Surface ? 500 : kind(p) == Kind::Ear ? 60 : 150; }
+/// The outline: every edge of every shape in 5-unit pieces, at most this many (fill time follows it).
+inline size_t maxLength(Part p) { return p == Part::Head ? 750 : kind(p) == Kind::Surface ? 500 : kind(p) == Kind::Ear ? 120 : 200; }
 
 /// The part's size at rest in cat units, for the whole 0-100 grid (u, v). Used to count drawn points, so it
 /// must be the same in every checker: legs and the tail run along u and across v.
@@ -118,12 +120,10 @@ struct Result {
 
 constexpr size_t MaxFileBytes = 512 * 1024;   // room for every limit even pretty-printed (a number per line)
 constexpr size_t MaxNameLength = 40;
-constexpr int64_t MaxAreaPerPart = 15000;           // grid units², 1.5 times the part's 100 x 100 grid
-constexpr size_t StrokeWeight = 6;                  // a stroke's drawn points count 6 times (strokes draw slowly)
-constexpr size_t ShapePoints = 7;                   // and each shape counts 7 more (each one costs a fill or a line)
+constexpr size_t StrokeWeight = 6;                  // a line's drawn points count 6 times (lines draw slowly), a fill only its corners;
+constexpr size_t ShapePoints = 7;                   // each shape counts 7 more (each one costs a fill or a line)
 constexpr size_t HeadStrokeWeight = 12;             // on the head (twice the room): a line's drawn points count 12 times,
-constexpr size_t HeadShapePoints = 15;              // each shape 15 more, and a fill only its corners
-constexpr size_t HeadLength = 750;                  // the head's outline: 5-unit pieces, fills and lines (fill time follows it)
+constexpr size_t HeadShapePoints = 15;              // and each shape 15 more
 constexpr double MinCoordinate = -50.0;
 constexpr double MaxCoordinate = 150.0;
 constexpr double MaxStrokeWidth = 12.0;
@@ -153,13 +153,13 @@ inline std::string number(double x) {
     return buf;
 }
 
-// MARK: - Drawn points and area (exact integers, so every checker counts the same)
+// MARK: - Drawn points and outlines (exact integers, so every checker counts the same)
 
 /// A coordinate in hundredths of a grid unit, rounded half away from zero.
 inline int64_t centi(double x) { return (int64_t)std::round(x * 100); }
 
-/// How many pieces a segment is drawn with: each at most 3 cat units long (`step`, in 1/10,000 cat units), at least 1.
-inline int64_t pieces(int64_t du, int64_t dv, RestSize size, int64_t step = 30000) {
+/// How many pieces a segment is drawn with: each at most 5 cat units long (`step`, in 1/10,000 cat units), at least 1.
+inline int64_t pieces(int64_t du, int64_t dv, RestSize size, int64_t step = 50000) {
     const int64_t a = du * size.u, b = dv * size.v;      // 1/10,000 cat units
     const int64_t d = a * a + b * b;
     int64_t k = (int64_t)std::ceil(std::sqrt((double)d) / (double)step);
@@ -223,8 +223,8 @@ inline bool wholeFill(const Shape& shape, Part part) {
 }
 
 /// Points a ring or line is drawn with. Smooth curves, every stroke, and every edge on the legs and the tail are split
-/// into pieces of at most 3 cat units, and every edge on the head into pieces of at most 5, by its length on the ball;
-/// straight edges of fills on the belly, back and ears stay one piece (a stroke costs by its length, a fill doesn't).
+/// into pieces of at most 5 cat units, and every edge on the head into pieces of at most 5 by its length on the ball;
+/// straight edges of fills on the belly, back and ears stay one piece.
 inline size_t drawnPoints(const std::vector<Point>& ring, bool closed, bool split, RestSize size, bool head = false) {
     const size_t n = ring.size();
     if (!split || n < 2) return n;
@@ -287,44 +287,25 @@ inline std::vector<std::vector<Point>> flattenShape(const Shape& shape, Part par
     return rings;
 }
 
-/// What a shape counts toward its part's point limit: its drawn points, 6 times for a stroke, and 7 more. On the head,
-/// a fill counts its corners (4 for a whole-head fill), a line its drawn points 12 times, and each shape 15 more.
+/// What a shape counts toward its part's point limit: a fill its corners (all its rings; 4 for a whole-part fill), a
+/// line its drawn points 6 times, and each shape 7 more. On the head, a line counts 12 times and each shape 15 more.
 inline size_t cost(const Shape& shape, Part part) {
-    if (part == Part::Head) {
-        if (shape.stroke) return drawnPoints(shape, part) * HeadStrokeWeight + HeadShapePoints;
-        size_t corners = shape.points.size();
-        for (const auto& h : shape.holes) corners += h.size();
-        return (wholeFill(shape, part) ? 4 : corners) + HeadShapePoints;
-    }
-    return drawnPoints(shape, part) * (shape.stroke ? StrokeWeight : 1) + ShapePoints;
+    const bool head = part == Part::Head;
+    const size_t charge = head ? HeadShapePoints : ShapePoints;
+    if (shape.stroke) return drawnPoints(shape, part) * (head ? HeadStrokeWeight : StrokeWeight) + charge;
+    size_t corners = shape.points.size();
+    for (const auto& h : shape.holes) corners += h.size();
+    return (wholeFill(shape, part) ? 4 : corners) + charge;
 }
 
-/// Twice a ring's area, in 1/10,000 grid units² (the shoelace formula; exact).
-inline int64_t doubleArea(const std::vector<Point>& ring) {
-    int64_t sum = 0;
-    for (size_t i = 0; i < ring.size(); ++i) {
-        const Point& p = ring[i];
-        const Point& q = ring[(i + 1) % ring.size()];
-        sum += centi(p.u) * centi(q.v) - centi(q.u) * centi(p.v);
-    }
-    return sum < 0 ? -sum : sum;
-}
-
-/// Twice the painted area of a part's fills: every ring counts, holes too (in 1/10,000 grid units²).
-inline int64_t doubleArea(const std::vector<Shape>& shapes) {
-    int64_t sum = 0;
-    for (const auto& s : shapes) {
-        if (s.stroke) continue;
-        sum += doubleArea(s.points);
-        for (const auto& h : s.holes) sum += doubleArea(h);
-    }
-    return sum;
-}
-
-/// An area for messages, with one decimal: twice-area in 1/10,000 units -> "512.3".
-inline std::string areaText(int64_t doubled) {
-    const int64_t tenths = (doubled + 1000) / 2000;
-    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
+/// What a shape adds to its part's outline: every edge in 5-unit pieces (on the head, by its length on the ball), fills
+/// and lines alike, at least 1 per edge, a line 1 more for its end; a whole-part fill counts 4.
+inline size_t length(const Shape& shape, Part part) {
+    if (wholeFill(shape, part)) return 4;
+    const bool head = part == Part::Head;
+    size_t n = drawnPoints(shape.points, !shape.stroke, true, restSize(part), head);
+    for (const auto& h : shape.holes) n += drawnPoints(h, true, true, restSize(part), head);
+    return n;
 }
 
 /// The base cat's own paint on a part: the built-in Shorthair's or Orange & white's (builtinLook), else none.
@@ -829,25 +810,19 @@ public:
                     if (drawn + baseDrawn > maxDrawnPoints(part)) {
                         const std::string withBase = baseDrawn > 0 ? ", " + std::to_string(baseDrawn) + " of them the base cat's own pattern" : "";
                         warning("limit-points", path, "counts " + std::to_string(drawn + baseDrawn) + " points" + withBase + " (more than " + std::to_string(maxDrawnPoints(part))
-                            + ", so the cat may stutter when it moves; " + (part == Part::Head
-                               ? "on the head a fill counts its corners, a line a point per 5 cat units 12 times, and each shape counts 15 more)"
-                               : "smooth curves, strokes, and every edge on the legs and the tail take a point per 3 cat units, a stroke's points count 6 times, and each shape counts 7 more)"));
+                            + ", so the cat may stutter when it moves; a fill counts its corners, " + (part == Part::Head
+                               ? "a line a point per 5 cat units 12 times, and each shape counts 15 more)"
+                               : "a line a point per 5 cat units 6 times, and each shape counts 7 more)"));
                     }
-                    if (part == Part::Head) {
-                        size_t length = 0, baseLength = 0;
-                        for (const auto& sh : shapes) length += drawnPoints(sh, part);
-                        for (const auto& sh : underneath) baseLength += drawnPoints(sh, part);
-                        if (length + baseLength > HeadLength) {
-                            const std::string withBase = baseLength > 0 ? ", " + std::to_string(baseLength) + " of them the base cat's own pattern" : "";
-                            warning("limit-length", path, "has an outline " + std::to_string(length + baseLength) + " pieces long" + withBase + " (more than "
-                                + std::to_string(HeadLength) + ", so the cat may stutter when it moves; every edge counts a piece per 5 cat units of its length on the head ball, at least 1)");
-                        }
-                    }
-                    const int64_t baseArea = doubleArea(underneath), area = doubleArea(shapes) + baseArea;
-                    if (area > MaxAreaPerPart * 2 * 10000) {
-                        const std::string withBase = baseArea > 0 ? ", " + areaText(baseArea) + " of it the base cat's own pattern" : "";
-                        warning("limit-area", path, "paints an area of " + areaText(area) + withBase + " (more than " + std::to_string(MaxAreaPerPart)
-                            + ", so the cat may stutter when it moves; 1.5 times the part's grid; holes count too)");
+                    size_t total = 0, baseLength = 0;
+                    for (const auto& sh : shapes) total += length(sh, part);
+                    for (const auto& sh : underneath) baseLength += length(sh, part);
+                    total += baseLength;
+                    if (total > maxLength(part)) {
+                        const std::string withBase = baseLength > 0 ? ", " + std::to_string(baseLength) + " of them the base cat's own pattern" : "";
+                        warning("limit-length", path, "has an outline " + std::to_string(total) + " pieces long" + withBase + " (more than "
+                            + std::to_string(maxLength(part)) + ", so the cat may stutter when it moves; every edge counts a piece per 5 cat units of its length"
+                            + (part == Part::Head ? " on the head ball" : "") + ", at least 1)");
                     }
                     if (!list.items.empty() && !shownToday((Part)found)) {
                         note("hidden-part", path, "no pose shows this part yet; it's kept for later poses");
@@ -928,6 +903,14 @@ private:
         } else if (const Value* colorValue = fillValue ? fillValue : strokeValue) {
             col = color(*colorValue, path + (isStroke ? ".stroke" : ".fill"));
             if (!col) ok = false;
+            // Paint is solid: a see-through color is drawn without its see-through part.
+            else if (col->a != 255) {
+                col->a = 255;
+                char solid[8];
+                snprintf(solid, sizeof solid, "#%02X%02X%02X", (unsigned)col->r, (unsigned)col->g, (unsigned)col->b);
+                warning("see-through", path + (isStroke ? ".stroke" : ".fill"), "\"" + shown(colorValue->str) + "\" is see-through: "
+                    + "paint is drawn solid, as \"" + solid + "\"");
+            }
         } else {
             error("shape-kind", path, "needs \"fill\" (a filled shape) or \"stroke\" (a line)");
             ok = false;
@@ -1094,19 +1077,15 @@ inline std::string checkReport(const Result& r, int& exitCode) {
             size_t drawn = 0, baseDrawn = 0;
             for (const auto& s : it->second) drawn += cost(s, (Part)p);
             for (const auto& s : underneath) baseDrawn += cost(s, (Part)p);
-            const int64_t baseArea = doubleArea(underneath);
+            size_t total = 0, baseLength = 0;
+            for (const auto& s : underneath) baseLength += length(s, (Part)p);
+            for (const auto& s : it->second) total += length(s, (Part)p);
+            total += baseLength;
             const std::string withBase = underneath.empty() ? ""
-                : " (the base cat's own pattern: " + std::to_string(baseDrawn) + " points, area " + areaText(baseArea) + ")";
-            std::string outline;
-            if ((Part)p == Part::Head) {
-                size_t length = 0;
-                for (const auto& s : underneath) length += drawnPoints(s, (Part)p);
-                for (const auto& s : it->second) length += drawnPoints(s, (Part)p);
-                outline = "outline " + std::to_string(length) + " of " + std::to_string(HeadLength) + ", ";
-            }
+                : " (the base cat's own pattern: " + std::to_string(baseDrawn) + " points, outline " + std::to_string(baseLength) + ")";
             out += std::string("  ") + partName((Part)p) + ": " + std::to_string(it->second.size())
                 + (it->second.size() == 1 ? " shape, " : " shapes, ") + std::to_string(drawn + baseDrawn) + " of " + std::to_string(maxDrawnPoints((Part)p)) + " points, "
-                + outline + "area " + areaText(doubleArea(it->second) + baseArea) + " of " + std::to_string(MaxAreaPerPart) + withBase + "\n";
+                + "outline " + std::to_string(total) + " of " + std::to_string(maxLength((Part)p)) + withBase + "\n";
         }
         exitCode = 0;
         return out + problemLines(r.problems);

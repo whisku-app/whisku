@@ -2,13 +2,16 @@
 """Writes the worst-case looks the speed benchmark wears (bench.yml: `Whisku.exe --bench-render --look <file>`):
 every visible part at its limits, after the architecture agent's make-worst-looks.py. Run it after changing a limit:
     python3 tests/looks-bench/make-bench-looks.py
-- max-fill-black:  every part's shapes, points and area, all inside the grid (legs and tail need no clip)
+- max-fill-black:  every part's shapes, points and outline, all inside the grid (legs and tail need no clip): wavy
+  fills, as many corners and as long an outline as both budgets allow
 - max-clip-black:  the same, reaching past the grid, so legs and tail are clipped
-- max-stroke-black: every part's points spent on width-12 strokes (strokes count in 3-unit pieces 6 times; on the head
-  5-unit pieces 12 times)
-- the head (since 2026-12-22): a fill counts its corners + 15, a line its drawn points 12 times + 15, at most 1,000, and
-  its outline (every edge in 5-unit pieces) at most 750 (LookCheck.headLength); its fills here have wavy edges, as many
-  corners and as long an outline as both budgets allow
+- max-stroke-black: every part's points spent on width-12 strokes (a line's drawn points, in 5-unit pieces, count 6
+  times; on the head 12 times)
+- the rules (since 2026-12-23): a fill counts its corners + 7 (on the head + 15), a line its drawn points 6 times + 7
+  (12 times + 15); every part's outline (every edge in 5-unit pieces) has a budget (LookPart.maxLength); paint is solid
+  and how much a part paints doesn't count
+- stack-all-black: solid whole fills stacked on every part, as many as the points allow (no area budget any more)
+- comb-all-black: a comb on every part, its outline as long as the part's budget allows
 - tabby-bar: an empty look on the Shorthair, so "now - before" is what the silver tabby itself costs
 - many-*: as many tiny shapes as the points allow (no shape cap); *-alpha: see-through, a layer per head line
 - head-comb-black: one head fill shaped like a comb (120 thin teeth), its outline as long as HEAD_PIECES allows: a
@@ -21,9 +24,10 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # Sources/LookFile.swift LookPart.suggestedShapes
 POINTS = {"surface": 500, "ear": 60, "bending": 150}   # LookPart.maxDrawnPoints
+LENGTHS = {"surface": 500, "ear": 120, "bending": 200}  # LookPart.maxLength (5-unit pieces)
 CHARGE = 7   # each shape counts this many more (LookCheck.shapePoints)
 HEAD_POINTS, HEAD_CHARGE, HEAD_WEIGHT = 1000, 15, 12   # LookCheck: head maxDrawnPoints, headShapePoints, headStrokeWeight
-HEAD_PIECES = 750    # the head's outline budget, in 5-unit pieces: LookCheck.headLength
+HEAD_PIECES = 750    # the head's outline budget, in 5-unit pieces: LookPart.head.maxLength
 SIZE = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}
 LEGS = ["leftArmFront", "leftArmBack", "rightArmFront", "rightArmBack", "leftHindFront", "leftHindBack",
@@ -49,9 +53,13 @@ def weight(part):
     return HEAD_WEIGHT if part == "head" else 6
 
 
-def fill_cost(ring, part):
-    """What a fill's ring counts (without the shape's charge): on the head its corners, elsewhere its drawn points."""
-    return len(ring) if part == "head" else drawn(ring, True, cuts(part), part)
+def max_length(part):
+    return HEAD_PIECES if part == "head" else LENGTHS[kind(part)]
+
+
+def outline(ring, closed, part):
+    """What a ring adds to its part's outline: every edge in 5-unit pieces."""
+    return drawn(ring, closed, True, part)
 
 
 def cuts(part):
@@ -71,7 +79,7 @@ def centi(x):
     return int(r) * (1 if x >= 0 else -1)
 
 
-def pieces(du, dv, s, step=30000):
+def pieces(du, dv, s, step=50000):
     k = 1
     while (step * k) ** 2 < (du * s[0]) ** 2 + (dv * s[1]) ** 2:
         k += 1
@@ -139,7 +147,7 @@ def fills(part, past_grid):
     k = kind(part)
     count, budget = SHAPES[k], limit(part)
     if k == "surface":
-        r = math.sqrt(14900 / count / math.pi)                    # about 14,900 painted of 15,000
+        r = math.sqrt(14900 / count / math.pi)                    # big patches, side by side
         centers = [(25, 25), (50, 25), (75, 25), (25, 75), (50, 75), (75, 75)][:count]
         rx = ry = r
     elif k == "ear":
@@ -153,32 +161,24 @@ def fills(part, past_grid):
         else:
             centers = [(umax * (i + 0.5) / count, 50) for i in range(count)]
             rx, ry = umax / count / 2 - 0.5, 49
-    out, left = [], budget
-    if part == "head":
-        length_left = HEAD_PIECES
-        for i, (cx, cy) in enumerate(centers):
-            # As many corners as the points allow, fewer until its share of the outline budget fits.
-            n, share = left // (count - i) - HEAD_CHARGE, length_left // (count - i)
-            ring = wavy(cx, cy, rx, n)
-            while n > 3 and drawn(ring, True, True, "head") > share:
-                n -= 1 if n < 40 else max(1, n // 25)
-                ring = wavy(cx, cy, rx, n)
-            left -= len(ring) + HEAD_CHARGE
-            length_left -= drawn(ring, True, True, "head")
-            out.append({"fill": COLORS[i], "smooth": False, "points": ring})
-        return out
+    def ring_for(cx, cy, n):   # a wavy ring, stretched to rx × ry
+        return [[u, round(cy + (v - cy) * ry / rx, 2)] for u, v in wavy(cx, cy, rx, n)]
+    out, left, length_left = [], budget, max_length(part)
     for i, (cx, cy) in enumerate(centers):
-        ring, sx, sy = None, rx, ry
-        while ring is None:   # where every edge is cut (the head too), a shape must be small enough for its share
-            ring = fit(part, cx, cy, sx, sy, left // (count - i) - CHARGE)
-            sx, sy = sx * 0.95, sy * 0.95
-        left -= drawn(ring, True, cuts(part), part) + CHARGE
+        # As many corners as the points allow, fewer until its share of the outline budget fits.
+        n, share = left // (count - i) - charge(part), length_left // (count - i)
+        ring = ring_for(cx, cy, n)
+        while n > 3 and outline(ring, True, part) > share:
+            n -= 1 if n < 40 else max(1, n // 25)
+            ring = ring_for(cx, cy, n)
+        left -= len(ring) + charge(part)
+        length_left -= outline(ring, True, part)
         out.append({"fill": COLORS[i], "smooth": False, "points": ring})
     return out
 
 
 def strokes(part):
-    """Width-12 straight strokes spending the part's points (each drawn point counts 6 times)."""
+    """Width-12 straight strokes spending the part's points (each drawn point counts 6 times; within the outline)."""
     k = kind(part)
     count = SHAPES[k]
     out, left = [], limit(part)
@@ -199,13 +199,14 @@ def strokes(part):
 
 
 def paw_bands():
-    """Six bands over the bottom of the belly (v 75–100), 50 points each: every one reaches both tucked hind paws, so
-    each is drawn a second time on the toes (the paws' worst case)."""
+    """Bands over the bottom of the belly (v 75–100), 50 points each, as many as the outline allows: every one reaches
+    both tucked hind paws, so each is drawn a second time on the toes (the paws' worst case)."""
     ring = []
     for i in range(50):           # around the band's 250-unit outline in steps of 5
         d = i * 5.0
         ring.append([d, 75.0] if d < 100 else [100.0, d - 25] if d < 125 else [225 - d, 100.0] if d < 225 else [0.0, 325 - d])
-    return [{"fill": COLORS[i], "smooth": False, "points": ring} for i in range(SHAPES["surface"])]
+    count = min(SHAPES["surface"], LENGTHS["surface"] // outline(ring, True, "belly"))   # as many as the outline allows
+    return [{"fill": COLORS[i], "smooth": False, "points": ring} for i in range(count)]
 
 
 def belly_spikes():
@@ -248,6 +249,36 @@ def head_comb(teeth=120):
     return [{"fill": COLORS[1], "smooth": False, "points": best}]
 
 
+def stack_all():
+    """Solid whole fills on top of each other on every part, as many as the points allow (the outline too)."""
+    parts = {}
+    for part in ALL:
+        big = [[0, 0], [100, 0], [100, 100], [0, 100]] if cuts(part) else [[-25, -25], [125, -25], [125, 125], [-25, 125]]
+        n = limit(part) // (4 + charge(part))
+        while n > 1 and n * outline(big, True, part) > max_length(part) and not cuts(part):
+            n -= 1
+        parts[part] = [{"fill": COLORS[i % 6], "smooth": False, "points": big} for i in range(n)]
+    return parts
+
+
+def comb_all():
+    """A comb on every part: a bar with thin teeth, as many as its outline budget allows (few corners)."""
+    def comb(teeth):
+        w = 92 / (2 * teeth)
+        pts = []
+        for i in range(teeth):
+            a = 4 + 2 * i * w
+            pts += [[round(a, 2), 96], [round(a, 2), 4], [round(a + w, 2), 4], [round(a + w, 2), 92]]
+        return pts + [[96, 92], [96, 96]]
+    parts = {}
+    for part in ALL:
+        teeth = 1
+        while outline(comb(teeth + 1), True, part) <= max_length(part) and len(comb(teeth + 1)) + charge(part) <= limit(part):
+            teeth += 1
+        parts[part] = [{"fill": COLORS[1], "smooth": False, "points": comb(teeth)}]
+    return parts
+
+
 def write(name, look):
     with open(os.path.join(HERE, name), "w") as fh:
         json.dump(look, fh, separators=(",", ":"))
@@ -265,6 +296,8 @@ write("paw-worst-black.whiskulook", make("Paw worst", {**{p: fills(p, False) for
 write("tabby-bar.whiskulook", {"whiskuLook": 1, "name": "Tabby bar", "base": "shorthair",
                                "_note": "An empty look on the Shorthair: its now minus before (before = the black cat) "
                                         "is what the silver tabby itself costs, the bar every look must stay near."})
+write("stack-all-black.whiskulook", make("Stacked fills", stack_all()))
+write("comb-all-black.whiskulook", make("Combs", comb_all()))
 print("bench looks written")
 write("belly-spikes-black.whiskulook", belly_spikes())
 # The outline (bodyOutline): the editor's Blank start with no paint, and the heaviest looks with an outline on.

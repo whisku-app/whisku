@@ -74,8 +74,15 @@ def n(v):
 # ---- The built-in looks (since step 2): the Shorthair and the Orange & white as looks, fur + paint ----
 # Body artwork goes onto the belly grid exactly (belly u, v = body units); face artwork is laid on the head ball (a point
 # at rest, inverted); lines become thin filled shapes (cheaper than strokes); the coats' leg, ear and tail colors become
-# paint. The files fit the normal look limits (docs/look-format.md).
-def hexa(rgb, a=1.0): return "#%06X" % rgb + ("" if a >= 1 else "%02X" % round(a * 255))
+# paint. The files fit the normal look limits (docs/look-format.md). Paint is solid: the artwork's see-through marks
+# become the solid color they make over the one color under them (the same pixels, edges too).
+def hexa(rgb): return "#%06X" % rgb
+def solid(rgb, a, under=None):
+    if a >= 1: return hexa(rgb)
+    assert under is not None, "a see-through mark needs the color under it"
+    A = round(a * 255) / 255   # as the artwork's alpha was stored
+    ch = lambda s: round(((rgb >> s) & 255) * A + ((under >> s) & 255) * (1 - A))
+    return "#%02X%02X%02X" % (ch(16), ch(8), ch(0))
 def belly_uv(x, y): return [round((x + 52) / 1.04, 2), round((y + 62) / 0.76, 2)]
 def head_uv(x, y):
     r = 40 if y < 0 else 30
@@ -105,13 +112,13 @@ def clip_y(ring, ymax):
             t = (ymax - a[1]) / (b[1] - a[1]); out.append((a[0] + (b[0] - a[0]) * t, ymax))
         if b[1] <= ymax: out.append(b)
     return out
-def fills(marks, to_uv, step=3.0):
-    return [{"fill": hexa(rgb, a), "points": [to_uv(x, y) for x, y in thin(thick(pts, w) if w else pts, step)]} for head, w, rgb, a, pts in marks]
-def quads(strokes):   # a nearly straight line as a thin quad
+def fills(marks, to_uv, step=3.0, under=None):
+    return [{"fill": solid(rgb, a, under), "points": [to_uv(x, y) for x, y in thin(thick(pts, w) if w else pts, step)]} for head, w, rgb, a, pts in marks]
+def quads(strokes, under=None):   # a nearly straight line as a thin quad
     out = []
     for head, w, rgb, a, pts in strokes:
         ring = thick([pts[0], pts[len(pts) // 2], pts[-1]], w)
-        out.append({"fill": hexa(rgb, a), "points": [head_uv(x, y) for x, y in ring]})
+        out.append({"fill": solid(rgb, a, under), "points": [head_uv(x, y) for x, y in ring]})
     return out
 def bib_on_ball(ring, chin=29.5, spacing=4.5):
     """The Orange & white's white bib on the head ball. Below the chin every point of the map is one point (the ball's
@@ -195,10 +202,11 @@ def builtin_looks():
     m = artwork(True)
     body = [x for x in m if not x[0]]
     face = [x for x in m if x[0] and x[2] != SILVER]   # the gray face plate is the fur itself
-    parts = {"head": islands(fills(face, head_uv)),
+    # (the marks lie on the silver fur: the side stripes' ends reach a little onto the white chest)
+    parts = {"head": islands(fills(face, head_uv, under=SILVER)),
              # the white chest, the side stripes, and the white tucked hind paws
-             "belly": islands(fills(body, belly_uv)) + [rect(14, 80, 36, 104, MILK), rect(64, 80, 86, 104, MILK)],
-             "tail": [{**rect(48, -10, 53, 110, 0x55595A), "fill": hexa(0x55595A, .5), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
+             "belly": islands(fills(body, belly_uv, under=SILVER)) + [rect(14, 80, 36, 104, MILK), rect(64, 80, 86, 104, MILK)],
+             "tail": [{**rect(48, -10, 53, 110, 0x55595A), "fill": solid(0x55595A, .5, SILVER), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
     parts.update({p: [rect(SOCK, -15, 115, 115, MILK)] for p in ARMS}); parts.update({p: [rect(HIND_SOCK, -15, 115, 115, MILK)] for p in HINDS})
     looks["shorthair"] = {"whiskuLook": 1, "name": "American Shorthair", "base": "black", "colors": {"fur": hexa(SILVER), **COLORS}, "parts": parts}
     m = artwork(False)
@@ -207,7 +215,7 @@ def builtin_looks():
     bib = [x for x in m if x[0] is True and x[2] == MILK][0]
     # Every white part is fur (the user, 12-20): the face's white blaze, down past the chin, is left out of the orange.
     blaze = bib_on_ball(bib[4], spacing=2.5)
-    stripes = islands(fills([x for x in face if not x[1]], head_uv) + quads([x for x in face if x[1]]))
+    stripes = islands(fills([x for x in face if not x[1]], head_uv, under=GINGER) + quads([x for x in face if x[1]], under=GINGER))
     for sh in stripes:
         sh["points"] = cut_out(sh["points"], blaze)
         if "holes" in sh: sh["holes"] = [cut_out(r, blaze) for r in sh["holes"]]
@@ -215,7 +223,7 @@ def builtin_looks():
              # orange over the head but the blaze (straight edges, close together), then the face stripes
              "head": [{"fill": hexa(GINGER), "smooth": False, "points": blaze_notch(blaze)}] + stripes,
              "leftEar": [rect(-5, -5, 105, 115, GINGER)], "rightEar": [rect(-5, -5, 105, 115, GINGER)],
-             "tail": [rect(-2, -10, 102, 110, GINGER), {**rect(48, -10, 53, 110, 0), "fill": hexa(0xA57543, .5), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
+             "tail": [rect(-2, -10, 102, 110, GINGER), {**rect(48, -10, 53, 110, 0), "fill": solid(0xA57543, .5, GINGER), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
     parts.update({p: [rect(-5, -15, SOCK, 115, GINGER)] for p in ARMS}); parts.update({p: [rect(-5, -15, HIND_SOCK, 115, GINGER)] for p in HINDS})
     looks["orangeWhite"] = {"whiskuLook": 1, "name": "Orange & white", "base": "black", "colors": {"fur": hexa(MILK), **COLORS}, "parts": parts}
     return looks

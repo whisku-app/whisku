@@ -1680,7 +1680,7 @@ constexpr size_t MaxListed = 200;   // a folder with thousands of files can't sl
 
 inline std::vector<Entry>& entries() { static std::vector<Entry> e; return e; }
 inline std::map<std::wstring, look::Look>& loaded() { static std::map<std::wstring, look::Look> m; return m; }
-/// Looks over a budget (points, the head's outline, area): they load, but the cat may stutter (Settings says so).
+/// Looks over a budget (points, outline): they load, but the cat may stutter (Settings says so).
 inline std::set<std::wstring>& overBudget() { static std::set<std::wstring> s; return s; }
 inline bool isOverBudget(const std::wstring& file) { return overBudget().count(file) > 0; }
 
@@ -1748,7 +1748,7 @@ inline void reload() {
         entries().push_back({ name, r.look->name });
         loaded().emplace(name, *r.look);
         for (const auto& p : r.problems) {
-            if (p.level == look::Problem::Warning && (p.code == "limit-points" || p.code == "limit-length" || p.code == "limit-area")) {
+            if (p.level == look::Problem::Warning && (p.code == "limit-points" || p.code == "limit-length")) {
                 overBudget().insert(name);
                 break;
             }

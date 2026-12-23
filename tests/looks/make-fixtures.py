@@ -19,12 +19,14 @@ cases = []   # (file name, kind, codes, bytes)
 REST = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}          # every other part (legs): (60, 16)
 SURFACE, EAR = {"head", "belly", "back"}, {"leftEar", "rightEar"}
-# Drawn points per part (docs/look-format.md "Limits"): head, belly and back; ears; legs and the tail.
+# Points per part (docs/look-format.md "Budgets"): head, belly and back; ears; legs and the tail. A fill counts its
+# corners, a line its drawn points 6 times (on the head 12), and each shape 7 more (on the head 15).
 SURFACE_MAX, EAR_MAX, BENDING_MAX = 500, 60, 150
-HEAD_MAX = 1000    # the head: a fill counts its corners, a line its drawn points 12 times, each shape 15 more
-HEAD_LENGTH = 750  # and its outline: every edge in 5-unit pieces (drawn points), fills and lines
+HEAD_MAX = 1000
 SHAPE_POINTS = 7   # each shape counts this many more (each one costs a fill or a line)
 HEAD_SHAPE_POINTS, HEAD_STROKE_WEIGHT = 15, 12
+# The outline per part: every edge of every shape in 5-unit pieces (on the head, by its length on the head ball).
+HEAD_LENGTH, SURFACE_LENGTH, EAR_LENGTH, BENDING_LENGTH = 750, 500, 120, 200
 
 
 def rest(part):
@@ -39,7 +41,7 @@ def centi(x):
     return int(r) * (1 if x >= 0 else -1)
 
 
-def pieces(du, dv, size, step=30000):
+def pieces(du, dv, size, step=50000):
     d = (du * size[0]) ** 2 + (dv * size[1]) ** 2
     k = 1
     while (step * k) ** 2 < d:
@@ -101,26 +103,32 @@ def drawn(shape, part):
             + sum(ring_points(h, True, split, rest(part), head) for h in shape.get("holes", [])))
 
 
-STROKE_WEIGHT = 6   # a stroke's drawn points count 6 times toward the part's limit
+STROKE_WEIGHT = 6   # a line's drawn points count 6 times toward the part's points
 
 
 def cost(shape, part):
-    if part == "head":
-        if "stroke" in shape:
-            return drawn(shape, part) * HEAD_STROKE_WEIGHT + HEAD_SHAPE_POINTS
-        corners = 4 if whole_fill(shape, part) else len(shape["points"]) + sum(len(h) for h in shape.get("holes", []))
-        return corners + HEAD_SHAPE_POINTS
-    return drawn(shape, part) * (STROKE_WEIGHT if "stroke" in shape else 1) + SHAPE_POINTS
+    charge = HEAD_SHAPE_POINTS if part == "head" else SHAPE_POINTS
+    if "stroke" in shape:
+        return drawn(shape, part) * (HEAD_STROKE_WEIGHT if part == "head" else STROKE_WEIGHT) + charge
+    corners = 4 if whole_fill(shape, part) else len(shape["points"]) + sum(len(h) for h in shape.get("holes", []))
+    return corners + charge
 
 
-def double_area(ring):
-    n = len(ring)
-    return abs(sum(centi(ring[i][0]) * centi(ring[(i + 1) % n][1]) - centi(ring[(i + 1) % n][0]) * centi(ring[i][1])
-                   for i in range(n)))
+def length(shape, part):
+    # Every edge in 5-unit pieces, fills and lines (a line 1 more for its end); a whole-part fill counts 4.
+    if whole_fill(shape, part):
+        return 4
+    fill, head = "fill" in shape, part == "head"
+    return (ring_points(shape["points"], fill, True, rest(part), head)
+            + sum(ring_points(h, True, True, rest(part), head) for h in shape.get("holes", [])))
 
 
-def part_area2(shapes):
-    return sum(double_area(s["points"]) + sum(double_area(h) for h in s.get("holes", [])) for s in shapes if "fill" in s)
+def max_length(part):
+    return HEAD_LENGTH if part == "head" else SURFACE_LENGTH if part in SURFACE else EAR_LENGTH if part in EAR else BENDING_LENGTH
+
+
+def part_length(shapes, part):
+    return sum(length(x, part) for x in shapes)
 
 
 def add(name, kind, codes, content):
@@ -214,7 +222,7 @@ add("ok-everything.whiskulook", "ok", "-", js({
     "base": "orangeWhite",
     "colors": {"fur": "#aabbcc", "nose": "#AABBCC80", "mouth": "#000000", "whiskers": "#FFFFFF",
                "outline": "#123456", "bodyOutline": "#65432180", "pads": "#FFC0CB", "eyes": "#33AA33", "_note": "ignored"},
-    "parts": {p: [{"fill": "#80808080", "points": [[150, 150], [140, 150], [150, 140]], "smooth": False, "_why": "test"},
+    "parts": {p: [{"fill": "#808080", "points": [[150, 150], [140, 150], [150, 140]], "smooth": False, "_why": "test"},
                   {"stroke": "#000000", "width": 12, "points": [[-50, -50], [-48, -48]], "smooth": True}]
               for p in parts_all},
     "shape": {"earSize": 1.2, "anything": ["is", "ignored"]},
@@ -258,36 +266,14 @@ def comb(teeth, u0=4, u1=96, v0=8, v1=92):
     return {"fill": "#000000", "smooth": False, "points": pts}
 
 
-def bending_fills(part, target, max_shapes=6):
-    """Straight fills drawn with exactly `target` points where every edge is cut (legs, the tail, the head). On the head
-    they stay inside the map (edges past it count almost nothing: they're measured on the head ball): a comb with as
-    many teeth as fit, then strips; on legs and the tail, thin strips (their area stays under the limit)."""
-    head = part == "head"
-    u0, u1 = (0, 100) if head else (-50, 150)
-    h = 20 if head else 10
-    shapes, left, v = [], target, (10 if head else -40)
-    if head:
-        teeth = 0
-        while cost(comb(teeth + 1), part) <= target - 60:
-            teeth += 1
-        if teeth:
-            shapes.append(comb(teeth))
-            left -= cost(shapes[-1], part)
-    while left - cost(rect(u0, u1, v, v + h), part) >= (12 if head else 1) and v + h <= (100 if head else 150):
-        shapes.append(rect(u0, u1, v, v + h))
-        left -= cost(shapes[-1], part)
-        v += h + 5
-    for extra in ([], [TINY_TRI], [TINY_QUAD], [TINY_PENTA]):
-        need = left - sum(cost(x, part) for x in extra)
-        if need == 0:
-            return shapes + extra
-        for c in range(1, 20001):
-            r = rect(u0, u0 + c / 100, v, v + h)
-            if cost(r, part) == need:
-                out = shapes + [r] + extra
-                assert len(out) <= max_shapes, (part, target, len(out))
-                return out
-    raise ValueError((part, target))
+def corner_fills(part, target, k=2):
+    """k small round fills counting exactly `target` points (corners + 7 each) with a short outline: their edges are
+    under 5 units, so each edge is 1 piece."""
+    corners = target - k * SHAPE_POINTS
+    sizes = [corners // k + (1 if i < corners % k else 0) for i in range(k)]
+    shapes = [poly(n, 20 + 30 * i, 50, 3) for i, n in enumerate(sizes)]
+    assert sum(cost(x, part) for x in shapes) == target and part_length(shapes, part) <= max_length(part), (part, target)
+    return shapes
 
 
 def head_fills(target):
@@ -305,7 +291,7 @@ def head_fills(target):
 
 
 def head_length(shapes):
-    return sum(drawn(x, "head") for x in shapes)
+    return part_length(shapes, "head")
 
 
 def head_points_fills(target, base_length=0):
@@ -323,21 +309,27 @@ def head_points_fills(target, base_length=0):
     raise ValueError(target)
 
 
-def head_length_fills(target):
-    """Fills on the head whose outline is exactly `target` pieces long (well within the points): a comb, then a strip
-    across the middle of the face whose width makes up the rest (and a tiny shape when that's odd)."""
+def length_fills(part, target):
+    """Fills whose outline is exactly `target` pieces long (within the part's points): a comb, then a strip across the
+    middle whose width makes up the rest (and a tiny shape when that's odd)."""
     teeth = 0
-    while head_length([comb(teeth + 1)]) <= target - 5:
+    while part_length([comb(teeth + 1)], part) <= target - 5:
         teeth += 1
-    strips = [(c, head_length([rect(2, 2 + c / 100, 50, 53)])) for c in range(25, 9701, 25)]
+    strips = [(c, part_length([rect(2, 2 + c / 100, 50, 53)], part)) for c in range(25, 9701, 25)]
     for t in range(teeth, max(-1, teeth - 4), -1):
         base = [comb(t)] if t else []
         for extra in ([], [TINY_TRI], [TINY_QUAD], [TINY_PENTA]):
-            need = target - head_length(base) - head_length(extra)
+            need = target - part_length(base, part) - part_length(extra, part)
             for c, got in strips:
                 if got == need:
-                    return base + [rect(2, 2 + c / 100, 50, 53)] + extra
-    raise ValueError(target)
+                    out = base + [rect(2, 2 + c / 100, 50, 53)] + extra
+                    assert sum(cost(x, part) for x in out) <= limit(part), (part, target)
+                    return out
+    raise ValueError((part, target))
+
+
+def head_length_fills(target):
+    return length_fills("head", target)
 
 
 def stroke_drawn(part, d, v=50):
@@ -360,9 +352,13 @@ def stroke_drawn(part, d, v=50):
 
 
 def smooth_shapes(part, target):
-    """A smooth 12-point blob plus a straight fill (not cut on surfaces and ears): exactly `target` points."""
-    blob = poly(12, 50, 50, 20 if part in SURFACE else 6, smooth=True)
-    return [blob, poly(target - cost(blob, part) - SHAPE_POINTS, 30, 30, 5)]
+    """A smooth 12-point blob (it counts its 12 corners, like any fill) plus a small fill: exactly `target` points."""
+    blob = poly(12, 50, 50, 8 if part in SURFACE else 6, smooth=True)
+    return [blob, poly(target - cost(blob, part) - SHAPE_POINTS, 30, 30, 3)]
+
+
+def limit(part):
+    return HEAD_MAX if part == "head" else SURFACE_MAX if part in SURFACE else EAR_MAX if part in EAR else BENDING_MAX
 
 
 def check_part(part, shapes, points):
@@ -370,19 +366,18 @@ def check_part(part, shapes, points):
     assert got == points, (part, got, points)
 
 
-AREA2_LIMIT = 15000 * 2 * 10000
+def check_length(part, shapes, pieces_long):
+    got = part_length(shapes, part)
+    assert got == pieces_long, (part, got, pieces_long)
 
 
 def at_limits():
     head = head_points_fills(HEAD_MAX)
     check_part("head", head, HEAD_MAX)
-    assert head_length(head) <= HEAD_LENGTH
     ear = [poly(13, r=8), poly(13, r=5), poly(13, r=3)]   # 3 × (13 + 7)
     check_part("leftEar", ear, EAR_MAX)
-    tail = bending_fills("tail", BENDING_MAX)
-    check_part("tail", tail, BENDING_MAX)
-    leg = bending_fills("leftArmFront", BENDING_MAX)
-    check_part("leftArmFront", leg, BENDING_MAX)
+    tail = corner_fills("tail", BENDING_MAX)
+    leg = corner_fills("leftArmFront", BENDING_MAX)
     striped = [stroke_drawn("rightArmBack", 22), TINY_QUAD]   # 132 + 7 + 4 + 7
     check_part("rightArmBack", striped, BENDING_MAX)
     belly = smooth_shapes("belly", SURFACE_MAX)
@@ -390,7 +385,7 @@ def at_limits():
     parts = {"head": head, "leftEar": ear, "rightEar": ear, "tail": tail, "leftArmFront": leg,
              "rightArmBack": striped, "belly": belly}
     for name, shapes in parts.items():
-        assert part_area2(shapes) <= AREA2_LIMIT, name
+        assert part_length(shapes, name) <= max_length(name), name
     return look(parts=parts)
 
 
@@ -485,22 +480,22 @@ add("bad-several.whiskulook", "bad", "color,number,width,name", js({
                        {"stroke": "#000000", "width": 20, "points": [[1, 1], [500, 1]]}]}}))
 
 
-# More shapes than suggested load, with a note (many-shapes): there's no limit on shapes, only on points and area.
+# More shapes than suggested load, with a note (many-shapes): there's no budget for shapes, only points and outline.
 add("ok-many-shapes-head.whiskulook", "ok", "-", js(head(*[FILL] * 7)))
 add("ok-many-shapes-ear.whiskulook", "ok", "-", js(look(parts={"rightEar": [FILL] * 4})))
 add("ok-many-shapes-leg.whiskulook", "ok", "-", js(look(parts={"leftHindBack": [FILL] * 4})))
-# A fill covering a whole part (the head, a leg, the tail: a 4-cornered rectangle round the 0–100 grid) counts its 4
-# points (on the head + 15, like every head shape). On a leg or the tail, a rectangle a little short of the grid is
-# counted edge by edge.
+# A fill covering a whole part (the head, a leg, the tail: a 4-cornered rectangle round the 0–100 grid) is drawn as the
+# part's own outline: its outline counts 4. A rectangle a little short of the grid has its edges counted.
 check_part("head", [rect(0, 100, 0, 100)], 4 + HEAD_SHAPE_POINTS)
 check_part("leftArmFront", [rect(-5, 105, -15, 115)], 4 + SHAPE_POINTS)
+check_length("leftArmFront", [rect(-5, 105, -15, 115)], 4)
 add("ok-whole-part.whiskulook", "ok", "-", js(look(parts={
     "head": [rect(0, 100, 0, 100), rect(10, 90, 2, 6)], "leftArmFront": [rect(-5, 105, -15, 115)], "tail": [rect(0, 100, 0, 100)]})))
-assert cost(rect(0, 99, 0, 100), "tail") > 4 + SHAPE_POINTS   # (on the head a fill counts its corners anyway)
+assert length(rect(0, 99, 0, 100), "tail") > 4 and length(rect(0, 100, 0, 90), "head") > 4
 add("ok-whole-part-not.whiskulook", "ok", "-", js(look(parts={"head": [rect(0, 100, 0, 90)], "tail": [rect(0, 99, 0, 100)]})))
 # The same corners in bow-tie order are two triangles, counted edge by edge.
 BOW_TIE = {"fill": "#000000", "smooth": False, "points": [[0, 0], [100, 100], [100, 0], [0, 100]]}
-assert cost(BOW_TIE, "leftArmFront") > 4 + SHAPE_POINTS
+assert length(BOW_TIE, "leftArmFront") > 4
 add("ok-whole-part-bowtie.whiskulook", "ok", "-", js(look(parts={"leftArmFront": [BOW_TIE]})))
 
 # A look on the Shorthair or Orange & white gets the cat's own pattern (shared/looks/) under its paint, and the two count
@@ -520,13 +515,15 @@ assert ow_length + head_length(rest_len) == HEAD_LENGTH
 add("ok-base-pattern-length.whiskulook", "ok", "-", js(look(base="orangeWhite", parts={"head": rest_len})))
 add("warn-base-pattern-length.whiskulook", "warn", "limit-length",
     js(look(base="orangeWhite", parts={"head": head_length_fills(HEAD_LENGTH + 1 - ow_length)})))
-ow_ear_area2 = part_area2(OW_PARTS["leftEar"])
-assert ow_ear_area2 + part_area2([rect(0, 40, 0, 40)]) <= AREA2_LIMIT < ow_ear_area2 + part_area2([rect(0, 40, 0, 50)])
-add("ok-base-pattern-area.whiskulook", "ok", "-", js(look(base="orangeWhite", parts={"leftEar": [rect(0, 40, 0, 40)]})))
-add("warn-base-pattern-area.whiskulook", "warn", "limit-area",
-    js(look(base="orangeWhite", parts={"leftEar": [rect(0, 40, 0, 50)]})))
+# And on the other parts: the Orange & white's ear (a rectangle past the ear's grid) counts toward the ear's outline.
+ow_ear_length = part_length(OW_PARTS["leftEar"], "leftEar")
+ear_rest = length_fills("leftEar", EAR_LENGTH - ow_ear_length)
+check_length("leftEar", ear_rest, EAR_LENGTH - ow_ear_length)
+add("ok-base-pattern-length-ear.whiskulook", "ok", "-", js(look(base="orangeWhite", parts={"leftEar": ear_rest})))
+add("warn-base-pattern-length-ear.whiskulook", "warn", "limit-length",
+    js(look(base="orangeWhite", parts={"leftEar": length_fills("leftEar", EAR_LENGTH + 1 - ow_ear_length)})))
 
-b_max = [poly(118, r=5) for _ in range(4)]   # straight edges are not cut on the belly: 4 × (118 + 7)
+b_max = [poly(118, r=5) for _ in range(4)]   # a fill counts its corners: 4 × (118 + 7)
 check_part("belly", b_max, SURFACE_MAX)
 add(f"ok-points-belly-{SURFACE_MAX}.whiskulook", "ok", "-", js(look(parts={"belly": b_max})))
 b_over = [poly(118, r=5) for _ in range(3)] + [poly(119, r=5)]
@@ -549,14 +546,22 @@ add(f"ok-points-ear-{EAR_MAX}.whiskulook", "ok", "-", js(look(parts={"rightEar":
 add("warn-limit-points-ear.whiskulook", "warn", "limit-points", js(look(parts={"rightEar": [poly(EAR_MAX + 1 - SHAPE_POINTS)]})))
 add(f"ok-points-ear-smooth-{EAR_MAX}.whiskulook", "ok", "-", js(look(parts={"leftEar": smooth_shapes("leftEar", EAR_MAX)})))
 add("warn-limit-points-ear-smooth.whiskulook", "warn", "limit-points", js(look(parts={"leftEar": smooth_shapes("leftEar", EAR_MAX + 1)})))
-add(f"ok-points-tail-{BENDING_MAX}.whiskulook", "ok", "-", js(look(parts={"tail": bending_fills("tail", BENDING_MAX)})))
-add("warn-limit-points-tail.whiskulook", "warn", "limit-points", js(look(parts={"tail": bending_fills("tail", BENDING_MAX + 1)})))
-leg_poly = poly(40, r=40, smooth=False)   # straight edges still cut on legs
-n_leg = cost(leg_poly, "rightArmFront")
-assert 40 < n_leg <= BENDING_MAX, n_leg
-add("ok-points-leg-straight-split.whiskulook", "ok", "-", js(look(parts={"rightArmFront": [leg_poly]})))
-add(f"ok-points-leg-{BENDING_MAX}.whiskulook", "ok", "-", js(look(parts={"rightArmBack": bending_fills("rightArmBack", BENDING_MAX)})))
-add("warn-limit-points-leg.whiskulook", "warn", "limit-points", js(look(parts={"rightArmBack": bending_fills("rightArmBack", BENDING_MAX + 1)})))
+add(f"ok-points-tail-{BENDING_MAX}.whiskulook", "ok", "-", js(look(parts={"tail": corner_fills("tail", BENDING_MAX)})))
+add("warn-limit-points-tail.whiskulook", "warn", "limit-points", js(look(parts={"tail": corner_fills("tail", BENDING_MAX + 1)})))
+leg_poly = poly(12, r=45, smooth=False)   # on a leg too, a fill counts its corners; its long edges count in the outline
+assert cost(leg_poly, "rightArmFront") == 12 + SHAPE_POINTS and part_length([leg_poly], "rightArmFront") > 12
+add("ok-points-leg-corners.whiskulook", "ok", "-", js(look(parts={"rightArmFront": [leg_poly]})))
+add(f"ok-points-leg-{BENDING_MAX}.whiskulook", "ok", "-", js(look(parts={"rightArmBack": corner_fills("rightArmBack", BENDING_MAX)})))
+add("warn-limit-points-leg.whiskulook", "warn", "limit-points", js(look(parts={"rightArmBack": corner_fills("rightArmBack", BENDING_MAX + 1)})))
+
+# Every part's outline: at most its budget (5-unit pieces). Long straight edges count by their length everywhere, so a
+# comb on the belly (few corners, a long outline) goes past it but loads.
+for part, budget in [("belly", SURFACE_LENGTH), ("leftEar", EAR_LENGTH), ("rightArmFront", BENDING_LENGTH), ("tail", BENDING_LENGTH)]:
+    add(f"ok-length-{part}-{budget}.whiskulook", "ok", "-", js(look(parts={part: length_fills(part, budget)})))
+    add(f"warn-limit-length-{part}.whiskulook", "warn", "limit-length", js(look(parts={part: length_fills(part, budget + 1)})))
+belly_comb = [comb(60)]
+assert sum(cost(x, "belly") for x in belly_comb) <= SURFACE_MAX < part_length(belly_comb, "belly")
+add("warn-limit-length-belly-comb.whiskulook", "warn", "limit-length", js(look(parts={"belly": belly_comb})))
 
 # strokes count 6 times
 sh = [stroke_drawn("belly", 80), poly(6, r=1)]   # 480 + 7 + 6 + 7
@@ -593,13 +598,12 @@ sh = [{"stroke": "#000000", "width": 2, "points": [[20, 20], [40, 30], [60, 20]]
 add("ok-stroke-smooth-tail.whiskulook", "ok" if cost(sh[0], "tail") <= BENDING_MAX else "bad", "-", js(look(parts={"tail": sh})))
 assert cost(sh[0], "tail") <= BENDING_MAX
 
-add("ok-area-15000.whiskulook", "ok", "-", js(head({"fill": "#000000", "smooth": False,
-                                                      "points": [[0, -25], [100, -25], [100, 125], [0, 125]]})))
-add("warn-limit-area.whiskulook", "warn", "limit-area", js(head({"fill": "#000000", "smooth": False,
-                                                                "points": [[0, -25], [100, -25], [100, 125.01], [0, 125.01]]})))
-add("warn-limit-area-holes-count.whiskulook", "warn", "limit-area", js(look(parts={"belly": [{   # belly: few points
-    "fill": "#000000", "smooth": False, "points": [[0, 0], [100, 0], [100, 100], [0, 100]],
-    "holes": [[[10, 10], [90, 10], [90, 90], [10, 90]]]}]})))   # 10000 + 6400
+# Big fills on top of each other load with no warning: paint is solid, so there's no budget for how much it covers.
+stacked = {"head": [rect(0, 100, 0, 100)] * 5, "belly": [rect(-25, 125, -25, 125)] * 3,
+           "tail": [rect(0, 100, 0, 100)] * 3}
+for part, shapes in stacked.items():
+    assert sum(cost(x, part) for x in shapes) <= limit(part) and part_length(shapes, part) <= max_length(part), part
+add("ok-stacked-fills.whiskulook", "ok", "-", js(look(parts=stacked)))
 add("ok-holes-outside.whiskulook", "ok", "-", js(head({
     "fill": "#000000", "points": [[10, 10], [30, 10], [20, 30]],
     "holes": [[[60, 60], [80, 60], [70, 80]], [[40, 40], [45, 40], [42, 45]]]})))   # islands: rings outside the first
@@ -613,6 +617,9 @@ add("warn-unknown-part-anything.whiskulook", "warn", "unknown-part", js(look(par
 add("warn-unknown-shape-key.whiskulook", "warn", "unknown-key", js(head({"fill": "#000000", "points": TRI, "colour": 1})))
 add("warn-stroke-holes.whiskulook", "warn", "stroke-ignores", js(head({"stroke": "#000000", "width": 1, "points": TRI, "holes": "x"})))
 add("warn-fill-width.whiskulook", "warn", "stroke-ignores", js(head({"fill": "#000000", "points": TRI, "width": "x"})))
+# Paint is solid: a see-through fill or line loads, drawn without its see-through part (the cat's colors may be see-through).
+add("warn-see-through.whiskulook", "warn", "see-through", js(look(colors={"outline": "#8B817199"}, parts={
+    "head": [{"fill": "#A575437A", "points": TRI}], "belly": [{"stroke": "#00000080", "width": 2, "points": [[10, 10], [60, 40]]}]})))
 
 # ---------------------------------------------------------------- write
 for f in os.listdir(HERE):

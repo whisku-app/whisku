@@ -12,7 +12,7 @@
  "parts": {
   "head": [
    {
-    "fill": "#363536DB",
+    "fill": "#4A494A",
     "points": [
      [
       35.52,
@@ -666,7 +666,7 @@
     ]
    },
    {
-    "fill": "#363536BF",
+    "fill": "#595959",
     "points": [
      [
       3.25,
@@ -901,7 +901,7 @@
   ],
   "tail": [
    {
-    "fill": "#55595A80",
+    "fill": "#8B8F8D",
     "smooth": false,
     "points": [
      [
