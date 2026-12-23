@@ -24,8 +24,8 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # Sources/LookFile.swift LookPart.suggestedShapes
-POINTS = {"surface": 500, "ear": 60, "bending": 150}   # LookPart.maxDrawnPoints
-LENGTHS = {"surface": 500, "ear": 120, "bending": 200}  # LookPart.maxLength (5-unit pieces)
+POINTS = {"surface": 500, "ear": 150, "bending": 150}   # LookPart.maxDrawnPoints
+LENGTHS = {"surface": 500, "ear": 200, "bending": 200}  # LookPart.maxLength (5-unit pieces)
 CHARGE = 7   # each shape counts this many more (LookCheck.shapePoints)
 HEAD_POINTS, HEAD_CHARGE, HEAD_WEIGHT = 1000, 15, 12   # LookCheck: head maxDrawnPoints, headShapePoints, headStrokeWeight
 HEAD_PIECES = 750    # the head's outline budget, in 5-unit pieces: LookPart.head.maxLength

@@ -75,9 +75,9 @@ enum LookPart: String, CaseIterable {
     var suggestedShapes: Int { kind == .surface ? 6 : 3 }
     /// Legs and the tail bend, and head paint wraps around the head: every edge is drawn in short pieces.
     var cutsEveryEdge: Bool { kind == .bending || self == .head }
-    var maxDrawnPoints: Int { self == .head ? 1000 : kind == .surface ? 500 : kind == .ear ? 60 : 150 }
+    var maxDrawnPoints: Int { self == .head ? 1000 : kind == .surface ? 500 : 150 }
     /// The outline: every edge of every shape in 5-unit pieces, at most this many (fill time follows it).
-    var maxLength: Int { self == .head ? 750 : kind == .surface ? 500 : kind == .ear ? 120 : 200 }
+    var maxLength: Int { self == .head ? 750 : kind == .surface ? 500 : 200 }
 
     /// The part's size at rest in cat units, for the whole 0–100 grid (u, v). Used to count drawn points, so it
     /// must be the same in every checker: legs and the tail run along u and across v.

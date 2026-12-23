@@ -56,9 +56,9 @@ inline Kind kind(Part p) {
 /// No limit on shapes (colors), but Windows pays per filled shape: more than this many gets a note (the speed
 /// checks' numbers, M1 and Windows CI). One shape may hold many spots of its color. Points and outline are budgets.
 inline size_t suggestedShapes(Part p) { return kind(p) == Kind::Surface ? 6 : 3; }
-inline size_t maxDrawnPoints(Part p) { return p == Part::Head ? 1000 : kind(p) == Kind::Surface ? 500 : kind(p) == Kind::Ear ? 60 : 150; }
+inline size_t maxDrawnPoints(Part p) { return p == Part::Head ? 1000 : kind(p) == Kind::Surface ? 500 : 150; }
 /// The outline: every edge of every shape in 5-unit pieces, at most this many (fill time follows it).
-inline size_t maxLength(Part p) { return p == Part::Head ? 750 : kind(p) == Kind::Surface ? 500 : kind(p) == Kind::Ear ? 120 : 200; }
+inline size_t maxLength(Part p) { return p == Part::Head ? 750 : kind(p) == Kind::Surface ? 500 : 200; }
 
 /// The part's size at rest in cat units, for the whole 0-100 grid (u, v). Used to count drawn points, so it
 /// must be the same in every checker: legs and the tail run along u and across v.

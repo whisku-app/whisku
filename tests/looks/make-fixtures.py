@@ -21,12 +21,12 @@ REST = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28
 SURFACE, EAR = {"head", "belly", "back"}, {"leftEar", "rightEar"}
 # Points per part (docs/look-format.md "Budgets"): head, belly and back; ears; legs and the tail. A fill counts its
 # corners, a line its drawn points 6 times (on the head 12), and each shape 7 more (on the head 15).
-SURFACE_MAX, EAR_MAX, BENDING_MAX = 500, 60, 150
+SURFACE_MAX, EAR_MAX, BENDING_MAX = 500, 150, 150
 HEAD_MAX = 1000
 SHAPE_POINTS = 7   # each shape counts this many more (each one costs a fill or a line)
 HEAD_SHAPE_POINTS, HEAD_STROKE_WEIGHT = 15, 12
 # The outline per part: every edge of every shape in 5-unit pieces (on the head, by its length on the head ball).
-HEAD_LENGTH, SURFACE_LENGTH, EAR_LENGTH, BENDING_LENGTH = 750, 500, 120, 200
+HEAD_LENGTH, SURFACE_LENGTH, EAR_LENGTH, BENDING_LENGTH = 750, 500, 200, 200
 
 
 def rest(part):
@@ -315,16 +315,21 @@ def length_fills(part, target):
     teeth = 0
     while part_length([comb(teeth + 1)], part) <= target - 5:
         teeth += 1
-    strips = [(c, part_length([rect(2, 2 + c / 100, 50, 53)], part)) for c in range(25, 9701, 25)]
-    for t in range(teeth, max(-1, teeth - 4), -1):
+    strip = lambda c, v: rect(2, 2 + c / 100, v, v + 3)
+    one = {}
+    for c in range(25, 9701, 25):
+        one.setdefault(part_length([strip(c, 50)], part), c)
+    for t in range(teeth, max(-1, teeth - 8), -1):
         base = [comb(t)] if t else []
         for extra in ([], [TINY_TRI], [TINY_QUAD], [TINY_PENTA]):
             need = target - part_length(base, part) - part_length(extra, part)
-            for c, got in strips:
-                if got == need:
-                    out = base + [rect(2, 2 + c / 100, 50, 53)] + extra
-                    assert sum(cost(x, part) for x in out) <= limit(part), (part, target)
-                    return out
+            # one strip across the middle, or two when one can't make up the rest
+            pick = [strip(one[need], 50)] if need in one else next(
+                ([strip(one[g], 50), strip(one[need - g], 60)] for g in sorted(one) if need - g in one), None)
+            if pick:
+                out = base + pick + extra
+                assert part_length(out, part) == target and sum(cost(x, part) for x in out) <= limit(part), (part, target)
+                return out
     raise ValueError((part, target))
 
 
@@ -374,7 +379,7 @@ def check_length(part, shapes, pieces_long):
 def at_limits():
     head = head_points_fills(HEAD_MAX)
     check_part("head", head, HEAD_MAX)
-    ear = [poly(13, r=8), poly(13, r=5), poly(13, r=3)]   # 3 × (13 + 7)
+    ear = [poly(43, r=8), poly(43, r=5), poly(43, r=3)]   # 3 × (43 + 7)
     check_part("leftEar", ear, EAR_MAX)
     tail = corner_fills("tail", BENDING_MAX)
     leg = corner_fills("leftArmFront", BENDING_MAX)
@@ -582,10 +587,10 @@ add(f"ok-stroke-weight-head-{HEAD_MAX}.whiskulook", "ok", "-", js(look(parts={"h
 sh = [stroke_drawn("head", 80), poly(11, r=1)]   # 960 + 15 + 11 + 15
 check_part("head", sh, HEAD_MAX + 1)
 add("warn-limit-points-stroke-head.whiskulook", "warn", "limit-points", js(look(parts={"head": sh})))
-sh = [stroke_drawn("rightEar", 7), TINY_QUAD]   # 42 + 7 + 4 + 7
+sh = [stroke_drawn("rightEar", 22), TINY_QUAD]   # 132 + 7 + 4 + 7
 check_part("rightEar", sh, EAR_MAX)
 add(f"ok-stroke-weight-ear-{EAR_MAX}.whiskulook", "ok", "-", js(look(parts={"rightEar": sh})))
-sh = [stroke_drawn("rightEar", 7), TINY_PENTA]   # 42 + 7 + 5 + 7
+sh = [stroke_drawn("rightEar", 22), TINY_PENTA]   # 132 + 7 + 5 + 7
 check_part("rightEar", sh, EAR_MAX + 1)
 add("warn-limit-points-stroke-ear.whiskulook", "warn", "limit-points", js(look(parts={"rightEar": sh})))
 # A straight stroke on the head counts by its length too, measured on the head ball (past the map it counts almost

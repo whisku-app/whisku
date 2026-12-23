@@ -111,9 +111,9 @@ warn-limit-length-comb.whiskulook warn limit-length
 ok-points-head-corners.whiskulook ok -
 ok-points-belly-smooth-500.whiskulook ok -
 warn-limit-points-belly-smooth.whiskulook warn limit-points
-ok-points-ear-60.whiskulook ok -
+ok-points-ear-150.whiskulook ok -
 warn-limit-points-ear.whiskulook warn limit-points
-ok-points-ear-smooth-60.whiskulook ok -
+ok-points-ear-smooth-150.whiskulook ok -
 warn-limit-points-ear-smooth.whiskulook warn limit-points
 ok-points-tail-150.whiskulook ok -
 warn-limit-points-tail.whiskulook warn limit-points
@@ -122,7 +122,7 @@ ok-points-leg-150.whiskulook ok -
 warn-limit-points-leg.whiskulook warn limit-points
 ok-length-belly-500.whiskulook ok -
 warn-limit-length-belly.whiskulook warn limit-length
-ok-length-leftEar-120.whiskulook ok -
+ok-length-leftEar-200.whiskulook ok -
 warn-limit-length-leftEar.whiskulook warn limit-length
 ok-length-rightArmFront-200.whiskulook ok -
 warn-limit-length-rightArmFront.whiskulook warn limit-length
@@ -135,7 +135,7 @@ ok-stroke-weight-leg-150.whiskulook ok -
 warn-limit-points-stroke-leg.whiskulook warn limit-points
 ok-stroke-weight-head-1000.whiskulook ok -
 warn-limit-points-stroke-head.whiskulook warn limit-points
-ok-stroke-weight-ear-60.whiskulook ok -
+ok-stroke-weight-ear-150.whiskulook ok -
 warn-limit-points-stroke-ear.whiskulook warn limit-points
 warn-limit-points-stroke-straight-head.whiskulook warn limit-points
 ok-stroke-smooth-tail.whiskulook ok -

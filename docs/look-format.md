@@ -118,7 +118,7 @@ how much a part paints: paint is solid, so shapes may cover each other freely.
 |---|---|---|---|
 | `head` | 1000 | 750 | 6 |
 | `belly`, `back` | 500 | 500 | 6 |
-| `leftEar`, `rightEar` | 60 | 120 | 3 |
+| `leftEar`, `rightEar` | 150 | 200 | 3 |
 | legs and `tail` | 150 | 200 | 3 |
 
 - **Points:** a fill (straight or smooth) counts the points written in the file, its holes' too, plus 7 (15 on the
