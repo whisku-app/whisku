@@ -174,15 +174,17 @@ final class LookPictures {
         func sides(_ s: (CGFloat, CGFloat)) -> Int {   // of a whole disc, by its size in pixels
             max(8, min(40, Int((max(half / s.0 * pxX, half / s.1 * pxY) * 1.2).rounded(.up))))
         }
-        // The pen: a circle of radius `half` on the ball, so an ellipse on a stretched map. `angle` is on the ball.
-        func onPen(_ p: CGPoint, _ s: (CGFloat, CGFloat), _ angle: CGFloat) -> CGPoint {
-            CGPoint(x: p.x + cos(angle) * half / s.0, y: p.y + sin(angle) * half / s.1)
-        }
+        // The pen: a circle of radius `half` on the ball, so an ellipse on a stretched map. A fan's points go round it
+        // by turning one vector a fixed step at a time (no sine or cosine per point).
         func fan(_ p: CGPoint, _ s: (CGFloat, CGFloat), from a0: CGFloat, sweep: CGFloat, steps: Int) {
-            let c = v(p)
-            var last = v(onPen(p, s, a0))
-            for j in 1...max(1, steps) {
-                let q = v(onPen(p, s, a0 + sweep * CGFloat(j) / CGFloat(max(1, steps))))
+            let n = max(1, steps)
+            let c = v(p), rx = half / s.0, ry = half / s.1
+            let step = sweep / CGFloat(n), cs = cos(step), sn = sin(step)
+            var ux = cos(a0), uy = sin(a0)
+            var last = v(CGPoint(x: p.x + ux * rx, y: p.y + uy * ry))
+            for _ in 0..<n {
+                (ux, uy) = (ux * cs - uy * sn, ux * sn + uy * cs)
+                let q = v(CGPoint(x: p.x + ux * rx, y: p.y + uy * ry))
                 out.append(c); out.append(last); out.append(q)
                 last = q
             }
@@ -211,13 +213,26 @@ final class LookPictures {
             let a1 = v(CGPoint(x: prev.x + nx / sPrev.0, y: prev.y + ny / sPrev.1))
             let a2 = v(CGPoint(x: prev.x - nx / sPrev.0, y: prev.y - ny / sPrev.1))
             let b1 = v(CGPoint(x: p.x + nx / s1.0, y: p.y + ny / s1.1)), b2 = v(CGPoint(x: p.x - nx / s1.0, y: p.y - ny / s1.1))
-            out += [a1, b1, b2, a1, b2, a2]
+            out.append(a1); out.append(b1); out.append(b2); out.append(a1); out.append(b2); out.append(a2)
             flushIfFull()
             prevDir = d; prev = p; sPrev = s1
         }
         var i = 1
         while i < line.count && going {
             let a = line[i - 1], b = line[i]
+            if scales == nil {
+                // A point on a straight stretch (smooth curves between two points can be straight, cut into many
+                // pieces) needs no quad or turn of its own: the stretch is drawn as one quad.
+                if i + 1 < line.count {
+                    let c = line[i + 1]
+                    let ax = b.x - prev.x, ay = b.y - prev.y, bx = c.x - b.x, by = c.y - b.y
+                    let la = (ax * ax + ay * ay).squareRoot(), lb = (bx * bx + by * by).squareRoot()
+                    if la > 1e-9 && lb > 1e-9 && abs(ax * by - ay * bx) < 1e-4 * la * lb && ax * bx + ay * by > 0 { i += 1; continue }
+                }
+                visit(b)
+                i += 1
+                continue
+            }
             var pieces = 1
             if scales != nil {
                 let s = sc(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
