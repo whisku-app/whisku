@@ -134,7 +134,12 @@ inline void dropLoose() {
 }
 
 /// Empties the cache (fonts before their families), then shuts GDI+ down.
+/// Run just before GDI+ shuts down: for things kept for the whole run that hold GDI+ objects (the GPU canvas).
+inline std::vector<void (*)()>& beforeShutdown() { static std::vector<void (*)()> list; return list; }
+
 inline void shutdownGdiplus(ULONG_PTR token) {
+    for (auto f : beforeShutdown()) f();
+    beforeShutdown().clear();
     auto& s = detail::store();
     s.sizes.clear();
     s.fonts.clear();

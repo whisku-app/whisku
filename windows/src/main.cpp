@@ -2458,16 +2458,18 @@ bool physicsLooksSane(const CatPhysics& p) {
 
 /// The GPU (Direct3D 11, GpuGraphics.hpp) instead of GDI+: asked for with WHISKU_GPU=1 for now. Null if it isn't asked
 /// for or Direct3D can't start (then GDI+ draws, as always).
+inline std::unique_ptr<GpuGraphics>& gpuCanvasHolder() { static std::unique_ptr<GpuGraphics> canvas; return canvas; }
 inline GpuGraphics* gpuCanvas() {
-    static std::unique_ptr<GpuGraphics> canvas;
     static bool tried = false;
     if (!tried) {
         tried = true;
         wchar_t v[8] = {};
-        if (GetEnvironmentVariableW(L"WHISKU_GPU", v, 8) && v[0] == L'1' && GpuGraphics::available())
-            canvas = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
+        if (GetEnvironmentVariableW(L"WHISKU_GPU", v, 8) && v[0] == L'1' && GpuGraphics::available()) {
+            gpuCanvasHolder() = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
+            textcache::beforeShutdown().push_back([] { gpuCanvasHolder().reset(); });   // it keeps GDI+ objects
+        }
     }
-    return canvas.get();
+    return gpuCanvasHolder().get();
 }
 
 template <class G> void drawFriendLabel(G& g, const std::wstring& text, bool dim) {
@@ -3574,8 +3576,9 @@ int runGpuCheck() {
     int failures = 0, frames = 0;
     double worst = 0;
     if (!GpuGraphics::available()) {
-        report = "SKIP: Direct3D 11 can't start here\n";
+        report = "SKIP: Direct3D 11 can't start here: " + GpuGraphics::Device::shared().problem + "\n";
     } else {
+        report = "Adapter: " + GpuGraphics::Device::shared().adapter + "\n";
         auto gpu = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
         const int W = 720, H = 640;
         std::vector<BYTE> a((size_t)W * H * 4), b((size_t)W * H * 4);
@@ -3751,10 +3754,21 @@ struct Buffer {
 /// `--look <file>`: the user's cat wears this look (for measuring what a look costs); a friend's cat never does.
 const look::Paint* benchLook = nullptr;
 
+/// `--vs-gdiplus`: "before" draws with GDI+ and "now" with the GPU (benchWay says which this frame).
+bool gpuVsGdiplus = false;
+int benchWay = 0;
+std::unique_ptr<GpuGraphics> benchGpu;   // freed before GDI+ shuts down
+GpuGraphics* benchCanvas() {
+    if (!gpuVsGdiplus) return gpuCanvas();
+    if (benchWay == 0) return nullptr;
+    if (!benchGpu) benchGpu = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
+    return benchGpu.get();
+}
+
 /// Draws one frame exactly as tickAndRender / renderFriendCat do.
 void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings& st, const Scene& scene,
                const claude::Center& bubbles) {
-    if (GpuGraphics* gpu = gpuCanvas()) {   // WHISKU_GPU=1: the GPU, read back into the buffer (as the window does)
+    if (GpuGraphics* gpu = benchCanvas()) {   // WHISKU_GPU=1: the GPU, read back into the buffer (as the window does)
         gpu->begin(w, h);
         gpu->ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
         CatRenderer::draw(*gpu, p, st, scene.friendCat ? nullptr : benchLook);
@@ -3796,6 +3810,7 @@ std::string line(const char* fmt, ...) {
 /// code (at 2x unless asked), paced at 60 frames a second, and writes the time per frame to whisku-bench-render.txt (~2 minutes).
 /// Each scene is drawn two ways in turns, 60 frames at a time, so both see the same machine at the same moment:
 /// "before" draws the keyboard in full and sets text up every frame (as v1.5.0 did), "now" is this build.
+/// `--vs-gdiplus`: "before" is GDI+ and "now" the GPU (Direct3D 11, read back as the window does), both wearing the look.
 int runRender() {
     const int frames = intArgument(L"--frames", 600);
     Gdiplus::GdiplusStartupInput in;
@@ -3810,6 +3825,15 @@ int runRender() {
     auto ms = [&](LARGE_INTEGER a, LARGE_INTEGER b) { return (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)freq.QuadPart; };
 
     std::string log = line("Whisku render benchmark: Windows, %dx%d px (%dx), %d frames per scene each way, paced at 60 fps", w, h, scale, frames);
+    gpuVsGdiplus = commandLineHasFlag(L"--vs-gdiplus");
+    if (gpuVsGdiplus) {
+        if (!GpuGraphics::available()) {
+            writeLog(L"whisku-bench-render.txt", log + "The GPU can't start: " + GpuGraphics::Device::shared().problem + "\n");
+            textcache::shutdownGdiplus(token);
+            return 1;
+        }
+        log += "GPU: " + GpuGraphics::Device::shared().adapter + "\n";
+    }
     // `--look <file>`: "before" is this build without the look, "now" the same with it, taking turns every second,
     // so a busy machine slows both alike and the difference is what the look costs.
     std::unique_ptr<look::Paint> lookPaint;
@@ -3817,7 +3841,10 @@ int runRender() {
         look::Result r = readLookFile(*lookFile);
         if (!r.look) { writeLog(L"whisku-bench-render.txt", log + "The look can't be used:\n" + look::problemLines(r.problems)); return 1; }
         lookPaint = std::make_unique<look::Paint>(*r.look);
-        log += "before = this build, no look; now = wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+        if (gpuVsGdiplus) log += "before = GDI+, now = the GPU, both wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+        else log += "before = this build, no look; now = wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+    } else if (gpuVsGdiplus) {
+        log += "before = GDI+, now = the GPU, no look\n";
     } else {
         log += "before = keyboard drawn in full, text set up every frame (as v1.5.0); now = this build\n";
     }
@@ -3825,6 +3852,24 @@ int runRender() {
     {
         Buffer buf(w, h);
         if (!buf.bits) { writeLog(L"whisku-bench-render.txt", log + "Could not make a drawing buffer\n"); return 1; }
+        if (gpuVsGdiplus && lookPaint) {   // the GPU's first frame with the look also makes its pictures
+            CatPhysics p;
+            const CatSettings st = fixedSettings();
+            const Scene& scene = scenes[0];
+            claude::Center none;
+            for (int way = 0; way < 2; ++way) {
+                benchWay = way;
+                benchLook = lookPaint.get();
+                LARGE_INTEGER t0, t1;
+                QueryPerformanceCounter(&t0);
+                drawFrame(buf, w, h, p, st, scene, none);
+                QueryPerformanceCounter(&t1);
+                log += line("first frame wearing the look: %s %.1f ms%s", way == 0 ? "GDI+" : "GPU", ms(t0, t1),
+                            way == 0 ? "" : " (includes making its pictures)");
+            }
+            benchWay = 0;
+            benchLook = nullptr;
+        }
         for (const Scene& scene : scenes) {
             const CatSettings st = scene.friendCat ? friendSettings() : fixedSettings();
             CatPhysics p;
@@ -3853,14 +3898,18 @@ int runRender() {
             };
             while (nowSeconds() < scene.realTimeUntil) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); Sleep(16); ++s.frame; }
             next = nowSeconds();
-            for (int i = 0; i < 120; ++i, ++s.frame) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); pace(); }
+            for (int i = 0; i < 120; ++i, ++s.frame) {
+                if (gpuVsGdiplus) { benchWay = (i / 30) % 2; benchLook = lookPaint.get(); }
+                prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); pace();
+            }
             std::vector<double> draw[2], step[2];
             double seconds[2] = { 0.0, 0.0 };
             for (int i = 0; i < frames * 2; ++i, ++s.frame) {
                 const int way = (i / 60) % 2;   // 0 = before, 1 = now
-                CatRenderer::useSavedKeyboard = lookPaint || way == 1;
-                textcache::useCache = lookPaint || way == 1;
-                benchLook = way == 1 ? lookPaint.get() : nullptr;
+                CatRenderer::useSavedKeyboard = lookPaint || gpuVsGdiplus || way == 1;
+                textcache::useCache = lookPaint || gpuVsGdiplus || way == 1;
+                benchLook = way == 1 || gpuVsGdiplus ? lookPaint.get() : nullptr;
+                benchWay = way;
                 const double f0 = nowSeconds();
                 LARGE_INTEGER t0, t1, t2;
                 QueryPerformanceCounter(&t0);
@@ -3896,7 +3945,10 @@ int runRender() {
     writeLog(L"whisku-bench-render.txt", log);
     l10n::useForTest(nullptr);
     benchLook = nullptr;
+    benchWay = 0;
+    gpuVsGdiplus = false;
     lookPaint.reset();   // its GDI+ objects can't outlive GDI+
+    benchGpu.reset();
     textcache::shutdownGdiplus(token);
     return 0;
 }

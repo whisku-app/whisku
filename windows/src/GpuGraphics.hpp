@@ -12,6 +12,7 @@
 #include <gdiplus.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <dxgi.h>
 #include <vector>
 #include <memory>
 #include <string>
@@ -48,6 +49,8 @@ public:
         ID3D11Buffer* pixel = nullptr;    // pixel constants (64 bytes)
         bool ok = false;
         UINT samples = 4;
+        std::string problem;    // why it couldn't start (for the checks' reports)
+        std::string adapter;    // the graphics card's name ("Microsoft Basic Render Driver" is the CPU, not a GPU)
 
         static Device& shared() {
             static Device d;
@@ -132,21 +135,39 @@ float4 psHead(VOut i) : SV_Target {
         bool start() {
             D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
             D3D_FEATURE_LEVEL got;
-            if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 3,
-                                         D3D11_SDK_VERSION, &dev, &got, &ctx))) return false;
+            const HRESULT made = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 3,
+                                                   D3D11_SDK_VERSION, &dev, &got, &ctx);
+            if (FAILED(made)) { char t[64]; snprintf(t, sizeof t, "no Direct3D 11 device (0x%08lX)", (unsigned long)made); problem = t; return false; }
+            IDXGIDevice* dx = nullptr;
+            if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx)) && dx) {
+                IDXGIAdapter* a = nullptr;
+                DXGI_ADAPTER_DESC desc = {};
+                if (SUCCEEDED(dx->GetAdapter(&a)) && a && SUCCEEDED(a->GetDesc(&desc))) {
+                    char name[256] = {};
+                    WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof name - 1, nullptr, nullptr);
+                    char t[320]; snprintf(t, sizeof t, "%s, feature level %x.%x", name, (got >> 12) & 0xF, (got >> 8) & 0xF);
+                    adapter = t;
+                }
+                if (a) a->Release();
+                dx->Release();
+            }
             UINT q = 0;
             if (FAILED(dev->CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, 4, &q)) || q == 0) samples = 1;
             // Shaders compiled at start (d3dcompiler_47 comes with Windows 10), loaded by hand so nothing extra links in.
             HMODULE lib = LoadLibraryW(L"d3dcompiler_47.dll");
-            if (!lib) return false;
+            if (!lib) { problem = "d3dcompiler_47.dll is missing"; return false; }
             using Compile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT,
                                              ID3DBlob**, ID3DBlob**);
             auto compile = (Compile)GetProcAddress(lib, "D3DCompile");
-            if (!compile) return false;
+            if (!compile) { problem = "D3DCompile is missing"; return false; }
             const char* src = source();
             auto blob = [&](const char* entry, const char* target) -> ID3DBlob* {
                 ID3DBlob *code = nullptr, *errors = nullptr;
                 HRESULT hr = compile(src, strlen(src), "gpu", nullptr, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                if (FAILED(hr) && problem.empty()) {
+                    problem = std::string("shader ") + entry + " didn't compile";
+                    if (errors) problem += std::string(": ") + std::string((const char*)errors->GetBufferPointer(), errors->GetBufferSize());
+                }
                 if (errors) errors->Release();
                 return SUCCEEDED(hr) ? code : nullptr;
             };
@@ -218,7 +239,9 @@ float4 psHead(VOut i) : SV_Target {
             dev->CreateBuffer(&bd, nullptr, &box);
             bd.ByteWidth = 64;
             dev->CreateBuffer(&bd, nullptr, &pixel);
-            return box && pixel && raster && nearest && smooth && cover;
+            const bool all = box && pixel && raster && nearest && smooth && cover && windAny && clipCutInside && blendDestIn && layoutPosUV;
+            if (!all && problem.empty()) problem = "a Direct3D state couldn't be made";
+            return all;
         }
     };
 

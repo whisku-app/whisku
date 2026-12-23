@@ -86,6 +86,22 @@ jobs:
           start "" /wait Whisku.exe --gpu-check gpu-check ..\tests\looks\ok-everything.whiskulook ..\tests\looks-bench\max-fill-black.whiskulook ..\shared\looks\shorthair.whiskulook ..\shared\looks\orangeWhite.whiskulook
           if exist gpu-check\gpu-check.txt type gpu-check\gpu-check.txt
 
+      # GDI+ and the GPU taking turns on the same frames (about 2 minutes). On the runner the "GPU" is the software
+      # renderer, so these numbers stand for PCs without a usable GPU (virtual machines, remote desktop), not real ones.
+      - name: Time GDI+ against the GPU (report only)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        shell: cmd
+        run: |
+          cd windows
+          start "" /wait Whisku.exe --bench-render --vs-gdiplus --scale 1 --frames 300
+          if exist whisku-bench-render.txt move /y whisku-bench-render.txt whisku-bench-gpu-no-look.txt
+          start "" /wait Whisku.exe --bench-render --vs-gdiplus --scale 1 --frames 300 --look ..\tests\looks-bench\max-fill-black.whiskulook
+          if exist whisku-bench-render.txt move /y whisku-bench-render.txt whisku-bench-gpu-max-fill.txt
+          start "" /wait Whisku.exe --bench-render --vs-gdiplus --scale 1 --frames 300 --look ..\tests\looks-bench\many-stroke-alpha-black.whiskulook
+          if exist whisku-bench-render.txt move /y whisku-bench-render.txt whisku-bench-gpu-many-stroke.txt
+          for %%f in (whisku-bench-gpu-*.txt) do type %%f
+
       - name: Upload Whisku.exe, the self-test logs and screenshots
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
