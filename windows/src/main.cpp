@@ -3416,6 +3416,46 @@ look::Result readLookFile(const std::wstring& path);
 void writeToCaller(const std::string& utf8);
 std::optional<std::wstring> stringArgument(const wchar_t* flag);
 
+/// The eight look-preview poses (the same as the Mac's LookPreview).
+struct PreviewPose { const wchar_t* name; std::function<void(CatPhysics&)> set; };
+std::vector<PreviewPose> previewPoses() {
+    auto rest = [](CatPhysics& p) {
+        p.leftPaw.x.value = CatPhysics::LeftPawRest.x; p.leftPaw.y.value = CatPhysics::LeftPawRest.y;
+        p.rightPaw.x.value = CatPhysics::RightPawRest.x; p.rightPaw.y.value = CatPhysics::RightPawRest.y;
+    };
+    auto key = [](PhysicalKey k) { return KeyboardLayout::canvasPointForKey(k); };
+    return {
+        { L"Sitting", [&](CatPhysics& p) { rest(p); } },
+        { L"Typing, head turned", [&](CatPhysics& p) {
+            Pt l = key(PhysicalKey::O), r = key(PhysicalKey::F);
+            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
+            p.leftPawTyping = p.rightPawTyping = true;
+            p.headYaw.value = 0.72f; p.headPitch.value = 0.6f; p.headTilt.value = 0.09f;
+            p.eyeGaze.x.value = 0.65f; p.eyeGaze.y.value = 0.6f; } },
+        { L"Using the mouse", [&](CatPhysics& p) {
+            rest(p);
+            p.leftPaw.x.value = CatPhysics::MouseBaseCenter.x + 2; p.leftPaw.y.value = CatPhysics::MouseBaseCenter.y - 3;
+            p.leftPawOnMouse = true;
+            p.bodyShiftX.value = -9; p.bodyTilt.value = -0.07f;
+            p.headYaw.value = -0.88f; p.headPitch.value = -0.5f; p.headTilt.value = -0.11f;
+            p.eyeGaze.x.value = -0.78f; p.eyeGaze.y.value = -0.5f; } },
+        { L"Waving (pad side)", [&](CatPhysics& p) {
+            rest(p); p.rightPaw.x.value = 214; p.rightPaw.y.value = 146; p.rightPawTyping = true; p.wantsAttention = true; } },
+        { L"Covering its eyes", [&](CatPhysics& p) {
+            p.coverLevel = 1; p.leftPawTyping = p.rightPawTyping = true;
+            Pt l = p.coverPawPoint(true), r = p.coverPawPoint(false);
+            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
+            p.headPitch.value = 0.22f; } },
+        { L"Grumpy, tail tucking", [&](CatPhysics& p) { rest(p); p.angerLevel = 1; p.tailTuck = 0.45f; p.earFold.value = 0.6f; } },
+        { L"Hind foot on a key", [&](CatPhysics& p) {
+            Pt l = key(PhysicalKey::Space), r = key(PhysicalKey::W), f = key(PhysicalKey::LeftShift);
+            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
+            p.leftPawTyping = p.rightPawTyping = true;
+            p.hindFoot.x.value = f.x; p.hindFoot.y.value = f.y; p.hindFootActive.value = 1; p.headPitch.value = 0.5f; } },
+        { L"Asleep", [&](CatPhysics& p) { rest(p); p.sleepiness = 1; p.headPitch.value = 0.35f; } },
+    };
+}
+
 /// The look in eight poses on one picture (the same poses as the Mac's LookPreview), so whoever made it can see it
 /// without installing it. Changes no settings.
 int runLookPreview() {
@@ -3450,42 +3490,7 @@ int runLookPreview() {
     st.keyboardTheme = KeyboardTheme::ClassicMilk;
     st.showKeyBadges = st.showMouseBadges = false;
 
-    auto rest = [](CatPhysics& p) {
-        p.leftPaw.x.value = CatPhysics::LeftPawRest.x; p.leftPaw.y.value = CatPhysics::LeftPawRest.y;
-        p.rightPaw.x.value = CatPhysics::RightPawRest.x; p.rightPaw.y.value = CatPhysics::RightPawRest.y;
-    };
-    auto key = [](PhysicalKey k) { return KeyboardLayout::canvasPointForKey(k); };
-    struct Pose { const wchar_t* name; std::function<void(CatPhysics&)> set; };
-    const std::vector<Pose> poses = {
-        { L"Sitting", [&](CatPhysics& p) { rest(p); } },
-        { L"Typing, head turned", [&](CatPhysics& p) {
-            Pt l = key(PhysicalKey::O), r = key(PhysicalKey::F);
-            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
-            p.leftPawTyping = p.rightPawTyping = true;
-            p.headYaw.value = 0.72f; p.headPitch.value = 0.6f; p.headTilt.value = 0.09f;
-            p.eyeGaze.x.value = 0.65f; p.eyeGaze.y.value = 0.6f; } },
-        { L"Using the mouse", [&](CatPhysics& p) {
-            rest(p);
-            p.leftPaw.x.value = CatPhysics::MouseBaseCenter.x + 2; p.leftPaw.y.value = CatPhysics::MouseBaseCenter.y - 3;
-            p.leftPawOnMouse = true;
-            p.bodyShiftX.value = -9; p.bodyTilt.value = -0.07f;
-            p.headYaw.value = -0.88f; p.headPitch.value = -0.5f; p.headTilt.value = -0.11f;
-            p.eyeGaze.x.value = -0.78f; p.eyeGaze.y.value = -0.5f; } },
-        { L"Waving (pad side)", [&](CatPhysics& p) {
-            rest(p); p.rightPaw.x.value = 214; p.rightPaw.y.value = 146; p.rightPawTyping = true; p.wantsAttention = true; } },
-        { L"Covering its eyes", [&](CatPhysics& p) {
-            p.coverLevel = 1; p.leftPawTyping = p.rightPawTyping = true;
-            Pt l = p.coverPawPoint(true), r = p.coverPawPoint(false);
-            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
-            p.headPitch.value = 0.22f; } },
-        { L"Grumpy, tail tucking", [&](CatPhysics& p) { rest(p); p.angerLevel = 1; p.tailTuck = 0.45f; p.earFold.value = 0.6f; } },
-        { L"Hind foot on a key", [&](CatPhysics& p) {
-            Pt l = key(PhysicalKey::Space), r = key(PhysicalKey::W), f = key(PhysicalKey::LeftShift);
-            p.leftPaw.x.value = l.x; p.leftPaw.y.value = l.y; p.rightPaw.x.value = r.x; p.rightPaw.y.value = r.y;
-            p.leftPawTyping = p.rightPawTyping = true;
-            p.hindFoot.x.value = f.x; p.hindFoot.y.value = f.y; p.hindFootActive.value = 1; p.headPitch.value = 0.5f; } },
-        { L"Asleep", [&](CatPhysics& p) { rest(p); p.sleepiness = 1; p.headPitch.value = 0.35f; } },
-    };
+    const std::vector<PreviewPose> poses = previewPoses();
 
     // 4 across, 2 down, at twice the cat's size (the canvas's top 20 is empty room for bubbles).
     const float scale = 2.0f, cellW = 360, cellH = 300, labelH = 24, top = 40;
@@ -3527,6 +3532,122 @@ int runLookPreview() {
     if (n > 0) WideCharToMultiByte(CP_UTF8, 0, out.c_str(), (int)out.size(), &outUtf8[0], n, nullptr, nullptr);
     writeToCaller("wrote " + outUtf8 + "\n");
     return 0;
+}
+
+
+// MARK: - GPU check (`--gpu-check <folder> [look files…]`)
+
+/// Draws every look-preview pose of each look (and of no look) with GDI+ and with the GPU (Direct3D 11) and compares
+/// them, as the Mac's --gpu-check: a GPU frame that's almost blank, or with over 2% of its pixels off by more than 32 of
+/// 255, fails. Writes gpu-check.txt and a side-by-side picture of each frame (GDI+ | GPU) into the folder. Skips (exit 0)
+/// where Direct3D 11 can't start.
+int runGpuCheck() {
+    auto wideToUtf8 = [](const std::wstring& w) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+        std::string out(n > 0 ? n : 0, '\0');
+        if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &out[0], n, nullptr, nullptr);
+        return out;
+    };
+    auto writeLog = [](const wchar_t* path, const std::string& text) {
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, path, L"wb") == 0 && f) { fwrite(text.data(), 1, text.size(), f); fclose(f); }
+    };
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::wstring folder;
+    std::vector<std::wstring> files = { L"" };   // "": no look
+    for (int i = 1; argv && i < argc; ++i) {
+        if (wcscmp(argv[i], L"--gpu-check") == 0 && i + 1 < argc) {
+            folder = argv[i + 1];
+            for (int k = i + 2; k < argc; ++k) files.push_back(argv[k]);
+            break;
+        }
+    }
+    if (argv) LocalFree(argv);
+    if (folder.empty()) { writeToCaller("usage: Whisku --gpu-check <folder> [look files...]\n"); return 2; }
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const std::wstring reportPath = folder + L"\\gpu-check.txt";
+    Gdiplus::GdiplusStartupInput in;
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartup(&token, &in, nullptr);
+    std::string report;
+    int failures = 0, frames = 0;
+    double worst = 0;
+    if (!GpuGraphics::available()) {
+        report = "SKIP: Direct3D 11 can't start here\n";
+    } else {
+        auto gpu = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
+        const int W = 720, H = 640;
+        std::vector<BYTE> a((size_t)W * H * 4), b((size_t)W * H * 4);
+        CLSID png;
+        const bool canSave = pngEncoder(png);
+        const auto poses = previewPoses();
+        for (const std::wstring& file : files) {
+            std::unique_ptr<look::Paint> paint;
+            CatSettings st;
+            st.keyboardTheme = KeyboardTheme::ClassicMilk;
+            st.showKeyBadges = st.showMouseBadges = false;
+            std::string name = "no look";
+            if (!file.empty()) {
+                look::Result r = readLookFile(file);
+                if (!r.look) { report += "FAIL: can't read " + wideToUtf8(file) + "\n"; ++failures; continue; }
+                paint = std::make_unique<look::Paint>(*r.look);
+                st.coatTheme = paint->baseCoat;
+                st.eyeTheme = defaultEyeFor(paint->baseCoat);
+                name = wideToUtf8(file.substr(file.find_last_of(L"\\/") + 1));
+            }
+            for (size_t i = 0; i < poses.size(); ++i) {
+                CatPhysics p;
+                poses[i].set(p);
+                std::fill(a.begin(), a.end(), 0);
+                {
+                    Gdiplus::Bitmap bmp(W, H, W * 4, PixelFormat32bppPARGB, a.data());
+                    Gdiplus::Graphics g(&bmp);
+                    g.Clear(Gdiplus::Color(0, 0, 0, 0));
+                    g.ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
+                    CatRenderer::draw(g, p, st, paint.get());
+                }
+                gpu->begin(W, H);
+                gpu->ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
+                CatRenderer::draw(*gpu, p, st, paint.get());
+                gpu->end(b.data());
+                int over = 0, painted = 0;
+                for (size_t k = 0; k < a.size(); k += 4) {
+                    if (b[k + 3]) ++painted;
+                    int m = 0;
+                    for (int c = 0; c < 4; ++c) m = std::max(m, std::abs((int)a[k + c] - (int)b[k + c]));
+                    if (m > 32) ++over;
+                }
+                ++frames;
+                const double share = 100.0 * over / (W * H);
+                worst = std::max(worst, share);
+                const bool fail = painted < W * H / 50 || share > 2.0;
+                if (fail) ++failures;
+                char line[256];
+                snprintf(line, sizeof line, "%s %s, %s: %.2f%% of pixels differ by over 32%s\n", fail ? "FAIL:" : "ok:  ", name.c_str(),
+                         wideToUtf8(poses[i].name).c_str(), share, painted < W * H / 50 ? " (GPU frame almost blank)" : "");
+                report += line;
+                if (canSave) {   // GDI+ | GPU, side by side
+                    Gdiplus::Bitmap left(W, H, W * 4, PixelFormat32bppPARGB, a.data()), right(W, H, W * 4, PixelFormat32bppPARGB, b.data());
+                    Gdiplus::Bitmap pair(W * 2, H, PixelFormat32bppARGB);
+                    Gdiplus::Graphics pg(&pair);
+                    pg.Clear(Gdiplus::Color(255, 204, 209, 204));
+                    pg.DrawImage(&left, 0, 0, W, H);
+                    pg.DrawImage(&right, W, 0, W, H);
+                    std::wstring out = folder + L"\\" + std::to_wstring(frames) + L".png";
+                    pair.Save(out.c_str(), &png, nullptr);
+                }
+            }
+        }
+        char sum[200];
+        snprintf(sum, sizeof sum, "%s: %d frames, at most %.2f%% of pixels differ by over 32\n", failures ? "FAILED" : "PASS", frames, worst);
+        report = sum + report;
+        gpu.reset();
+    }
+    textcache::shutdownGdiplus(token);
+    writeLog(reportPath.c_str(), report);
+    writeToCaller(report);
+    return failures ? 1 : 0;
 }
 
 // MARK: - Speed benchmark (`--bench-render`, `--bench-present`; nothing here runs in normal use)
@@ -6311,6 +6432,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (commandLineHasFlag(L"--look-check")) return runLookCheck();
     if (commandLineHasFlag(L"--look-selftest")) return runLookSelfTest();
     if (commandLineHasFlag(L"--look-preview")) return runLookPreview();
+    if (commandLineHasFlag(L"--gpu-check")) return runGpuCheck();
     if (commandLineHasFlag(L"--claude-selftest")) return runClaudeSelfTest();
     if (commandLineHasFlag(L"--break-selftest")) return runBreakSelfTest();
     if (commandLineHasFlag(L"--update-selftest")) return runUpdateSelfTest();

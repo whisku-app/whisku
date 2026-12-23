@@ -75,6 +75,17 @@ jobs:
           start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-colors-shorthair-fur.whiskulook look-preview-shorthair-fur.png
           dir look-preview-*.png
 
+      # The GPU drawing (Direct3D 11) against GDI+ in the 8 preview poses; report only for now (the GPU is opt-in).
+      # GitHub's Windows runners have no GPU, so Direct3D runs on Microsoft's software renderer: right for how frames
+      # look, not for speed.
+      - name: Check the GPU drawing against GDI+ (report only)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: cmd
+        run: |
+          cd windows
+          start "" /wait Whisku.exe --gpu-check gpu-check ..\tests\looks\ok-everything.whiskulook ..\tests\looks-bench\max-fill-black.whiskulook ..\shared\looks\shorthair.whiskulook ..\shared\looks\orangeWhite.whiskulook
+          if exist gpu-check\gpu-check.txt type gpu-check\gpu-check.txt
+
       - name: Upload Whisku.exe, the self-test logs and screenshots
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -86,6 +97,7 @@ jobs:
             windows/whisku-settings-*.png
             windows/preview.png
             windows/look-preview-*.png
+            windows/gpu-check/*
 
   build-macos:
     runs-on: macos-latest
