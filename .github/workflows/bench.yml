@@ -12,7 +12,7 @@ permissions:
 jobs:
   bench:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 80
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,10 +40,11 @@ jobs:
           start "" /wait Whisku.exe --bench-render
           if exist whisku-bench-render.txt type whisku-bench-render.txt
 
-      # What a look costs: each run takes turns without the look ("before") and with it ("now").
+      # What a look costs: each run takes turns without the look ("before") and with it ("now"). About 2 minutes a look
+      # (paced at 60 fps, 300 frames per scene each way).
       - name: Render benchmark with looks
         if: ${{ !cancelled() && steps.build.outcome == 'success' && hashFiles('tests/looks-bench/*.whiskulook') != '' }}
-        timeout-minutes: 12
+        timeout-minutes: 50
         shell: cmd
         run: |
           cd windows
