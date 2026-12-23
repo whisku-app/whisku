@@ -510,15 +510,22 @@ final class LookLibrary {
                    "saving colors in the background writes them and lists the new file before calling back")
             // A color picked again while saving stays picked; the saved ones leave the draft.
             let draft = ColorDraft()
+            var savingHidden = false, shownWhileSaving = false, failedBack = false
             if let look = library.look(mochi) {
                 draft.set(.nose, color(0x112233FF), file: mochi, look: look)
                 draft.set(.mouth, color(0x445566FF), file: mochi, look: look)
-                let saving = draft.changes
-                draft.set(.nose, color(0x778899FF), file: mochi, look: look)
-                draft.dropSaved(saving, file: mochi)
+                if let started = draft.startSaving() {
+                    // While saving: nothing counts as not saved, but the cat still shows the colors.
+                    savingHidden = draft.isEmpty
+                    shownWhileSaving = draft.applied(to: look, file: mochi).colors[.mouth] == color(0x445566FF)
+                    draft.set(.nose, color(0x778899FF), file: mochi, look: look)   // picked again meanwhile
+                    draft.finishSaving(started.changes, file: mochi, ok: false)    // and the write failed
+                    failedBack = draft.changes[.nose] == color(0x778899FF) && draft.changes[.mouth] == color(0x445566FF)
+                        && draft.savingFile == nil
+                }
             }
-            expect(draft.file == mochi && draft.changes.count == 1 && draft.changes[.nose] == color(0x778899FF),
-                   "after saving, only colors picked again meanwhile stay picked")
+            expect(savingHidden && shownWhileSaving && failedBack,
+                   "colors being saved don't count as not saved but stay on the cat; if the write fails they're picked again, newer picks kept")
         }
         // Reloads that overlap fold into one more read, and every caller hears back once.
         do {
@@ -614,19 +621,42 @@ final class ColorDraft {
         changes = [:]
     }
 
-    /// After `saved` went into `file`: those colors leave the draft, but one picked again meanwhile stays (it's newer
-    /// than the file).
-    func dropSaved(_ saved: [LookColorKey: LookColor?], file: String) {
-        guard self.file == file else { return }
-        for (key, color) in saved where changes[key] == color { changes[key] = nil }
-        if changes.isEmpty { self.file = nil }
+    /// Colors being written into their file: still shown on the cat, but no longer "not saved" (Settings hides Save and
+    /// Reset, and nothing asks about them again).
+    private(set) var saving: [LookColorKey: LookColor?] = [:]
+    private(set) var savingFile: String?
+
+    /// Save pressed: the picked colors move from the draft to `saving` (returned, to be written).
+    func startSaving() -> (file: String, changes: [LookColorKey: LookColor?])? {
+        guard let file, !changes.isEmpty else { return nil }
+        if savingFile != file { saving = [:] }
+        for (key, color) in changes { saving.updateValue(color, forKey: key) }
+        savingFile = file
+        let started = (file, changes)
+        clear()
+        return started
     }
 
-    /// The look with the picked colors on it (if they're for `file`).
+    /// The file has them now (ok), or couldn't be written: then they're picked again, unless picked anew meanwhile.
+    func finishSaving(_ saved: [LookColorKey: LookColor?], file: String, ok: Bool) {
+        if !ok, self.file == nil || self.file == file {
+            for (key, color) in saved where changes[key] == nil { changes.updateValue(color, forKey: key) }
+            if !changes.isEmpty { self.file = file }
+        }
+        if savingFile == file {
+            for (key, color) in saved where saving[key] == color { saving[key] = nil }
+            if saving.isEmpty { savingFile = nil }
+        }
+    }
+
+    /// The look with the picked colors on it (if they're for `file`), those being saved first.
     func applied(to look: Look, file: String) -> Look {
-        guard file == self.file else { return look }
         var out = look
-        for (key, color) in changes { out.colors[key] = color }
+        if file == savingFile { for (key, color) in saving { out.colors[key] = color } }
+        if file == self.file { for (key, color) in changes { out.colors[key] = color } }
         return out
     }
+
+    /// Whether `file`'s look shows colors that aren't in the file yet (picked, or being saved).
+    func touches(_ file: String) -> Bool { file == self.file || file == savingFile }
 }

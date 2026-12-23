@@ -575,7 +575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         LookLoader.shared.prepare(look) { [weak self] paint in
             guard let self else { return }
             self.worn = file.map { (file: $0, paint: paint) }
-            if let file, ColorDraft.shared.file == file {
+            if let file, ColorDraft.shared.touches(file) {
                 CatRenderer.activeLook = paint.recolored(ColorDraft.shared.applied(to: look, file: file))
             } else {
                 CatRenderer.activeLook = paint
@@ -623,13 +623,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// If the file can't be written, Whisku says so and the cat goes back to the file as it is.
     func saveColors(then: (() -> Void)? = nil) {
         let draft = ColorDraft.shared
-        guard let file = draft.file, !draft.isEmpty else { then?(); return }
+        // The colors leave the draft at once (Settings hides Save and Reset; nothing asks about them again), and stay on
+        // the cat while they're written.
+        guard let started = draft.startSaving() else { then?(); return }
+        let file = started.file
         // In the row's order, so the same changes always give the same file (new keys go at the end in this order).
-        let changes = LookPalette.keys.compactMap { key in draft.changes[key].map { (key, $0) } }
-        let saving = draft.changes
+        let changes = LookPalette.keys.compactMap { key in started.changes[key].map { (key, $0) } }
+        SettingsWindow.shared.looksChanged()
         LookLibrary.shared.setColorsInBackground(changes, in: file) { [weak self] saved in
             guard let self else { return }
-            draft.dropSaved(saving, file: file)
+            draft.finishSaving(started.changes, file: file, ok: saved)
             self.applySelectedLook(notifyFriend: true)
             SettingsWindow.shared.looksChanged()
             if !saved { self.showCantSaveLook() }
@@ -718,9 +721,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Already worn (or being got ready) as the file is now: only the picked colors may have changed.
             if let w = wearing, w.file == file, w.look == look {
                 if let ready = self.worn, ready.file == file {
-                    CatRenderer.activeLook = ColorDraft.shared.file == file
+                    CatRenderer.activeLook = ColorDraft.shared.touches(file)
                         ? ready.paint.recolored(ColorDraft.shared.applied(to: look, file: file)) : ready.paint
                 }
+                return
+            }
+            // Only the file's colors changed (a save): the worn look's pieces and pictures are kept.
+            if let w = wearing, w.file == file, w.look.base == look.base, w.look.parts == look.parts,
+               let ready = self.worn, ready.file == file {
+                let paint = ready.paint.recolored(look)
+                wearing = (file, look)
+                self.worn = (file, paint)
+                CatRenderer.activeLook = ColorDraft.shared.touches(file) ? paint.recolored(ColorDraft.shared.applied(to: look, file: file)) : paint
+                wearSettings(paint, notifyFriend: notifyFriend)
                 return
             }
             wear(look, notifyFriend: notifyFriend)
