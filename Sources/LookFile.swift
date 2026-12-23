@@ -90,7 +90,7 @@ struct LookPoint: Equatable {
     var u: Double, v: Double
 }
 
-struct LookShape {
+struct LookShape: Equatable {
     enum Paint: Equatable {
         case fill
         case stroke(width: Double)   // cat units, at the part's rest size
@@ -102,7 +102,7 @@ struct LookShape {
     var smooth: Bool
 }
 
-struct Look {
+struct Look: Equatable {
     var name: String
     var base: LookBase
     var colors: [LookColorKey: LookColor]

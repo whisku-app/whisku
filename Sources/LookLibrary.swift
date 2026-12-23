@@ -274,7 +274,28 @@ final class LookLibrary {
 
     @discardableResult
     func setColors(_ changes: [(LookColorKey, LookColor?)], in file: String) -> Bool {
+        guard LookLibrary.writeColors(changes, to: folder.appendingPathComponent(file)) else { return false }
+        reload()
+        return true
+    }
+
+    /// setColors off the main thread: the file is read, changed, checked and written on the folder's queue (after any
+    /// read of the folder already queued, and before the next), then the list is read again; `done` runs on the main
+    /// thread once the list has the new file.
+    func setColorsInBackground(_ changes: [(LookColorKey, LookColor?)], in file: String, done: @escaping (Bool) -> Void) {
         let url = folder.appendingPathComponent(file)
+        LookLibrary.scanQueue.async { [weak self] in
+            let ok = LookLibrary.writeColors(changes, to: url)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.version += 1   // a read of the folder already under way is older than this file
+                self.reloadInBackground { done(ok) }
+            }
+        }
+    }
+
+    /// The look file at `url` with these colors changed (in place; new ones after "base"), checked and written.
+    private static func writeColors(_ changes: [(LookColorKey, LookColor?)], to url: URL) -> Bool {
         guard let bytes = LookCheck.readBytes(path: url.path).bytes, case .success(var members) = LookJSON.parse(bytes) else { return false }
         var colors: [(key: String, value: LookJSON.Value)] = []
         let at = members.firstIndex { $0.key == "colors" }
@@ -294,9 +315,13 @@ final class LookLibrary {
             members.insert((key: "colors", value: .object(colors)), at: afterBase)
         }
         let data = Data(LookJSON.write(members).utf8)
-        guard LookCheck.check(Array(data)).look != nil, (try? data.write(to: url, options: .atomic)) != nil else { return false }
-        reload()
-        return true
+        return LookCheck.check(Array(data)).look != nil && (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    /// One look file in the folder, read and checked now (at launch: the worn look, before the rest of the folder).
+    func readLook(_ file: String) -> Look? {
+        guard !file.contains("/") else { return nil }
+        return LookCheck.read(path: folder.appendingPathComponent(file).path).look
     }
 
     /// A new look of just `base` and `colors` (a built-in cat's: makeBuiltinLooks), saved in the folder under `name`
@@ -473,6 +498,28 @@ final class LookLibrary {
                && EyeColorTheme.exact(LookColor(r: 0xC9, g: 0xF2, b: 0x41, a: 255)) == nil
                && EyeColorTheme.nearest(LookColor(r: 0x60, g: 0xC0, b: 0xFF, a: 255)) == .siameseBlue,
                "each of the six eye colors is itself; another color goes to the closest one")
+        // Saving colors off the main thread: the file gets them, the list has the new file when `done` runs, and the
+        // rest of the file stays as it was.
+        do {
+            let teal = color(0x2A8C8CFF), before = rest(mochi)
+            var result: Bool?
+            library.setColorsInBackground([(.nose, teal)], in: mochi) { result = $0 }
+            let deadline = Date().addingTimeInterval(5)
+            while result == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            expect(result == true && library.look(mochi)?.colors[.nose] == teal && rest(mochi) == before,
+                   "saving colors in the background writes them and lists the new file before calling back")
+            // A color picked again while saving stays picked; the saved ones leave the draft.
+            let draft = ColorDraft()
+            if let look = library.look(mochi) {
+                draft.set(.nose, color(0x112233FF), file: mochi, look: look)
+                draft.set(.mouth, color(0x445566FF), file: mochi, look: look)
+                let saving = draft.changes
+                draft.set(.nose, color(0x778899FF), file: mochi, look: look)
+                draft.dropSaved(saving, file: mochi)
+            }
+            expect(draft.file == mochi && draft.changes.count == 1 && draft.changes[.nose] == color(0x778899FF),
+                   "after saving, only colors picked again meanwhile stay picked")
+        }
         // Reloads that overlap fold into one more read, and every caller hears back once.
         do {
             let before = library.scansStarted
@@ -565,6 +612,14 @@ final class ColorDraft {
     func clear() {
         file = nil
         changes = [:]
+    }
+
+    /// After `saved` went into `file`: those colors leave the draft, but one picked again meanwhile stays (it's newer
+    /// than the file).
+    func dropSaved(_ saved: [LookColorKey: LookColor?], file: String) {
+        guard self.file == file else { return }
+        for (key, color) in saved where changes[key] == color { changes[key] = nil }
+        if changes.isEmpty { self.file = nil }
     }
 
     /// The look with the picked colors on it (if they're for `file`).

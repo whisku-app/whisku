@@ -39,9 +39,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // (A test copy runs next to the real Whisku on purpose, so it leaves other apps alone.)
         if !DevBuild.isDev { KuroCatMigration.quitRunningKuroCat() }
 
-        // The look the cat wore last time (its file must still be there and still be a valid look).
-        LookLibrary.shared.reload()
-        applySelectedLook()
+        // The look the cat wore last time (its file must still be there and still be a valid look). Only that file is read
+        // now; the rest of the folder (up to 200 looks) is read in the background, and then the choice is checked again
+        // (the same look isn't got ready twice). At the first start the built-in looks are written first, as before.
+        let library = LookLibrary.shared
+        if library.builtinsMade, let file = library.selected, let look = library.readLook(file) {
+            wear(look, notifyFriend: false)
+            library.reloadInBackground { [weak self] in self?.applySelectedLook() }
+        } else {
+            library.reload()
+            applySelectedLook()
+        }
         overlayWindow = OverlayWindow(defaultPlacement: DevBuild.isDev ? DevBuild.startOrigin : nil)
         DevBuild.addTag(to: overlayWindow.catView)
         overlayWindow.orderFrontRegardless()
@@ -556,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// make into pictures); the cat keeps what it wears until then. Colors picked but not saved for this look stay on.
     private func wear(_ look: Look, notifyFriend: Bool) {
         let file = LookLibrary.shared.selected
+        wearing = (file, look)
         LookLoader.shared.prepare(look) { [weak self] paint in
             guard let self else { return }
             self.worn = file.map { (file: $0, paint: paint) }
@@ -570,6 +579,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The look ready on the cat, without colors picked but not saved: those are laid on it (recolored).
     private var worn: (file: String, paint: LookPaint)?
+    /// The look last asked for (ready or still being got ready), so the same file with the same look isn't got ready again.
+    private var wearing: (file: String?, look: Look)?
 
     private func wearSettings(_ paint: LookPaint, notifyFriend: Bool) {
         let settings = CatSettings.shared
@@ -600,16 +611,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Save: the picked colors go into the look's file. If it can't be written, Whisku says so and the cat goes back to
     /// the file as it is.
-    func saveColors() {
+    /// Save: the picked colors go into the look's file, off the main thread. `then` (switching looks, closing Settings)
+    /// runs once the file is written and listed. A color picked again meanwhile stays picked (it's newer than the file).
+    /// If the file can't be written, Whisku says so and the cat goes back to the file as it is.
+    func saveColors(then: (() -> Void)? = nil) {
         let draft = ColorDraft.shared
-        guard let file = draft.file, !draft.isEmpty else { return }
+        guard let file = draft.file, !draft.isEmpty else { then?(); return }
         // In the row's order, so the same changes always give the same file (new keys go at the end in this order).
         let changes = LookPalette.keys.compactMap { key in draft.changes[key].map { (key, $0) } }
-        let saved = LookLibrary.shared.setColors(changes, in: file)
-        draft.clear()
-        applySelectedLook(notifyFriend: true)
-        SettingsWindow.shared.looksChanged()
-        if !saved { showCantSaveLook() }
+        let saving = draft.changes
+        LookLibrary.shared.setColorsInBackground(changes, in: file) { [weak self] saved in
+            guard let self else { return }
+            draft.dropSaved(saving, file: file)
+            self.applySelectedLook(notifyFriend: true)
+            SettingsWindow.shared.looksChanged()
+            if !saved { self.showCantSaveLook() }
+            then?()
+        }
     }
 
     /// Reset: the picked colors are thrown away; the cat goes back to the file (which never changed).
@@ -633,7 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self else { return }
             switch response {
-            case .alertFirstButtonReturn: self.saveColors(); then()
+            case .alertFirstButtonReturn: self.saveColors(then: then)
             case .alertSecondButtonReturn: self.discardColors(); then()
             default: SettingsWindow.shared.looksChanged()   // the Look list shows the worn look again
             }
@@ -690,10 +708,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let file = library.selected, let look = library.look(file) {
             // Colors picked but not saved stay on the cat (only for this look; wear lays them on).
             if ColorDraft.shared.file != nil && ColorDraft.shared.file != file { ColorDraft.shared.clear() }
+            // Already worn (or being got ready) as the file is now: only the picked colors may have changed.
+            if let w = wearing, w.file == file, w.look == look {
+                if let ready = self.worn, ready.file == file {
+                    CatRenderer.activeLook = ColorDraft.shared.file == file
+                        ? ready.paint.recolored(ColorDraft.shared.applied(to: look, file: file)) : ready.paint
+                }
+                return
+            }
             wear(look, notifyFriend: notifyFriend)
         } else {   // nothing to wear (the folder can't be written): the coat setting's cat
             library.selected = nil
             LookLoader.shared.cancel()   // a look still being got ready mustn't land on top of this
+            wearing = nil
             CatRenderer.activeLook = nil
         }
     }
