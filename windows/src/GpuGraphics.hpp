@@ -14,6 +14,7 @@
 #include <d3dcompiler.h>
 #include <dxgi.h>
 #include <vector>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -293,7 +294,10 @@ float4 psHead(VOut i) : SV_Target {
         }
     };
 
-    explicit GpuGraphics(Device& d) : d_(d) { layerPool_.reserve(32); }   // never moves while layers point into it
+    explicit GpuGraphics(Device& d) : d_(d) { layerPool_.reserve(32); }
+
+    /// For the checks: called with each picture a non-solid brush is painted into (frame pixels from x0, y0).
+    std::function<void(Gdiplus::Bitmap&, float, float)> onBrushPicture;   // never moves while layers point into it
 
     /// Stops the GPU for good (this frame and every later one are drawn by GDI+): a resource couldn't be made, or the
     /// device was lost (driver update, sleep, a graphics card removed).
@@ -927,6 +931,7 @@ private:
             inv.TransformPoints(c, 4);
             Gdiplus::GraphicsPath area; area.AddPolygon(c, 4);
             pg.FillPath(brush, &area);
+            if (onBrushPicture) onBrushPicture(bmp, x0, y0);
         }
         Tex& t = uploadTexture(brush, bw, bh, pixels.data(), (UINT)bw * 4);
         std::vector<PointF4> v = { { x0, y0, 0, 0 }, { x1, y0, 1, 0 }, { x0, y1, 0, 1 }, { x1, y0, 1, 0 }, { x1, y1, 1, 1 }, { x0, y1, 0, 1 } };

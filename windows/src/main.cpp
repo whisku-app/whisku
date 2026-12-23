@@ -3648,6 +3648,12 @@ int runGpuCheck() {
                                               shape({ { 20, -50 }, { 80, -48 } }, 12) };
                 partLooks.push_back({ l.name, l });
             }
+            {   // A dot of belly paint away from the arms and paws: the arms then fade in from the chest (fillArm's gradient).
+                look::Look l;
+                l.name = "belly dot";
+                l.parts[look::Part::Belly] = { shape(blob(46, 30, 54, 38), 0) };
+                partLooks.push_back({ l.name, l });
+            }
             {   // The tucked hind paws show the belly's paint: a band low on the belly, mostly over the paws.
                 look::Look l;
                 l.name = "tucked paws";
@@ -3709,6 +3715,24 @@ int runGpuCheck() {
                             pg.DrawImage(&right, W * 2, 0, W, H);
                             const std::wstring out = folder + L"\\part-" + std::to_wstring(frames) + L".png";
                             three.Save(out.c_str(), &png, nullptr);
+                            // The same GPU frame again, saving the pictures its non-solid brushes were painted into.
+                            int k = 0;
+                            gpu->onBrushPicture = [&](Gdiplus::Bitmap& bmp, float x0, float y0) {
+                                const std::wstring f = folder + L"\\part-" + std::to_wstring(frames) + L"-brush-" + std::to_wstring(++k) + L".png";
+                                bmp.Save(f.c_str(), &png, nullptr);
+                                char at[160];
+                                snprintf(at, sizeof at, "      part-%d-brush-%d.png: %ux%u at %.0f, %.0f\n", frames, k, bmp.GetWidth(), bmp.GetHeight(), x0, y0);
+                                report += at;
+                            };
+                            CatPhysics again;
+                            poses[i].set(again);
+                            std::vector<BYTE> scratch(a.size()), scratchB(b.size());
+                            drawBoth(again, plain, &paint, scratch, scratchB);
+                            gpu->onBrushPicture = nullptr;
+                            // That second GPU frame had the look's pictures made already (the first made them mid-frame).
+                            Gdiplus::Bitmap second(W, H, W * 4, PixelFormat32bppPARGB, scratchB.data());
+                            const std::wstring f2 = folder + L"\\part-" + std::to_wstring(frames) + L"-again.png";
+                            second.Save(f2.c_str(), &png, nullptr);
                         }
                     }
                 }
