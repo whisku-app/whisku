@@ -59,7 +59,6 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b, 0x9d, 0x00, 
 #pragma comment(lib, "comdlg32.lib")   // the Open dialog (Settings > Cat > Import...)
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "gdiplus.lib")
-#pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "winhttp.lib")
@@ -2469,7 +2468,7 @@ inline GpuGraphics* gpuCanvas() {
             textcache::beforeShutdown().push_back([] { gpuCanvasHolder().reset(); });   // it keeps GDI+ objects
         }
     }
-    return gpuCanvasHolder().get();
+    return GpuGraphics::available() ? gpuCanvasHolder().get() : nullptr;   // after the GPU stops: GDI+
 }
 
 template <class G> void drawFriendLabel(G& g, const std::wstring& text, bool dim) {
@@ -2682,15 +2681,17 @@ FramePace tickAndRender(AppState& app, bool woken = false) {
     app.ensureBuffer(w, h);
     if (!app.memDC || !app.dibBits) return pace;
 
-    if (GpuGraphics* gpu = gpuCanvas()) {
+    bool drawn = false;
+    GpuGraphics* gpu = gpuCanvas();
+    if (gpu && gpu->begin(w, h)) {
         // The GPU draws the frame, then it's read back into the same bitmap, so the window works as it always did.
-        gpu->begin(w, h);
         gpu->ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
         CatRenderer::draw(*gpu, app.physics, app.settings, app.lookPaint.get());
         if (app.breaks.isShowingBubble()) app.breaks.draw(*gpu, breaks::clock());
         else app.claude.draw(*gpu, now);
-        gpu->end(app.dibBits);
-    } else {
+        drawn = gpu->end(app.dibBits);   // false: the GPU stopped (from now on GDI+ draws)
+    }
+    if (!drawn) {
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(app.dibBits));
     Gdiplus::Graphics g(&bmp);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
@@ -3539,9 +3540,10 @@ int runLookPreview() {
 
 // MARK: - GPU check (`--gpu-check <folder> [look files…]`)
 
-/// Draws every look-preview pose of each look (and of no look) with GDI+ and with the GPU (Direct3D 11) and compares
-/// them, as the Mac's --gpu-check: a GPU frame that's almost blank, or with over 2% of its pixels off by more than 32 of
-/// 255, fails. Writes gpu-check.txt and a side-by-side picture of each frame (GDI+ | GPU) into the folder. Skips (exit 0)
+/// Draws every look-preview pose with GDI+ and with the GPU (Direct3D 11) and compares them, as the Mac's --gpu-check:
+/// first each body part's paint on its own (it must show in the same place both ways, so a small part that's missing or
+/// misplaced fails), then each look given (and no look): a GPU frame that's almost blank, or with over 2% of its pixels
+/// off by more than 32 of 255, fails. Writes gpu-check.txt and a side-by-side picture of each frame (GDI+ | GPU) into the folder. Skips (exit 0)
 /// where Direct3D 11 can't start.
 int runGpuCheck() {
     auto wideToUtf8 = [](const std::wstring& w) {
@@ -3581,15 +3583,127 @@ int runGpuCheck() {
         report = "Adapter: " + GpuGraphics::Device::shared().adapter + "\n";
         auto gpu = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
         const int W = 720, H = 640;
-        std::vector<BYTE> a((size_t)W * H * 4), b((size_t)W * H * 4);
+        std::vector<BYTE> a((size_t)W * H * 4), b((size_t)W * H * 4), a0(a.size()), b0(b.size());
         CLSID png;
         const bool canSave = pngEncoder(png);
         const auto poses = previewPoses();
+        bool stopped = false;   // the GPU stopped: nothing more to compare
+        // One pose drawn both ways: GDI+ into ga, the GPU into gb (both W × H premultiplied BGRA). False: the GPU stopped.
+        auto drawBoth = [&](const CatPhysics& p, const CatSettings& st, const look::Paint* paint, std::vector<BYTE>& ga, std::vector<BYTE>& gb) {
+            std::fill(ga.begin(), ga.end(), 0);
+            {
+                Gdiplus::Bitmap bmp(W, H, W * 4, PixelFormat32bppPARGB, ga.data());
+                Gdiplus::Graphics g(&bmp);
+                g.Clear(Gdiplus::Color(0, 0, 0, 0));
+                g.ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
+                CatRenderer::draw(g, p, st, paint);
+            }
+            std::fill(gb.begin(), gb.end(), 0);
+            if (!gpu->begin(W, H)) return false;
+            gpu->ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
+            CatRenderer::draw(*gpu, p, st, paint);
+            return gpu->end(gb.data());
+        };
+        auto gpuStopped = [&] { report += "FAIL: the GPU " + GpuGraphics::Device::shared().problem + "\n"; ++failures; stopped = true; };
+        CatSettings plain;   // the black cat, as the part looks' base
+        plain.keyboardTheme = KeyboardTheme::ClassicMilk;
+        plain.showKeyBadges = plain.showMouseBadges = false;
+        plain.coatTheme = CatCoatTheme::ClassicBlack;
+        plain.eyeTheme = defaultEyeFor(CatCoatTheme::ClassicBlack);
+
+        // 1. Each body part on its own (as the Mac's check): where its paint shows (a frame with the look against one
+        // without) must be the same place on the GPU as with GDI+, so even a small part that's missing or misplaced fails.
+        {
+            const look::Color red{ 0xD0, 0x30, 0x30, 255 };
+            auto blob = [](double u0, double v0, double u1, double v1) {
+                return std::vector<look::Point>{ { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 } };
+            };
+            auto shape = [&](std::vector<look::Point> pts, double lineWidth) {
+                look::Shape sh;
+                sh.stroke = lineWidth > 0;
+                sh.width = lineWidth;
+                sh.color = red;
+                sh.points = std::move(pts);
+                sh.smooth = false;
+                return sh;
+            };
+            std::vector<std::pair<std::string, look::Look>> partLooks;
+            for (int k = 0; k < (int)look::Part::Count; ++k) {
+                const look::Part part = (look::Part)k;
+                // Not shown by today's drawing (as the Mac's LookPart.shownToday).
+                if (part == look::Part::Back || part == look::Part::LeftHindFront || part == look::Part::LeftHindBack ||
+                    part == look::Part::RightHindBack) continue;
+                look::Look l;
+                l.name = look::partName(part);
+                l.parts[part] = { shape(part == look::Part::Head ? blob(15, 20, 85, 75)
+                                        : look::kind(part) == look::Kind::Bending ? blob(5, -10, 95, 110) : blob(10, 10, 90, 70), 0) };
+                partLooks.push_back({ l.name, l });
+            }
+            {   // Head lines just past the map's edges: GDI+ draws nothing there, so the GPU mustn't either.
+                look::Look l;
+                l.name = "head lines past the map";
+                l.parts[look::Part::Head] = { shape({ { 10, -3 }, { 90, -3 } }, 3), shape({ { 10, 103 }, { 90, 103 } }, 3),
+                                              shape({ { -3, 10 }, { -3, 90 } }, 3), shape({ { 103, 10 }, { 103, 90 } }, 3),
+                                              shape({ { 20, -50 }, { 80, -48 } }, 12) };
+                partLooks.push_back({ l.name, l });
+            }
+            {   // The tucked hind paws show the belly's paint: a band low on the belly, mostly over the paws.
+                look::Look l;
+                l.name = "tucked paws";
+                l.parts[look::Part::Belly] = { shape(blob(14, 86, 86, 106), 0) };
+                partLooks.push_back({ l.name, l });
+            }
+            auto differs = [](const std::vector<BYTE>& x, const std::vector<BYTE>& y, size_t k) {
+                for (int c = 0; c < 4; ++c) if (std::abs((int)x[k + c] - (int)y[k + c]) > 24) return true;
+                return false;
+            };
+            double worstPart = 0;
+            std::map<std::string, int> mostShown;   // the most paint pixels each part shows in any pose (GDI+)
+            for (size_t i = 0; i < poses.size() && !stopped; ++i) {
+                CatPhysics p0;
+                poses[i].set(p0);
+                if (!drawBoth(p0, plain, nullptr, a0, b0)) { gpuStopped(); break; }
+                for (const auto& [name, l] : partLooks) {
+                    look::Paint paint(l);
+                    CatPhysics p;
+                    poses[i].set(p);
+                    if (!drawBoth(p, plain, &paint, a, b)) { gpuStopped(); break; }
+                    int inG = 0, inD = 0, apart = 0;
+                    for (size_t k = 0; k < a.size(); k += 4) {
+                        const bool g = differs(a0, a, k), d = differs(b0, b, k);
+                        inG += g; inD += d; apart += g != d;
+                    }
+                    ++frames;
+                    mostShown[name] = std::max(mostShown[name], inG);
+                    // Shown in this pose (40+ pixels with GDI+): at most 30% may be in different places (edges). Not shown:
+                    // the GPU mustn't paint 40+ either. Barely shown (10–39, like legs mostly behind the body): the GPU must
+                    // show at least a third as much, so a dropped part still fails.
+                    const double share = inG >= 40 ? (double)apart / inG : 0;
+                    worstPart = std::max(worstPart, share);
+                    if ((inG >= 40 && share > 0.3) || (inG < 40 && inD >= 40) || (inG >= 10 && inG < 40 && inD * 3 < inG)) {
+                        ++failures;
+                        char line[256];
+                        snprintf(line, sizeof line, "FAIL: %s paint, %s: GDI+ %d pixels, GPU %d, %.0f%% in different places\n", name.c_str(),
+                                 wideToUtf8(poses[i].name).c_str(), inG, inD, share * 100);
+                        report += line;
+                    }
+                }
+            }
+            char line[256];
+            snprintf(line, sizeof line, "  parts: %d looks x %d poses, at most %.0f%% of a part's paint in different places\n",
+                     (int)partLooks.size(), (int)poses.size(), worstPart * 100);
+            report += line;
+            std::string unseen;   // under 10 pixels in every pose: can't be checked here (nobody sees them today either)
+            for (const auto& [name, l] : partLooks)
+                if (name != "head lines past the map" && mostShown[name] < 10) unseen += (unseen.empty() ? "" : ", ") + name;
+            if (!unseen.empty()) report += "  not shown by any preview pose (so not checked): " + unseen + "\n";
+        }
+
+        // 2. Whole looks: the frames must match apart from edge smoothing and head lines.
         for (const std::wstring& file : files) {
+            if (stopped) break;
             std::unique_ptr<look::Paint> paint;
-            CatSettings st;
-            st.keyboardTheme = KeyboardTheme::ClassicMilk;
-            st.showKeyBadges = st.showMouseBadges = false;
+            CatSettings st = plain;
             std::string name = "no look";
             if (!file.empty()) {
                 look::Result r = readLookFile(file);
@@ -3602,18 +3716,7 @@ int runGpuCheck() {
             for (size_t i = 0; i < poses.size(); ++i) {
                 CatPhysics p;
                 poses[i].set(p);
-                std::fill(a.begin(), a.end(), 0);
-                {
-                    Gdiplus::Bitmap bmp(W, H, W * 4, PixelFormat32bppPARGB, a.data());
-                    Gdiplus::Graphics g(&bmp);
-                    g.Clear(Gdiplus::Color(0, 0, 0, 0));
-                    g.ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
-                    CatRenderer::draw(g, p, st, paint.get());
-                }
-                gpu->begin(W, H);
-                gpu->ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
-                CatRenderer::draw(*gpu, p, st, paint.get());
-                gpu->end(b.data());
+                if (!drawBoth(p, st, paint.get(), a, b)) { gpuStopped(); break; }
                 int over = 0, painted = 0;
                 for (size_t k = 0; k < a.size(); k += 4) {
                     if (b[k + 3]) ++painted;
@@ -3760,7 +3863,7 @@ int benchWay = 0;
 std::unique_ptr<GpuGraphics> benchGpu;   // freed before GDI+ shuts down
 GpuGraphics* benchCanvas() {
     if (!gpuVsGdiplus) return gpuCanvas();
-    if (benchWay == 0) return nullptr;
+    if (benchWay == 0 || !GpuGraphics::available()) return nullptr;
     if (!benchGpu) benchGpu = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
     return benchGpu.get();
 }
@@ -3768,15 +3871,15 @@ GpuGraphics* benchCanvas() {
 /// Draws one frame exactly as tickAndRender / renderFriendCat do.
 void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings& st, const Scene& scene,
                const claude::Center& bubbles) {
-    if (GpuGraphics* gpu = benchCanvas()) {   // WHISKU_GPU=1: the GPU, read back into the buffer (as the window does)
-        gpu->begin(w, h);
+    GpuGraphics* gpu = benchCanvas();
+    if (gpu && gpu->begin(w, h)) {   // WHISKU_GPU=1: the GPU, read back into the buffer (as the window does)
         gpu->ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
         CatRenderer::draw(*gpu, p, st, scene.friendCat ? nullptr : benchLook);
         if (scene.friendCat) drawFriendLabel(*gpu, L"Mochi · online", false);
         if (scene.claudeBubbles) bubbles.draw(*gpu, nowSeconds());
-        gpu->end(buf.bits);
+        const bool drawn = gpu->end(buf.bits);
         textcache::dropLoose();
-        return;
+        if (drawn) return;
     }
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(buf.bits));
     Gdiplus::Graphics g(&bmp);
@@ -3940,6 +4043,8 @@ int runRender() {
             }
         }
     }
+    if (gpuVsGdiplus && !GpuGraphics::available())
+        log += "WARNING: the GPU stopped during the run (" + GpuGraphics::Device::shared().problem + "); \"now\" frames after that were GDI+\n";
     log += "CPU at 60 fps = measured time per frame (moving + drawing) x 60, as a share of one core.\n";
     log += "Sending frames to the screen is extra: see --bench-present.\n";
     writeLog(L"whisku-bench-render.txt", log);

@@ -17,5 +17,5 @@ cd "$ROOT/windows"
 "$PREFIX-windres" app.rc -O coff -o "$OUT/app_res.o"
 "$PREFIX-g++" -std=c++17 -O2 -mwindows -municode -DUNICODE -D_UNICODE -static \
     src/main.cpp "$OUT/app_res.o" -o "$OUT/Whisku.exe" \
-    -luser32 -lgdi32 -lgdiplus -ld3d11 -lshell32 -ladvapi32 -lwinhttp -lwtsapi32 -lbcrypt -lole32 -loleaut32 -lcomdlg32 -luuid -lcomctl32
+    -luser32 -lgdi32 -lgdiplus -lshell32 -ladvapi32 -lwinhttp -lwtsapi32 -lbcrypt -lole32 -loleaut32 -lcomdlg32 -luuid -lcomctl32
 echo "Windows build OK (MinGW)"

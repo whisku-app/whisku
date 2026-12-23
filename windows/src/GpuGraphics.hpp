@@ -135,8 +135,12 @@ float4 psHead(VOut i) : SV_Target {
         bool start() {
             D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
             D3D_FEATURE_LEVEL got;
-            const HRESULT made = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 3,
-                                                   D3D11_SDK_VERSION, &dev, &got, &ctx);
+            // Loaded by hand, so Whisku doesn't load Direct3D at all unless the GPU is asked for.
+            HMODULE d3d = LoadLibraryW(L"d3d11.dll");
+            auto create = d3d ? (PFN_D3D11_CREATE_DEVICE)GetProcAddress(d3d, "D3D11CreateDevice") : nullptr;
+            if (!create) { problem = "d3d11.dll is missing"; return false; }
+            const HRESULT made = create(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 3,
+                                        D3D11_SDK_VERSION, &dev, &got, &ctx);
             if (FAILED(made)) { char t[64]; snprintf(t, sizeof t, "no Direct3D 11 device (0x%08lX)", (unsigned long)made); problem = t; return false; }
             IDXGIDevice* dx = nullptr;
             if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx)) && dx) {
@@ -153,6 +157,8 @@ float4 psHead(VOut i) : SV_Target {
             }
             UINT q = 0;
             if (FAILED(dev->CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, 4, &q)) || q == 0) samples = 1;
+            q = 0;
+            if (FAILED(dev->CheckMultisampleQualityLevels(DXGI_FORMAT_D24_UNORM_S8_UINT, 4, &q)) || q == 0) samples = 1;
             // Shaders compiled at start (d3dcompiler_47 comes with Windows 10), loaded by hand so nothing extra links in.
             HMODULE lib = LoadLibraryW(L"d3dcompiler_47.dll");
             if (!lib) { problem = "d3dcompiler_47.dll is missing"; return false; }
@@ -193,6 +199,9 @@ float4 psHead(VOut i) : SV_Target {
             auto blend = [&](int kind, ID3D11BlendState** out) {
                 D3D11_BLEND_DESC d = {};
                 auto& r = d.RenderTarget[0];
+                r.SrcBlend = r.SrcBlendAlpha = D3D11_BLEND_ONE;   // valid values even where blending is off
+                r.DestBlend = r.DestBlendAlpha = D3D11_BLEND_ZERO;
+                r.BlendOp = r.BlendOpAlpha = D3D11_BLEND_OP_ADD;
                 r.RenderTargetWriteMask = kind == 3 ? 0 : D3D11_COLOR_WRITE_ENABLE_ALL;
                 if (kind != 3) {
                     r.BlendEnable = TRUE;
@@ -212,7 +221,8 @@ float4 psHead(VOut i) : SV_Target {
             auto ds = [&](D3D11_COMPARISON_FUNC fn, UINT8 read, UINT8 write, D3D11_STENCIL_OP passFront, D3D11_STENCIL_OP passBack,
                           ID3D11DepthStencilState** out) {
                 D3D11_DEPTH_STENCIL_DESC d = {};
-                d.DepthEnable = FALSE; d.StencilEnable = TRUE; d.StencilReadMask = read; d.StencilWriteMask = write;
+                d.DepthEnable = FALSE; d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; d.DepthFunc = D3D11_COMPARISON_ALWAYS;
+                d.StencilEnable = TRUE; d.StencilReadMask = read; d.StencilWriteMask = write;
                 d.FrontFace = { D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, passFront, fn };
                 d.BackFace = { D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, passBack, fn };
                 dev->CreateDepthStencilState(&d, out);
@@ -230,6 +240,7 @@ float4 psHead(VOut i) : SV_Target {
             D3D11_SAMPLER_DESC sd = {};
             sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
             sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
             sd.MaxLOD = D3D11_FLOAT32_MAX;
             dev->CreateSamplerState(&sd, &nearest);
             sd.Filter = D3D11_FILTER_ANISOTROPIC; sd.MaxAnisotropy = 16;
@@ -239,9 +250,16 @@ float4 psHead(VOut i) : SV_Target {
             dev->CreateBuffer(&bd, nullptr, &box);
             bd.ByteWidth = 64;
             dev->CreateBuffer(&bd, nullptr, &pixel);
-            const bool all = box && pixel && raster && nearest && smooth && cover && windAny && clipCutInside && blendDestIn && layoutPosUV;
-            if (!all && problem.empty()) problem = "a Direct3D state couldn't be made";
-            return all;
+            struct Named { const char* name; const void* p; };
+            const Named objects[] = { { "vsPos", vsPos }, { "vsPosUV", vsPosUV }, { "layoutPos", layoutPos }, { "layoutPosUV", layoutPosUV },
+                { "psColor", psColor }, { "psImage", psImage }, { "psHead", psHead }, { "psFade", psFade },
+                { "blendNormal", blendNormal }, { "blendDestIn", blendDestIn }, { "blendCopy", blendCopy }, { "blendNone", blendNone },
+                { "raster", raster }, { "windNonZero", windNonZero }, { "windEvenOdd", windEvenOdd }, { "windAny", windAny },
+                { "cover", cover }, { "inClip", inClip }, { "clipSet", clipSet }, { "clipClear", clipClear }, { "clipCut", clipCut },
+                { "clipCutInside", clipCutInside }, { "clearCount", clearCount }, { "nearest", nearest }, { "smooth", smooth },
+                { "box", box }, { "pixel", pixel } };
+            for (const Named& n : objects) if (!n.p) { problem = std::string("Direct3D couldn't make ") + n.name; return false; }
+            return true;
         }
     };
 
@@ -257,13 +275,21 @@ float4 psHead(VOut i) : SV_Target {
         ID3D11ShaderResourceView* srv = nullptr;
         RECT box{};                             // frame pixels
         int appliedClip = -1;
+        bool ok() const { return color && rtv && depth && dsv && resolved && srv; }
         void release() {
             for (IUnknown* p : std::initializer_list<IUnknown*>{ color, rtv, depth, dsv, resolved, srv }) if (p) p->Release();
             *this = Target();
         }
     };
 
-    explicit GpuGraphics(Device& d) : d_(d) {}
+    explicit GpuGraphics(Device& d) : d_(d) { layerPool_.reserve(32); }   // never moves while layers point into it
+
+    /// Stops the GPU for good (this frame and every later one are drawn by GDI+): a resource couldn't be made, or the
+    /// device was lost (driver update, sleep, a graphics card removed).
+    void fail(const std::string& why) {
+        if (d_.ok) d_.problem = "stopped: " + why;
+        d_.ok = false;
+    }
     ~GpuGraphics() {
         frame_.release();
         for (auto& l : layerPool_) l.release();
@@ -277,8 +303,10 @@ float4 psHead(VOut i) : SV_Target {
     // MARK: A frame
 
     /// Starts a frame of w × h pixels.
-    void begin(int w, int h) {
-        if (w != w_ || h != h_) {
+    /// Starts a frame w × h; false: the GPU can't draw it (draw this frame with GDI+).
+    bool begin(int w, int h) {
+        if (!d_.ok) return false;
+        if (w != w_ || h != h_ || !frame_.ok() || !staging_) {
             frame_.release();
             for (auto& l : layerPool_) l.release();
             layerPool_.clear();
@@ -289,6 +317,7 @@ float4 psHead(VOut i) : SV_Target {
             td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
             td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_STAGING; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
             d_.dev->CreateTexture2D(&td, nullptr, &staging_);
+            if (!frame_.ok() || !staging_) { fail("the frame's textures couldn't be made"); w_ = h_ = 0; return false; }
         }
         layersUsed_ = 0;
         state_ = State();
@@ -297,19 +326,27 @@ float4 psHead(VOut i) : SV_Target {
         frame_.appliedClip = -1;
         verts_.clear();
         bind(frame_, true);
+        return true;
     }
 
     /// Ends the frame and copies it into `bits` (premultiplied BGRA, w × h, rows top first), as GDI+ would have drawn it.
-    void end(void* bits) {
+    /// False: the GPU stopped during the frame and `bits` is unchanged (draw this frame with GDI+).
+    bool end(void* bits) {
         while (targets_.size() > 1) popLayer();
+        if (!d_.ok) return false;
         flushVertices();
         resolve(frame_);
         d_.ctx->CopyResource(staging_, frame_.resolved);
         D3D11_MAPPED_SUBRESOURCE m;
-        if (SUCCEEDED(d_.ctx->Map(staging_, 0, D3D11_MAP_READ, 0, &m))) {
-            for (int y = 0; y < h_; ++y) std::memcpy((BYTE*)bits + (size_t)y * w_ * 4, (BYTE*)m.pData + (size_t)y * m.RowPitch, (size_t)w_ * 4);
-            d_.ctx->Unmap(staging_, 0);
+        if (FAILED(d_.ctx->Map(staging_, 0, D3D11_MAP_READ, 0, &m))) {
+            char t[64];
+            snprintf(t, sizeof t, "the frame couldn't be read back (device 0x%08lX)", (unsigned long)d_.dev->GetDeviceRemovedReason());
+            fail(t);
+            return false;
         }
+        for (int y = 0; y < h_; ++y) std::memcpy((BYTE*)bits + (size_t)y * w_ * 4, (BYTE*)m.pData + (size_t)y * m.RowPitch, (size_t)w_ * 4);
+        d_.ctx->Unmap(staging_, 0);
+        return true;
     }
 
     // MARK: GDI+'s calls (the ones the drawing code uses)
@@ -506,7 +543,14 @@ float4 psHead(VOut i) : SV_Target {
         if (!t) {
             if (layerPool_.size() > 24) { for (size_t i = layersUsed_; i < layerPool_.size(); ++i) layerPool_[i].release();
                                           layerPool_.resize(layersUsed_); }
-            layerPool_.push_back(makeTarget(box));
+            Target made = makeTarget(box);
+            if (!made.ok()) {   // the GPU stops; drawing carries on into the frame, which end() then drops
+                made.release();
+                fail("a layer's textures couldn't be made");
+                targets_.push_back(&frame_);
+                return;
+            }
+            layerPool_.push_back(made);
             std::swap(layerPool_.back(), layerPool_[layersUsed_]);
             t = &layerPool_[layersUsed_];
         }
@@ -522,6 +566,7 @@ float4 psHead(VOut i) : SV_Target {
     void popLayer(Gdiplus::PointF from = {}, Gdiplus::PointF to = {}, const float* fade = nullptr) {
         if (targets_.size() < 2) return;
         Target* layer = targets_.back();
+        if (layer == &frame_ || !d_.ok) { targets_.pop_back(); bind(*targets_.back(), false); return; }   // see pushLayer
         if (fade) {
             flushVertices();
             // Destination-in: every pixel times the fade at its place.
@@ -552,6 +597,7 @@ float4 psHead(VOut i) : SV_Target {
         Tex out;
         if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return out;
         Target t = makeTarget(RECT{ 0, 0, w, h });
+        if (!t.ok()) { t.release(); fail("a picture's textures couldn't be made"); return out; }
         const State savedState = state_;
         const std::vector<State> savedStates = states_;
         targets_.push_back(&t);
@@ -567,9 +613,10 @@ float4 psHead(VOut i) : SV_Target {
         if (SUCCEEDED(d_.dev->CreateTexture2D(&td, nullptr, &out.t))) {
             d_.ctx->CopySubresourceRegion(out.t, 0, 0, 0, 0, t.resolved, 0, nullptr);
             d_.dev->CreateShaderResourceView(out.t, nullptr, &out.srv);
-            d_.ctx->GenerateMips(out.srv);
+            if (out.srv) d_.ctx->GenerateMips(out.srv);
             out.w = w; out.h = h;
         }
+        if (!out.srv) { out.release(); fail("a picture's texture couldn't be made"); }
         t.release();
         targets_.pop_back();
         state_ = savedState;
@@ -591,20 +638,6 @@ float4 psHead(VOut i) : SV_Target {
         setColor(color, state_.alpha);
         drawQuadDevice(std::floor(box.X) - 1, std::floor(box.Y) - 1, std::ceil(box.GetRight()) + 1, std::ceil(box.GetBottom()) + 1,
                        d_.psColor, d_.blendNormal, d_.cover, 0);
-    }
-
-    /// A texture with mipmaps from premultiplied BGRA pixels (look pictures).
-    Tex makePicture(const void* pixels, int w, int h) {
-        Tex t; t.w = w; t.h = h;
-        D3D11_TEXTURE2D_DESC td = {};
-        td.Width = w; td.Height = h; td.MipLevels = 0; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT;
-        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-        if (FAILED(d_.dev->CreateTexture2D(&td, nullptr, &t.t))) return t;
-        d_.ctx->UpdateSubresource(t.t, 0, nullptr, pixels, (UINT)w * 4, 0);
-        d_.dev->CreateShaderResourceView(t.t, nullptr, &t.srv);
-        d_.ctx->GenerateMips(t.srv);
-        return t;
     }
 
     /// A textured triangle mesh in the current space (x, y user units; u, v 0…1), inside the clip, smoothed.
@@ -670,11 +703,12 @@ private:
     std::unique_ptr<Gdiplus::Bitmap> measureBitmap_;
     std::unique_ptr<Gdiplus::Graphics> measure_;
 
-    Gdiplus::Matrix& matrix() {
-        static thread_local Gdiplus::Matrix m;
-        m.SetElements(state_.m[0], state_.m[1], state_.m[2], state_.m[3], state_.m[4], state_.m[5]);
-        return m;
+    Gdiplus::Matrix& matrix() {   // a member, not a static: GDI+ objects must go before GDI+ shuts down
+        if (!matrix_) matrix_ = std::make_unique<Gdiplus::Matrix>();
+        matrix_->SetElements(state_.m[0], state_.m[1], state_.m[2], state_.m[3], state_.m[4], state_.m[5]);
+        return *matrix_;
     }
+    std::unique_ptr<Gdiplus::Matrix> matrix_;
     void get(Gdiplus::Matrix& m) const { m.SetElements(state_.m[0], state_.m[1], state_.m[2], state_.m[3], state_.m[4], state_.m[5]); }
     void set(const Gdiplus::Matrix& m) { m.GetElements(state_.m); }
 
