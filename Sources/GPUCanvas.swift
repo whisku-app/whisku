@@ -300,19 +300,49 @@ final class GPUCanvas: Canvas {
         arenas.append(contentsOf: frameArenas[frameSlot])
         frameArenas[frameSlot] = []
         arena = nil; arenaOffset = 0
+        bytesThisBuffer = 0
         startEncoder(t, clear: true)
     }
 
-    /// Ends the frame: everything is resolved into the target. The caller commits (and presents).
-    func end() {
+    /// Making pictures (not frames): when this frame's vertex memory passes this many bytes, the work so far is sent
+    /// to the GPU and the memory reused, so a huge look never needs it all at once.
+    var flushLimit: Int?
+    private var bytesThisBuffer = 0
+
+    /// Sends the work so far and waits for it, then carries on in a new command buffer (only with flushLimit set).
+    private func flushIfNeeded() {
+        guard let limit = flushLimit, bytesThisBuffer > limit, let cb = commandBuffer, targets.count == 1, let t = targets.first,
+              let e = t.encoder else { return }
+        e.setColorStoreAction(.store, index: 0)
+        e.setStencilStoreAction(.store)
+        e.endEncoding()
+        t.encoder = nil
+        cb.commit()
+        cb.waitUntilCompleted()
+        // Everything that buffer used is free again.
+        if let a = arena { arenas.append(a); arena = nil }
+        arenas.append(contentsOf: frameArenas[frameSlot])
+        frameArenas[frameSlot] = []
+        arenaOffset = 0
+        bytesThisBuffer = 0
+        commandBuffer = gpu.queue.makeCommandBuffer()
+        startEncoder(t, clear: false)
+    }
+
+    /// Ends the frame: everything is resolved into the target. The caller commits (and presents) the command buffer it
+    /// gets back (a new one if work was sent on the way: see flushLimit).
+    @discardableResult
+    func end() -> MTLCommandBuffer? {
+        let cb = commandBuffer
         while targets.count > 1 { endTransparencyLayer() }
-        guard let t = targets.first, let enc = t.encoder else { return }
+        guard let t = targets.first, let enc = t.encoder else { return cb }
         enc.setColorStoreAction(gpu.samples > 1 ? .multisampleResolve : .store, index: 0)
         enc.setStencilStoreAction(.dontCare)
         enc.endEncoding()
         t.encoder = nil
         if let a = arena { frameArenas[frameSlot].append(a); arena = nil }
         commandBuffer = nil
+        return cb
     }
 
     private func makeTexture(_ format: MTLPixelFormat, msaa: Bool) -> MTLTexture {
@@ -348,6 +378,7 @@ final class GPUCanvas: Canvas {
     /// Room for `bytes` in this frame's vertex memory: the buffer and the offset to write at.
     private func reserve(_ bytes: Int) -> (MTLBuffer, Int) {
         let need = (bytes + 255) & ~255
+        bytesThisBuffer += need
         if let a = arena, arenaOffset + need <= a.length {
             let o = arenaOffset; arenaOffset += need; return (a, o)
         }
@@ -703,10 +734,9 @@ final class GPUCanvas: Canvas {
         var minX = Float.infinity, minY = Float.infinity, maxX = -Float.infinity, maxY = -Float.infinity
         var any = false
         applyClip()
-        let e = enc
-        e.setRenderPipelineState(gpu.stencilOnly)
-        e.setStencilReferenceValue(0x81)
-        e.setDepthStencilState(gpu.windAny)
+        enc.setRenderPipelineState(gpu.stencilOnly)
+        enc.setStencilReferenceValue(0x81)
+        enc.setDepthStencilState(gpu.windAny)
         make { triangles in
             guard triangles.count >= 3 else { return }
             for p in triangles { minX = min(minX, p.x); maxX = max(maxX, p.x); minY = min(minY, p.y); maxY = max(maxY, p.y) }
@@ -714,15 +744,20 @@ final class GPUCanvas: Canvas {
             let (buf, off) = reserve(bytes)
             triangles.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
             vertexCount += triangles.count
-            e.setVertexBuffer(buf, offset: off, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: triangles.count)
+            enc.setVertexBuffer(buf, offset: off, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: triangles.count)
             drawCalls += 1
             any = true
+            flushIfNeeded()   // the counts so far stay in the stencil
+            enc.setRenderPipelineState(gpu.stencilOnly)
+            enc.setStencilReferenceValue(0x81)
+            enc.setDepthStencilState(gpu.windAny)
         }
         guard any else { return }
         let box = CGRect(x: CGFloat(minX), y: CGFloat(minY), width: CGFloat(maxX - minX), height: CGFloat(maxY - minY)).insetBy(dx: -1, dy: -1)
         guard let q = quad(box) else { return }
         var c = premultiplied(GPUCanvas.rgba(color))
+        let e = enc
         e.setRenderPipelineState(gpu.color[gs.blend]!)
         e.setStencilReferenceValue(0)
         e.setDepthStencilState(gpu.cover)

@@ -25,6 +25,7 @@ final class LookPictures {
     init(_ paint: LookPaint, gpu: GPUCanvas.GPU) {
         let t0 = DispatchTime.now().uptimeNanoseconds
         if let canvas = GPUCanvas() {
+            canvas.flushLimit = 16 << 20   // send the work in pieces of about 16 MB, so huge lines don't pile up
             for (part, list) in LookPictures.pictureShapes(paint) {
                 if let p = LookPictures.buildGPU(part, list, canvas: canvas) { parts[part] = p }
             }
@@ -120,10 +121,10 @@ final class LookPictures {
                 canvas.addPath(p); canvas.fillPath(using: .evenOdd)
             }
         }
-        canvas.end()
-        if let bl = cb.makeBlitCommandEncoder() { bl.generateMipmaps(for: tex); bl.endEncoding() }
-        cb.commit()
-        cb.waitUntilCompleted()
+        let last = canvas.end() ?? cb
+        if let bl = last.makeBlitCommandEncoder() { bl.generateMipmaps(for: tex); bl.endEncoding() }
+        last.commit()
+        last.waitUntilCompleted()
         return Picture(tex: tex, rect: r)
     }
 
