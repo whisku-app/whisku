@@ -104,6 +104,9 @@ jobs:
       - name: Check covered eye pixels
         run: bash scripts/check-eye-closure.sh
 
+      - name: Check the GPU drawing against Core Graphics (skips without Metal)
+        run: bash scripts/check-gpu.sh
+
       - name: Check translations (placeholders, symbols, names and links kept)
         run: python3 tests/l10n/check-translations.py --errors
 

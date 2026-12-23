@@ -26,6 +26,76 @@ enum GPUCompare {
         td.usage = [.renderTarget, .shaderRead]; td.storageMode = .shared
         let target = canvas.gpu.device.makeTexture(descriptor: td)!
         var failures = 0, frames = 0, worst = 0.0
+        /// One pose drawn both ways: (Core Graphics bytes, GPU bytes), both w × h BGRA, rows top first.
+        func drawBoth(_ physics: CatPhysics) -> ([UInt8], [UInt8]) {
+            ctx.clear(CGRect(x: 0, y: 0, width: 360, height: 320))
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = graphics
+            CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: false)
+            NSGraphicsContext.restoreGraphicsState()
+            let cb = canvas.gpu.queue.makeCommandBuffer()!
+            canvas.begin(into: target, scale: scale, commandBuffer: cb)
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = nil
+            CatRenderer.draw(in: canvas, physics: physics, showPermissionPill: false)
+            NSGraphicsContext.restoreGraphicsState()
+            canvas.end(); cb.commit(); cb.waitUntilCompleted()
+            var gpuBytes = [UInt8](repeating: 0, count: w * h * 4)
+            target.getBytes(&gpuBytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            var cgBytes = [UInt8](repeating: 0, count: w * h * 4)
+            let cg = ctx.data!.bindMemory(to: UInt8.self, capacity: ctx.bytesPerRow * h)
+            for y in 0..<h { for x in 0..<(w * 4) { cgBytes[y * w * 4 + x] = cg[y * ctx.bytesPerRow + x] } }
+            return (cgBytes, gpuBytes)
+        }
+        func differs(_ a: [UInt8], _ b: [UInt8], _ p: Int, by limit: Int) -> Bool {
+            for k in 0..<4 where abs(Int(a[p + k]) - Int(b[p + k])) > limit { return true }
+            return false
+        }
+
+        // 1. Each body part on its own: where its paint shows (a frame with the look against one without) must be the
+        // same place on the GPU as in Core Graphics, so even a small part that's missing or misplaced fails.
+        let red = LookColor(r: 0xD0, g: 0x30, b: 0x30, a: 255)
+        func blob(_ u0: Double, _ v0: Double, _ u1: Double, _ v1: Double) -> [LookPoint] {
+            [LookPoint(u: u0, v: v0), LookPoint(u: u1, v: v0), LookPoint(u: u1, v: v1), LookPoint(u: u0, v: v1)]
+        }
+        var partLooks: [(String, Look)] = []
+        for part in LookPart.allCases where part.shownToday {
+            let pts = part == .head ? blob(15, 20, 85, 75) : part.kind == .bending ? blob(5, -10, 95, 110) : blob(10, 10, 90, 70)
+            partLooks.append((part.rawValue, Look(name: part.rawValue, base: .black, colors: [:],
+                                                  parts: [part: [LookShape(paint: .fill, color: red, points: pts, holes: [], smooth: false)]])))
+        }
+        // The tucked hind paws show the belly's paint: a band low on the belly, mostly over the paws.
+        partLooks.append(("tucked paws", Look(name: "paws", base: .black, colors: [:],
+                                              parts: [.belly: [LookShape(paint: .fill, color: red, points: blob(14, 86, 86, 106), holes: [], smooth: false)]])))
+        var worstPart = 0.0
+        for pose in LookPreview.poses {
+            CatRenderer.activeLook = nil
+            CatRenderer.pictureThemes = (keyboard: .classicMilk, eye: CatCoatTheme.classicBlack.defaultEye)
+            let physics0 = CatPhysics(); pose.set(physics0)
+            let (cg0, gpu0) = drawBoth(physics0)
+            for (name, look) in partLooks {
+                CatRenderer.activeLook = LookPaint(look)
+                let physics = CatPhysics(); pose.set(physics)
+                let (cg1, gpu1) = drawBoth(physics)
+                var a = 0, b = 0, x = 0
+                for p in stride(from: 0, to: w * h * 4, by: 4) {
+                    let inCG = differs(cg0, cg1, p, by: 24), inGPU = differs(gpu0, gpu1, p, by: 24)
+                    if inCG { a += 1 }; if inGPU { b += 1 }; if inCG != inGPU { x += 1 }
+                }
+                frames += 1
+                // Shown in this pose (at least 40 pixels of paint in Core Graphics): at most 30% may differ in place
+                // (edges); not shown: the GPU mustn't paint anything either.
+                let share = a >= 40 ? Double(x) / Double(a) : 0
+                worstPart = max(worstPart, share)
+                if (a >= 40 && share > 0.3) || (a < 40 && b >= 40) {
+                    failures += 1
+                    print(String(format: "FAIL: %@ paint, %@: Core Graphics %d pixels, GPU %d, %.0f%% in different places",
+                                 name as NSString, pose.name as NSString, a, b, share * 100))
+                }
+            }
+        }
+        print(String(format: "  parts: %d looks × %d poses, at most %.0f%% of a part's paint in different places", partLooks.count,
+                     LookPreview.poses.count, worstPart * 100))
+
+        // 2. Whole looks: the frames must match apart from edge smoothing and head lines.
         for path in args[(i + 1)...] {
             var paint: LookPaint?
             if path != "none" {
