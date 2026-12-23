@@ -2060,10 +2060,16 @@ inline void remove(const std::wstring& file) {
 
 }  // namespace looks
 
+/// The look ready to draw: the same look with other colors reuses what's drawn now (its pieces and pictures).
+std::unique_ptr<look::Paint> paintFor(const look::Look& l, const std::unique_ptr<look::Paint>& current) {
+    if (current && look::sameShapes(current->look(), l)) return current->recolored(l);
+    return std::make_unique<look::Paint>(l);
+}
+
 /// Wears a look: the coat setting becomes its base cat, and the eye color setting the closest of the six to its eye
 /// color (what Cat Link sends). `notifyFriend`: save and tell Cat Link if either changed.
 void wear(AppState& app, const look::Look& l, bool notifyFriend) {
-    app.lookPaint = std::make_unique<look::Paint>(l);
+    app.lookPaint = paintFor(l, app.lookPaint);
     const CatCoatTheme coat = app.lookPaint->baseCoat;   // the Shorthair, not the black cat its look is drawn on
     EyeColorTheme eye = defaultEyeFor(coat);
     if (auto e = app.lookPaint->color(look::ColorKey::Eyes)) eye = nearestEye({ e->GetR(), e->GetG(), e->GetB(), 255 });
@@ -2114,7 +2120,7 @@ void applySelectedLook(AppState& app, bool notifyFriend = false) {
         wear(app, *l, notifyFriend);
         if (!notifyFriend) app.settings.saveToRegistry();
         // Colors picked but not saved stay on the cat (only for this look).
-        if (app.draftFile == looks::selected()) app.lookPaint = std::make_unique<look::Paint>(drafted(app, *l));
+        if (app.draftFile == looks::selected()) app.lookPaint = paintFor(drafted(app, *l), app.lookPaint);
         else { app.draftFile.clear(); app.draft.clear(); }
     } else {   // nothing to wear (the folder can't be written): the coat setting's cat
         looks::setSelected(L"");
@@ -2134,7 +2140,7 @@ void draftColor(AppState& app, look::ColorKey key, const std::optional<look::Col
     if (looks::sameColor(looks::ownColor(*l, key), color)) app.draft.erase(key);   // its own color again: no change
     else app.draft[key] = color;
     if (app.draft.empty()) app.draftFile.clear();
-    app.lookPaint = std::make_unique<look::Paint>(drafted(app, *l));
+    app.lookPaint = paintFor(drafted(app, *l), app.lookPaint);
 }
 
 bool hasUnsavedColors(const AppState& app) { return !app.draft.empty(); }

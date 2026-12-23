@@ -90,12 +90,21 @@ struct Shape {
     bool smooth = true;
 };
 
+inline bool operator==(const Color& a, const Color& b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+inline bool operator==(const Point& a, const Point& b) { return a.u == b.u && a.v == b.v; }
+inline bool operator==(const Shape& a, const Shape& b) {
+    return a.stroke == b.stroke && a.width == b.width && a.color == b.color && a.points == b.points && a.holes == b.holes && a.smooth == b.smooth;
+}
+
 struct Look {
     std::string name;                     // UTF-8, cleaned
     Base base = Base::Black;
     std::map<ColorKey, Color> colors;
     std::map<Part, std::vector<Shape>> parts;
 };
+
+/// Whether two looks have the same base and paint (only their colors may differ): then they share pieces and pictures.
+inline bool sameShapes(const Look& a, const Look& b) { return a.base == b.base && a.parts == b.parts; }
 
 struct Problem {
     enum Level { Error, Warning, Note } level = Error;

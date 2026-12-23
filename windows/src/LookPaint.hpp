@@ -387,17 +387,15 @@ public:
 
     explicit Paint(const Look& look) : Paint(look, baseCoatOf(look.base)) {}
 
+    /// The same look with other colors (the color row's picks): the pieces and pictures, which come from the shapes
+    /// alone, are shared, so nothing is cut or made again. Only for a look with the same base and shapes (sameShapes).
+    std::unique_ptr<Paint> recolored(const Look& look) const {
+        return std::unique_ptr<Paint>(new Paint(look, baseCoatOf(look.base), shaped_));
+    }
+
     Paint(const Look& look, CatCoatTheme base) : look_(look) {
-        // On a Shorthair or Orange & white base, the built-in look's colors and paint come first (their pattern is
-        // paint), and the cat is drawn as the black cat's shape in those colors (as on the Mac).
         const Look* builtinBase = look.base == Base::Black ? nullptr : builtinLook(look.base);
-        baseCoat = base;
-        coat = builtinBase || base == CatCoatTheme::Shorthair || base == CatCoatTheme::OrangeWhite ? CatCoatTheme::ClassicBlack : base;
-        std::map<ColorKey, look::Color> all;
-        if (builtinBase) all = builtinBase->colors;
-        for (const auto& [key, c] : baseColors(look.base)) all[key] = c;
-        for (const auto& [key, c] : look.colors) all[key] = c;
-        for (const auto& [key, c] : all) colors_[key] = Gdiplus::Color(c.a, c.r, c.g, c.b);
+        setColors(look, base);
         std::map<Part, std::vector<Shape>> allParts;
         if (builtinBase) allParts = builtinBase->parts;
         for (const auto& [part, shapes] : look.parts) allParts[part].insert(allParts[part].end(), shapes.begin(), shapes.end());
@@ -829,7 +827,17 @@ public:
     // MARK: Paint as pictures for the GPU (as the Mac's LookPictures)
 
     struct Pic { GpuGraphics::Tex tex; Gdiplus::RectF rect; };
-    ~Paint() { for (auto& kv : pictures_) kv.second.tex.release(); }
+
+    /// What comes from the shapes alone, shared by a look and its recolored copies.
+    struct Shaped {
+        std::map<Part, std::vector<Piece>> pieces;
+        std::map<Part, bool> needsClip;
+        std::vector<size_t> pawPieces;   // belly pieces that reach the tucked hind paws
+        std::map<Part, std::vector<std::vector<std::vector<float>>>> turned;   // drawShifted's cut belly, made once
+        std::map<Part, Pic> pictures;
+        bool picturesMade = false;
+        ~Shaped() { for (auto& kv : pictures) kv.second.tex.release(); }
+    };
 
     /// What a part's picture covers: grid −50…150 in the part's rest cat units (the head: its map 0…100).
     static Gdiplus::RectF pictureRect(Part part) {
@@ -846,8 +854,9 @@ public:
     }
 
 private:
-    mutable std::map<Part, Pic> pictures_;
-    mutable bool picturesMade_ = false;
+    std::shared_ptr<Shaped> shaped_ = std::make_shared<Shaped>();
+    std::map<Part, Pic>& pictures_ = shaped_->pictures;
+    bool& picturesMade_ = shaped_->picturesMade;
 
     /// A part's picture (all made the first time the GPU draws this look).
     const Pic* picture(GpuGraphics& g, Part part) const {
@@ -923,11 +932,29 @@ private:
     }
 
     Look look_;
-    std::map<Part, std::vector<Piece>> pieces_;
-    mutable std::map<Part, std::vector<std::vector<std::vector<float>>>> turned_;   // drawShifted's cut belly, made once
-    std::map<Part, bool> needsClip_;
+    std::map<Part, std::vector<Piece>>& pieces_ = shaped_->pieces;
+    std::map<Part, std::vector<std::vector<std::vector<float>>>>& turned_ = shaped_->turned;
+    std::map<Part, bool>& needsClip_ = shaped_->needsClip;
     std::map<ColorKey, Gdiplus::Color> colors_;
-    std::vector<size_t> pawPieces_;   // belly pieces that reach the tucked hind paws
+    std::vector<size_t>& pawPieces_ = shaped_->pawPieces;
+
+    Paint(const Look& look, CatCoatTheme base, std::shared_ptr<Shaped> shared) : shaped_(std::move(shared)), look_(look) {
+        setColors(look, base);
+    }
+
+    /// The cat's own colors: on a Shorthair or Orange & white base, the built-in look's colors and paint come first
+    /// (their pattern is paint), and the cat is drawn as the black cat's shape in those colors (as on the Mac).
+    void setColors(const Look& look, CatCoatTheme base) {
+        const Look* builtinBase = look.base == Base::Black ? nullptr : builtinLook(look.base);
+        baseCoat = base;
+        coat = builtinBase || base == CatCoatTheme::Shorthair || base == CatCoatTheme::OrangeWhite ? CatCoatTheme::ClassicBlack : base;
+        std::map<ColorKey, look::Color> all;
+        if (builtinBase) all = builtinBase->colors;
+        for (const auto& [key, c] : baseColors(look.base)) all[key] = c;
+        for (const auto& [key, c] : look.colors) all[key] = c;
+        colors_.clear();
+        for (const auto& [key, c] : all) colors_[key] = Gdiplus::Color(c.a, c.r, c.g, c.b);
+    }
 
     static std::unique_ptr<Gdiplus::GraphicsPath> makePath(const Piece& piece, const std::vector<std::vector<Gdiplus::PointF>>& rings) {
         auto path = std::make_unique<Gdiplus::GraphicsPath>(Gdiplus::FillModeAlternate);   // even-odd: holes and islands
