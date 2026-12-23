@@ -155,17 +155,22 @@ final class LookLibrary {
     func reloadInBackground(_ done: @escaping () -> Void) {
         reloadWaiters.append(done)
         guard !reloading else { reloadAgain = true; return }
+        startScan()
+    }
+
+    /// One read of the folder for everyone waiting. If the list changed meanwhile (a delete, an import) or more calls
+    /// came, exactly one more read follows, still for all of them (the callbacks stay together).
+    private func startScan() {
         reloading = true
+        reloadAgain = false
+        scansStarted += 1
         let dir = folder, started = version
         LookLibrary.scanQueue.async { [weak self] in
             let found = LookLibrary.scan(dir)
             DispatchQueue.main.async {
                 guard let self else { return }
+                if self.version != started || self.reloadAgain { self.startScan(); return }
                 self.reloading = false
-                // The list changed meanwhile (a delete, an import): this read may be older, so read again.
-                if self.version != started { self.reloadAgain = true }
-                if self.reloadAgain { self.reloadAgain = false; let w = self.reloadWaiters; self.reloadWaiters = []
-                    for d in w { self.reloadInBackground(d) }; return }
                 self.version += 1
                 self.entries = found.entries
                 self.looks = found.looks
@@ -176,6 +181,8 @@ final class LookLibrary {
         }
     }
     private var reloading = false, reloadAgain = false
+    /// Reads of the folder started by reloadInBackground (for the self-test).
+    private(set) var scansStarted = 0
     /// Counts changes to the list made on the main thread.
     private var version = 0
     private var reloadWaiters: [() -> Void] = []
@@ -466,6 +473,19 @@ final class LookLibrary {
                && EyeColorTheme.exact(LookColor(r: 0xC9, g: 0xF2, b: 0x41, a: 255)) == nil
                && EyeColorTheme.nearest(LookColor(r: 0x60, g: 0xC0, b: 0xFF, a: 255)) == .siameseBlue,
                "each of the six eye colors is itself; another color goes to the closest one")
+        // Reloads that overlap fold into one more read, and every caller hears back once.
+        do {
+            let before = library.scansStarted
+            var heard = [0, 0, 0]
+            library.reloadInBackground { heard[0] += 1 }
+            library.reloadInBackground { heard[1] += 1 }
+            library.reloadInBackground { heard[2] += 1 }
+            let deadline = Date().addingTimeInterval(5)
+            while heard.contains(0) && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))   // nothing more may follow
+            expect(heard == [1, 1, 1] && library.scansStarted - before == 2,
+                   "overlapping reloads: every caller hears back once, after exactly two reads (\(heard), \(library.scansStarted - before) reads)")
+        }
         try? fm.removeItem(at: scratch)
         print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
