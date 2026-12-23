@@ -455,7 +455,7 @@ public:
     }
 
     /// Belly, back or an ear: the pieces under one transform (rest cat units → canvas).
-    void drawRigid(Gdiplus::Graphics& g, Part part, const Gdiplus::Matrix& m) const {
+    template <class G> void drawRigid(G& g, Part part, const Gdiplus::Matrix& m) const {
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
         Gdiplus::GraphicsState st = g.Save();
@@ -470,8 +470,7 @@ public:
     /// The belly under one transform, like drawRigid, with every point first moved sideways by `shift` times its
     /// `weight(y)` (rest units), so its lines keep drawRigid's widths. Edges are cut where the weight changes along them,
     /// so a long edge bends with the move (see turnCut); the cut points and their weights are worked out once.
-    template <class Weight>
-    void drawShifted(Gdiplus::Graphics& g, Part part, const Gdiplus::Matrix& m, float shift, Weight weight) const {
+        template <class G, class Weight> void drawShifted(G& g, Part part, const Gdiplus::Matrix& m, float shift, Weight weight) const {
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
         auto cached = turned_.find(part);
@@ -533,13 +532,12 @@ public:
     }
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.
-    void drawBending(Gdiplus::Graphics& g, Part part, const LimbGrid& grid) const {
+    template <class G> void drawBending(G& g, Part part, const LimbGrid& grid) const {
         drawMapped(g, part, [&](float u, float v) { return grid.map(u, v); });
     }
 
     /// The head, a leg or the tail: every grid point moved by `map` (canvas points), this frame.
-    template <class Map>
-    void drawMapped(Gdiplus::Graphics& g, Part part, Map map) const {
+        template <class G, class Map> void drawMapped(G& g, Part part, Map map) const {
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
         for (const auto& piece : it->second) {
@@ -561,7 +559,7 @@ public:
 
     /// The head paint on the head ball, turned as the head is this frame, tilted and moved to the head center.
     /// `cover`: the head's cover (headCover) if the caller has built it this frame already.
-    void drawHead(Gdiplus::Graphics& g, Gdiplus::PointF center, float yaw, float pitch, float tilt, const Gdiplus::GraphicsPath* cover = nullptr) const {
+    template <class G> void drawHead(G& g, Gdiplus::PointF center, float yaw, float pitch, float tilt, const Gdiplus::GraphicsPath* cover = nullptr) const {
         auto it = pieces_.find(Part::Head);
         if (it == pieces_.end()) return;
         const HeadBall::View view(yaw, pitch);
@@ -652,7 +650,7 @@ public:
     }
 
     /// The belly's paint on the tucked hind paws (the caller has moved to body-local space and clipped to the paws).
-    void drawPawPaint(Gdiplus::Graphics& g) const {
+    template <class G> void drawPawPaint(G& g) const {
         auto it = pieces_.find(Part::Belly);
         if (it == pieces_.end()) return;
         for (size_t i : pawPieces_) {
@@ -681,7 +679,7 @@ private:
         return path;
     }
 
-    static void paint(Gdiplus::Graphics& g, const Piece& piece, Gdiplus::GraphicsPath& path) {
+    template <class G> static void paint(G& g, const Piece& piece, Gdiplus::GraphicsPath& path) {
         if (piece.stroke) {
             if (!piece.pen) {
                 piece.pen = std::make_unique<Gdiplus::Pen>(piece.color, piece.width);

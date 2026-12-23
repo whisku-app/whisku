@@ -629,7 +629,7 @@ public:
         return 0;
     }
 
-    void draw(Gdiplus::Graphics& g, double now) const {
+    template <class G> void draw(G& g, double now) const {
         auto items = layout(now);
         if (items.empty()) return;
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);

@@ -266,7 +266,7 @@ public:
         return Button::None;
     }
 
-    void draw(Gdiplus::Graphics& g, double now) const {
+    template <class G> void draw(G& g, double now) const {
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
         if (auto b = current()) drawReminder(g, *b, now);
@@ -391,7 +391,7 @@ private:
     }
 
     /// A small coffee cup (GDI+ has no font fallback for ☕).
-    static void drawCup(Gdiplus::Graphics& g, float x, float y, BYTE alpha) {
+    template <class G> static void drawCup(G& g, float x, float y, BYTE alpha) {
         Gdiplus::Color ink(alpha, 247, 247, 247);
         Gdiplus::SolidBrush brush(ink);
         Gdiplus::Pen pen(ink, 1.4f);
@@ -408,7 +408,7 @@ private:
         g.DrawBezier(&pen, x + 5.5f, y + 4, x + 4.5f, y + 2.6f, x + 6.5f, y + 1.8f, x + 5.5f, y + 0.2f);
     }
 
-    static void fillBubble(Gdiplus::Graphics& g, const Gdiplus::RectF& r, float radius, float a) {
+    template <class G> static void fillBubble(G& g, const Gdiplus::RectF& r, float radius, float a) {
         Gdiplus::GraphicsPath shadow;
         addRounded(shadow, Gdiplus::RectF(r.X, r.Y + 1.5f, r.Width, r.Height), radius);
         Gdiplus::SolidBrush shadowBrush(Gdiplus::Color((BYTE)(a * 0.22f * 255), 0, 0, 0));
@@ -423,7 +423,7 @@ private:
         g.FillPolygon(&fill, tail, 3);
     }
 
-    void drawReminder(Gdiplus::Graphics& g, const Bubble& b, double now) const {
+    template <class G> void drawReminder(G& g, const Bubble& b, double now) const {
         Layout l = layout(b);
         const auto& r = l.rect;
         double age = now - b.shownAt;
@@ -457,7 +457,7 @@ private:
         g.Restore(state);
     }
 
-    void drawAck(Gdiplus::Graphics& g, double age) const {
+    template <class G> void drawAck(G& g, double age) const {
         std::wstring text = Loc::enjoyYourBreak2();
         float textW = ackWidth(text);
         float w = textW + 22 + CupWidth;

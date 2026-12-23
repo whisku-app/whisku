@@ -63,7 +63,7 @@ public:
 
     /// `lookPaint`: the look the user's own cat wears (never passed for a friend's cat). The Shorthair and the Orange &
     /// white are looks too (look::Paint::builtin).
-    static void draw(Gdiplus::Graphics& g, const CatPhysics& physics, const CatSettings& settings, const look::Paint* lookPaint = nullptr) {
+    template <class G> static void draw(G& g, const CatPhysics& physics, const CatSettings& settings, const look::Paint* lookPaint = nullptr) {
         using namespace Gdiplus;
         const look::Paint* paint = lookPaint ? lookPaint : look::Paint::builtin(settings.coatTheme);
         drawingLook = paint;
@@ -155,7 +155,7 @@ private:
     // A look's outline: a line round the head and body, the ears, the tail and the tucked hind paws (the legs have their
     // own lines), as wide as the Siamese's line round its body, which the outline replaces on a Siamese.
     static constexpr float edgeWidth = 1.5f;
-    static void strokeEdge(Gdiplus::Graphics& g, Gdiplus::Color c, const Gdiplus::GraphicsPath& path) {
+    template <class G> static void strokeEdge(G& g, Gdiplus::Color c, const Gdiplus::GraphicsPath& path) {
         Gdiplus::Pen pen(c, edgeWidth);
         g.DrawPath(&pen, &path);
     }
@@ -296,7 +296,7 @@ private:
 
     // MARK: - Mini White Mouse (180° facing the cat)
 
-    static void drawMouse(Gdiplus::Graphics& g, const CatPhysics& physics, KeyboardTheme theme) {
+    template <class G> static void drawMouse(G& g, const CatPhysics& physics, KeyboardTheme theme) {
         using namespace Gdiplus;
         Pt center = { CatPhysics::MouseBaseCenter.x + physics.mouseOffset.point().x,
                       CatPhysics::MouseBaseCenter.y + physics.mouseOffset.point().y };
@@ -437,7 +437,7 @@ private:
         return saved;
     }
 
-    static void drawKeyboard(Gdiplus::Graphics& g, const CatPhysics& physics, KeyboardTheme theme, EyeColorTheme eyeTheme, bool showLegends) {
+    template <class G> static void drawKeyboard(G& g, const CatPhysics& physics, KeyboardTheme theme, EyeColorTheme eyeTheme, bool showLegends) {
         using namespace Gdiplus;
         const auto& keyGlow = physics.keyGlow;
         Matrix m;
@@ -486,7 +486,7 @@ private:
     }
 
     /// The saved picture of the resting keyboard on `grid` (made first if needed); null if it can't be made.
-    static const SavedKeyboard* savedKeyboard(Gdiplus::Graphics& g, const PixelGrid& grid, KeyboardTheme theme, bool showLegends) {
+    template <class G> static const SavedKeyboard* savedKeyboard(G& g, const PixelGrid& grid, KeyboardTheme theme, bool showLegends) {
         auto& saved = savedKeyboards();
         for (size_t i = 0; i < saved.size(); ++i) {
             if (saved[i].theme == theme && saved[i].showLegends == showLegends && saved[i].grid == grid) {
@@ -514,8 +514,7 @@ private:
     }
 
     /// Draws into a new picture covering `rect` (device pixels) with the destination's pixel grid and settings.
-    template <typename Draw>
-    static Picture makePicture(Gdiplus::Graphics& g, const PixelGrid& grid, PixelRect rect, Draw draw) {
+        template <class G, typename Draw> static Picture makePicture(G& g, const PixelGrid& grid, PixelRect rect, Draw draw) {
         Picture p;
         if (rect.empty() || (long long)rect.w * rect.h > 4096LL * 4096LL) return p;
         p.rect = rect;
@@ -525,8 +524,7 @@ private:
     }
 
     /// Draws over a picture's pixels with the destination's pixel grid and settings.
-    template <typename Draw>
-    static void drawOnto(Gdiplus::Graphics& g, const PixelGrid& grid, Picture& p, Draw draw) {
+        template <class G, typename Draw> static void drawOnto(G& g, const PixelGrid& grid, Picture& p, Draw draw) {
         using namespace Gdiplus;
         Bitmap bmp(p.rect.w, p.rect.h, p.rect.w * 4, PixelFormat32bppPARGB, p.pixels.data());
         Graphics pg(&bmp);
@@ -542,7 +540,7 @@ private:
     }
 
     /// Pastes a picture pixel for pixel: only inside `only`, or everywhere but `except` (device pixels).
-    static void paste(Gdiplus::Graphics& g, const Picture& p, const std::vector<PixelRect>* only, const std::vector<PixelRect>* except) {
+    template <class G> static void paste(G& g, const Picture& p, const std::vector<PixelRect>* only, const std::vector<PixelRect>* except) {
         using namespace Gdiplus;
         GraphicsState s = g.Save();
         g.ResetTransform();
@@ -604,7 +602,7 @@ private:
 
     /// Draws the whole keyboard, with `keyGlow` lighting (and pressing down) keys. With `onlyNear`, keys that can't
     /// reach those areas (device pixels) are left out.
-    static void drawKeyboardLive(Gdiplus::Graphics& g, const std::unordered_map<PhysicalKey, float>& keyGlow, KeyboardTheme theme,
+    template <class G> static void drawKeyboardLive(G& g, const std::unordered_map<PhysicalKey, float>& keyGlow, KeyboardTheme theme,
                                  EyeColorTheme eyeTheme, bool showLegends, const std::vector<PixelRect>* onlyNear = nullptr,
                                  const PixelGrid* grid = nullptr, bool halos = true, bool body = true) {
         using namespace Gdiplus;
@@ -723,7 +721,7 @@ private:
 
 
     /// Radiant backlit glow halos over pressed keys.
-    static void drawKeyHalos(Gdiplus::Graphics& g, const std::unordered_map<PhysicalKey, float>& keyGlow, EyeColorTheme eyeTheme) {
+    template <class G> static void drawKeyHalos(G& g, const std::unordered_map<PhysicalKey, float>& keyGlow, EyeColorTheme eyeTheme) {
         using namespace Gdiplus;
         Color glowCol = eyeColor(eyeTheme, 215);
         for (const auto& kv : keyGlow) {
@@ -785,7 +783,7 @@ public:
     }
 
     /// A ball of rose yarn: wound strands that turn as it rolls, a loose end on the desk, a soft shadow.
-    static void drawYarnBall(Gdiplus::Graphics& g, Pt c, float spin) {
+    template <class G> static void drawYarnBall(G& g, Pt c, float spin) {
         using namespace Gdiplus;
         float r = CatPhysics::YarnRadius;
         SolidBrush shadow(Color(33, 0, 0, 0));
@@ -824,7 +822,7 @@ public:
     }
 
     /// The open mouth of a yawn: a rounded dark-rose opening with a pink tongue and two little fangs.
-    static void drawYawnMouth(Gdiplus::Graphics& g, float yawRad, float pitchRad, float open) {
+    template <class G> static void drawYawnMouth(G& g, float yawRad, float pitchRad, float open) {
         using namespace Gdiplus;
         Pt top = projectHead3D(0.0f, 13.0f, 29.0f, yawRad, pitchRad);
         float w = (8.0f + 9.0f * open) * std::max(0.7f, std::cos(yawRad));
@@ -850,7 +848,7 @@ public:
     }
 
     /// The 💢 anger mark, drawn as four small red curved strokes (no emoji font needed).
-    static void drawAngerMark(Gdiplus::Graphics& g, Pt center, float size, float alpha) {
+    template <class G> static void drawAngerMark(G& g, Pt center, float size, float alpha) {
         using namespace Gdiplus;
         Pen pen(Color((BYTE)std::clamp(alpha * 255.0f, 0.0f, 255.0f), 227, 43, 41), size * 0.17f);
         pen.SetStartCap(LineCapRound);
@@ -868,7 +866,7 @@ public:
     }
 
 private:
-    static void drawTail(Gdiplus::Graphics& g, float seatX, float seatY, const CatPhysics& physics, CatCoatTheme coat) {
+    template <class G> static void drawTail(G& g, float seatX, float seatY, const CatPhysics& physics, CatCoatTheme coat) {
         using namespace Gdiplus;
         (void)seatX; (void)seatY;
         // Grumpy: the tail slides back behind the body (out of sight at tuck 1).
@@ -920,7 +918,7 @@ private:
 
     // MARK: - 3D-Projected Ears
 
-    static void drawEarsLayer(Gdiplus::Graphics& g, Pt center, const CatPhysics& physics, CatCoatTheme coat) {
+    template <class G> static void drawEarsLayer(G& g, Pt center, const CatPhysics& physics, CatCoatTheme coat) {
         using namespace Gdiplus;
         GraphicsState st = g.Save();
         g.TranslateTransform(center.x, center.y);
@@ -937,7 +935,7 @@ private:
         g.Restore(st);
     }
 
-    static void drawEar3D(Gdiplus::Graphics& g, bool isLeft, float yawRad, float pitchRad, float fold, float twitch, float flat, CatCoatTheme coat) {
+    template <class G> static void drawEar3D(G& g, bool isLeft, float yawRad, float pitchRad, float fold, float twitch, float flat, CatCoatTheme coat) {
         using namespace Gdiplus;
         float sign = isLeft ? -1.0f : 1.0f;
         CatPhysics::EarCorners e = CatPhysics::earCorners(isLeft, fold, twitch, flat);   // shared with the AirPods
@@ -972,7 +970,7 @@ private:
 
     // MARK: - Unified C1-Continuous Cat Silhouette (+ Siamese 2.5D Face Mask)
 
-    static void drawUnifiedSilhouette(Gdiplus::Graphics& g, float seatX, float seatY, Pt headCenter, float breath, const CatPhysics& physics, CatCoatTheme coat) {
+    template <class G> static void drawUnifiedSilhouette(G& g, float seatX, float seatY, Pt headCenter, float breath, const CatPhysics& physics, CatCoatTheme coat) {
         using namespace Gdiplus;
         float yaw = physics.headYaw.value;
         float pitch = physics.headPitch.value;
@@ -1142,7 +1140,7 @@ private:
     /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, and its
     /// chest turns a little with the head (chestTurn);
     /// the head paint lies on the head ball (look::HeadBall), which turns with the head like the eyes, and tilts with it.
-    static void drawLookBody(Gdiplus::Graphics& g, float seatX, float seatY, Pt head, const CatPhysics& physics) {
+    template <class G> static void drawLookBody(G& g, float seatX, float seatY, Pt head, const CatPhysics& physics) {
         using namespace Gdiplus;
         // Where head paint shows, built once this frame: belly paint goes round it, and a whole-head fill is cut to it.
         GraphicsPath ball;
@@ -1168,7 +1166,7 @@ private:
     }
 
     /// Paint on a leg: clipped to the leg and its paw together.
-    static void clipToLimb(Gdiplus::Graphics& g, const Gdiplus::GraphicsPath& outline, const Gdiplus::RectF& paw) {
+    template <class G> static void clipToLimb(G& g, const Gdiplus::GraphicsPath& outline, const Gdiplus::RectF& paw) {
         Gdiplus::Region region(&outline);
         Gdiplus::GraphicsPath ellipse;
         ellipse.AddEllipse(paw);
@@ -1181,7 +1179,7 @@ private:
 
     // MARK: - 3rd Key Hind Foot
 
-    static void drawHindFoot(Gdiplus::Graphics& g, float seatX, float seatY, const CatPhysics& physics, CatCoatTheme coat) {
+    template <class G> static void drawHindFoot(G& g, float seatX, float seatY, const CatPhysics& physics, CatCoatTheme coat) {
         Pt hip = { seatX + 26.0f, seatY + 2.0f };
         Pt target = physics.hindFoot.point();
         Pt mid = { (hip.x + target.x) * 0.5f + 10.0f, (hip.y + target.y) * 0.5f - 8.0f };
@@ -1191,7 +1189,7 @@ private:
 
     // MARK: - 2.5D Eyes & Whiskers
 
-    static void drawHeadFeatures(Gdiplus::Graphics& g, Pt center, const CatPhysics& physics, EyeColorTheme eyeTheme, CatCoatTheme coat) {
+    template <class G> static void drawHeadFeatures(G& g, Pt center, const CatPhysics& physics, EyeColorTheme eyeTheme, CatCoatTheme coat) {
         using namespace Gdiplus;
         GraphicsState st = g.Save();
         g.TranslateTransform(center.x, center.y);
@@ -1211,7 +1209,7 @@ private:
 
     /// A small nose on the face below the eyes, and an "ω" mouth under it (hidden while yawning; it fades out as the
     /// cat gets grumpy, `anger` 0-1). Head-local.
-    static void drawLookNoseAndMouth(Gdiplus::Graphics& g, float yawRad, float pitchRad, bool yawning, float anger) {
+    template <class G> static void drawLookNoseAndMouth(G& g, float yawRad, float pitchRad, bool yawning, float anger) {
         using namespace Gdiplus;
         if (auto nose = lookColor(look::ColorKey::Nose)) {
             Pt n = projectHead3D(0.0f, 8.2f, 29.0f, yawRad, pitchRad);
@@ -1236,7 +1234,7 @@ private:
         }
     }
 
-    static void drawEye3D(Gdiplus::Graphics& g, bool isLeft, float yawRad, float pitchRad, const CatPhysics& physics, EyeColorTheme eyeTheme, CatCoatTheme coat) {
+    template <class G> static void drawEye3D(G& g, bool isLeft, float yawRad, float pitchRad, const CatPhysics& physics, EyeColorTheme eyeTheme, CatCoatTheme coat) {
         using namespace Gdiplus;
         float sign = isLeft ? -1.0f : 1.0f;
         Color eyeCol = eyeColor(eyeTheme);
@@ -1371,7 +1369,7 @@ private:
         g.Restore(st);
     }
 
-    static void drawWhiskers3D(Gdiplus::Graphics& g, float yawRad, float pitchRad, const CatPhysics& physics, CatCoatTheme coat) {
+    template <class G> static void drawWhiskers3D(G& g, float yawRad, float pitchRad, const CatPhysics& physics, CatCoatTheme coat) {
         using namespace Gdiplus;
         float wiggle = std::sin(physics.time * 4.5f) * (std::max(physics.petHeadIntensity, physics.petBodyIntensity) * 1.2f);
         Pen pen(lookColor(look::ColorKey::Whiskers).value_or(
@@ -1398,7 +1396,7 @@ private:
 
     // MARK: - Front Paws
 
-    static void drawFrontPaws(Gdiplus::Graphics& g, float seatX, float seatY, float breath, const CatPhysics& physics, CatCoatTheme coat) {
+    template <class G> static void drawFrontPaws(G& g, float seatX, float seatY, float breath, const CatPhysics& physics, CatCoatTheme coat) {
         Pt lPos = physics.leftPaw.point();
         Pt rPos = physics.rightPaw.point();
 
@@ -1536,7 +1534,7 @@ private:
     enum class ArmFill { Fading, ChestOnly, Solid };
     /// An arm's colors, filling `path` and fading from `from` to `to`. GDI+ repeats a gradient past its ends, so the
     /// gradient's line runs `pad` further each way in its end colors.
-    static void fillArm(Gdiplus::Graphics& g, Gdiplus::GraphicsPath& path, CatCoatTheme coat, const ArmFades& f, Pt from, Pt to,
+    template <class G> static void fillArm(G& g, Gdiplus::GraphicsPath& path, CatCoatTheme coat, const ArmFades& f, Pt from, Pt to,
                         ArmFill fill = ArmFill::Fading) {
         using namespace Gdiplus;
         const float d = std::hypot(to.x - from.x, to.y - from.y);
@@ -1605,10 +1603,10 @@ private:
     /// paint fades in like the arm: the chest fade; the Siamese its mocha fade, over its latte chest drawn first. GDI+
     /// has no layers, so the fade is put on the picture's pixels (each one's alpha times the fade at its middle), like
     /// the keyboard's saved pictures (drawOnto, paste).
-    class ArmLayer {
+    template <class G> class ArmLayer {   // GDI+ below; the GPU canvas has its own (GpuGraphics.hpp)
     public:
         /// `box`: the arm and its paw (cat units); the picture is only that big.
-        ArmLayer(Gdiplus::Graphics& target, const Gdiplus::RectF& box) : target_(target) {
+        ArmLayer(G& target, const Gdiplus::RectF& box) : target_(target) {
             using namespace Gdiplus;
             Matrix m;
             target.GetTransform(&m);
@@ -1628,7 +1626,7 @@ private:
             m.Translate((REAL)-x_, (REAL)-y_, MatrixOrderAppend);
             inner_->SetTransform(&m);
         }
-        Gdiplus::Graphics& graphics() { return inner_ ? *inner_ : target_; }
+        G& graphics() { return inner_ ? *inner_ : target_; }
         /// Fades the picture in along `from` → `to` (`fade(t)`: how far at share t of the way) and lays it on.
         template <typename Fade> void end(Pt from, Pt to, const Fade& fade) {
             using namespace Gdiplus;
@@ -1682,14 +1680,14 @@ private:
             target_.Restore(st);
         }
     private:
-        Gdiplus::Graphics& target_;
+        G& target_;
         std::unique_ptr<Gdiplus::Bitmap> bitmap_;
         std::unique_ptr<Gdiplus::Graphics> inner_;
         int x_ = 0, y_ = 0, w_ = 0, h_ = 0;
         static std::vector<BYTE>& pixels() { static std::vector<BYTE> p; return p; }
     };
 
-    static void drawIdleFrontLeg(Gdiplus::Graphics& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {
+    template <class G> static void drawIdleFrontLeg(G& g, Pt top, Pt bottom, bool isLeft, CatCoatTheme coat) {
         using namespace Gdiplus;
         float sign = isLeft ? -1.0f : 1.0f;
         // The leg's own colors and a look's paint lie between its two lines (drawn last), running on down into the paw.
@@ -1706,7 +1704,7 @@ private:
         between(lp, bottom.y + 6.0f);
         // The leg's colors fading in from the chest (see fillArm). With a look's paint on it, the leg's own colors, its
         // paw and the paint fade in together, as one layer (ArmLayer).
-        std::unique_ptr<ArmLayer> layer;
+        std::unique_ptr<ArmLayer<G>> layer;
         if (painted) {
             fillArm(g, lp, coat, sittingArmFades, fade.first, fade.second, ArmFill::ChestOnly);   // the Siamese's latte
             GraphicsPath legPath;
@@ -1714,7 +1712,7 @@ private:
             RectF box;
             legPath.GetBounds(&box);
             RectF::Union(box, box, pawRect);
-            layer = std::make_unique<ArmLayer>(g, box);
+            layer = std::make_unique<ArmLayer<G>>(g, box);
         }
         Graphics& lg = layer ? layer->graphics() : g;
         fillArm(lg, lp, coat, sittingArmFades, fade.first, fade.second, painted ? ArmFill::Solid : ArmFill::Fading);
@@ -1772,7 +1770,7 @@ private:
         m.Rotate((std::atan2(dir.y, dir.x) + 3.14159265f / 2.0f) * 180.0f / 3.14159265f);
     }
     /// The paw's outline, only the half toward the toes, so no line crosses the wrist.
-    static void strokeToeEnd(Gdiplus::Graphics& g, const Gdiplus::Pen& pen, const Gdiplus::RectF& pawRect, Pt end, Pt dir, float pawR) {
+    template <class G> static void strokeToeEnd(G& g, const Gdiplus::Pen& pen, const Gdiplus::RectF& pawRect, Pt end, Pt dir, float pawR) {
         using namespace Gdiplus;
         Matrix m;
         pawMatrix(m, end, dir);
@@ -1786,7 +1784,7 @@ private:
     }
 
     /// `frontArm`: a front arm (fillArm's two layers, the sitting legs' lines); otherwise the hind leg, as it was.
-    static void drawLimb(Gdiplus::Graphics& g, Pt start, Pt ctrl, Pt end, float startW, float endW, bool outlineOnLeft, float outlineAlpha, CatCoatTheme coat, float coverOutline = 0.0f, float palm = 0.0f,
+    template <class G> static void drawLimb(G& g, Pt start, Pt ctrl, Pt end, float startW, float endW, bool outlineOnLeft, float outlineAlpha, CatCoatTheme coat, float coverOutline = 0.0f, float palm = 0.0f,
                          std::optional<LimbLook> limbLook = std::nullopt, bool frontArm = false) {
         using namespace Gdiplus;
         constexpr int steps = 14;
@@ -1835,13 +1833,13 @@ private:
         // A front arm's colors fade in from the chest (see fillArm). With a look's paint on it, the arm's own colors and
         // the paint fade in together, as one layer (ArmLayer): the paint fades in from the chest too.
         const bool grouped = frontArm && limbLook && drawingLook && drawingLook->has(palm > 0.5f ? limbLook->back : limbLook->front);
-        std::unique_ptr<ArmLayer> layer;
+        std::unique_ptr<ArmLayer<G>> layer;
         if (grouped) {
             fillArm(g, limbPath, coat, movingArmFades, start, end, ArmFill::ChestOnly);   // the Siamese's latte
             RectF box;
             limbPath.GetBounds(&box);
             RectF::Union(box, box, pawRect);
-            layer = std::make_unique<ArmLayer>(g, box);
+            layer = std::make_unique<ArmLayer<G>>(g, box);
         }
         Graphics& lg = layer ? layer->graphics() : g;
         if (frontArm) fillArm(lg, limbPath, coat, movingArmFades, start, end, grouped ? ArmFill::Solid : ArmFill::Fading);
@@ -1997,7 +1995,7 @@ private:
 
     /// Each bud is drawn twice at the same spot: behind the head silhouette and in front of it. The front
     /// copy fades as an in-ear bud turns to the far side, so it slips behind the head smoothly.
-    static void drawEarbuds(Gdiplus::Graphics& g, const CatPhysics& physics, const CatPhysics::EarbudPose& pose, bool behindHead) {
+    template <class G> static void drawEarbuds(G& g, const CatPhysics& physics, const CatPhysics::EarbudPose& pose, bool behindHead) {
         for (int side = 0; side < 2; ++side) {
             bool isLeft = side == 0;
             float sign = isLeft ? -1.0f : 1.0f;
@@ -2018,7 +2016,7 @@ private:
 
     /// One white AirPod seen from outside, as it looks when worn: silicone tip mostly hidden (a sliver peeks
     /// out below the shell on the face side), shell flowing into the stem, black mesh, silver stem cap.
-    static void drawAirPod(Gdiplus::Graphics& g, Pt p, bool isLeft, float rotation, float scale, float alpha) {
+    template <class G> static void drawAirPod(G& g, Pt p, bool isLeft, float rotation, float scale, float alpha) {
         using namespace Gdiplus;
         if (alpha <= 0.01f || scale <= 0.01f) return;
         float sign = isLeft ? -1.0f : 1.0f;
@@ -2079,7 +2077,7 @@ private:
         g.Restore(st);
     }
 
-    static void drawFloatingKeycaps(Gdiplus::Graphics& g, const CatPhysics& physics) {
+    template <class G> static void drawFloatingKeycaps(G& g, const CatPhysics& physics) {
         using namespace Gdiplus;
         const StringFormat* sf = textcache::centered(true);
 
@@ -2133,7 +2131,7 @@ private:
 
     /// A cartoon mosquito (same as macOS): round grey striped body, a big head with one white eye, a
     /// long nose, two chunky flapping wings and three bent legs, with bold dark outlines.
-    static void drawMosquito(Gdiplus::Graphics& g, const CatPhysics::Mosquito& m, float time) {
+    template <class G> static void drawMosquito(G& g, const CatPhysics::Mosquito& m, float time) {
         using namespace Gdiplus;
         GraphicsState state = g.Save();
         g.TranslateTransform(m.position.x, m.position.y);
@@ -2207,7 +2205,7 @@ private:
         g.Restore(state);
     }
 
-    static void drawSparkles(Gdiplus::Graphics& g, const CatPhysics& physics, EyeColorTheme eyeTheme) {
+    template <class G> static void drawSparkles(G& g, const CatPhysics& physics, EyeColorTheme eyeTheme) {
         using namespace Gdiplus;
         Color baseCol = eyeColor(eyeTheme);
         const FontFamily* ff = textcache::family(L"Segoe UI", false);

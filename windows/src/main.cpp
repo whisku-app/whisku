@@ -2455,7 +2455,7 @@ bool physicsLooksSane(const CatPhysics& p) {
     return true;
 }
 
-void drawFriendLabel(Gdiplus::Graphics& g, const std::wstring& text, bool dim) {
+template <class G> void drawFriendLabel(G& g, const std::wstring& text, bool dim) {
     if (text.empty()) return;
     const Gdiplus::Font* font = textcache::font(l10n::drawingFont(), 11.0f, Gdiplus::FontStyleBold, true);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
