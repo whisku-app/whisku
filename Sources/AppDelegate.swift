@@ -726,9 +726,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 return
             }
-            // Only the file's colors changed (a save): the worn look's pieces and pictures are kept.
-            if let w = wearing, w.file == file, w.look.base == look.base, w.look.parts == look.parts,
-               let ready = self.worn, ready.file == file {
+            // Only the file's colors changed (a save): the worn look's pieces and pictures are kept. Only when nothing else is
+            // being got ready (the ready paint is the one last asked for): otherwise wear() below replaces that request.
+            if let w = wearing, w.file == file, let ready = self.worn, ready.file == file, ready.paint.look == w.look,
+               ready.paint.look.base == look.base, ready.paint.look.parts == look.parts {
                 let paint = ready.paint.recolored(look)
                 wearing = (file, look)
                 self.worn = (file, paint)
