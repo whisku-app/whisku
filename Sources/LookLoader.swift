@@ -13,6 +13,9 @@ final class LookLoader {
         set { lock.lock(); latestValue = newValue; lock.unlock() }
     }
 
+    /// Drops whatever is being got ready (its result won't be worn).
+    func cancel() { latest += 1 }
+
     /// `done` runs on the main thread with the look ready, unless prepare was called again in the meantime.
     func prepare(_ look: Look, done: @escaping (LookPaint) -> Void) {
         latest += 1

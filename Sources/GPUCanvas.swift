@@ -235,9 +235,8 @@ final class GPUCanvas: Canvas {
 
     /// Whether the cat is drawn by the GPU: a hidden switch for now (`defaults write <app id> Whisku.GPU -bool true`,
     /// or WHISKU_GPU=1 for tests).
-    static var preferred: Bool {
-        UserDefaults.standard.bool(forKey: "Whisku.GPU") || ProcessInfo.processInfo.environment["WHISKU_GPU"] == "1"
-    }
+    static var preferred: Bool { UserDefaults.standard.bool(forKey: "Whisku.GPU") || preferredByEnvironment }
+    private static let preferredByEnvironment = ProcessInfo.processInfo.environment["WHISKU_GPU"] == "1"
 
     let gpu: GPU
     private(set) var width = 0, height = 0
@@ -988,7 +987,9 @@ final class GPUCanvas: Canvas {
     /// Something only Core Graphics can draw (text): drawn once into a picture at this scale, then laid on.
     func drawPicture(of key: AnyObject, size: CGSize, at origin: CGPoint, draw: (CGContext) -> Void) {
         let m = gs.ctm
-        let s = max(0.25, (m.a * m.a + m.b * m.b).squareRoot())
+        // Made at the next half step up (laid on smoothly, a little smaller), so a bubble popping in reuses a few
+        // pictures instead of making one each frame.
+        let s = max(0.5, ((m.a * m.a + m.b * m.b).squareRoot() * 2).rounded(.up) / 2)
         let name = "\(ObjectIdentifier(key).hashValue)@\(Int((s * 100).rounded()))"
         var entry = pictures[name]
         if entry == nil || entry!.key !== key {

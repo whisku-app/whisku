@@ -134,9 +134,10 @@ struct Raster {
 
 extension LookPaint {
     /// Prototype switch for the bench: draw paint from CPU pictures in Core Graphics (the fallback).
-    static var fallbackPictures: Bool { ProcessInfo.processInfo.environment["WHISKU_FALLBACK_PICTURES"] == "1" }
+    static let fallbackPictures = ProcessInfo.processInfo.environment["WHISKU_FALLBACK_PICTURES"] == "1"   // read once: the
+    // drawing checks it for every painted part, every frame
     /// The CG limb mesh instead of the CPU routine, to compare (WHISKU_FALLBACK_CGMESH=1).
-    static var fallbackCGMesh: Bool { ProcessInfo.processInfo.environment["WHISKU_FALLBACK_CGMESH"] == "1" }
+    static let fallbackCGMesh = ProcessInfo.processInfo.environment["WHISKU_FALLBACK_CGMESH"] == "1"
 
     func fallbackPictures() -> LookFallbackPictures {
         if let p = cpuPictures as? LookFallbackPictures { return p }

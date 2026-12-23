@@ -143,6 +143,7 @@ final class LookLibrary {
 
     /// Reads the folder again. Files that aren't looks, or have errors, are left out.
     func reload() {
+        version += 1
         let found = LookLibrary.scan(folder)
         entries = found.entries
         looks = found.looks
@@ -155,14 +156,17 @@ final class LookLibrary {
         reloadWaiters.append(done)
         guard !reloading else { reloadAgain = true; return }
         reloading = true
-        let dir = folder
+        let dir = folder, started = version
         LookLibrary.scanQueue.async { [weak self] in
             let found = LookLibrary.scan(dir)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.reloading = false
+                // The list changed meanwhile (a delete, an import): this read may be older, so read again.
+                if self.version != started { self.reloadAgain = true }
                 if self.reloadAgain { self.reloadAgain = false; let w = self.reloadWaiters; self.reloadWaiters = []
                     for d in w { self.reloadInBackground(d) }; return }
+                self.version += 1
                 self.entries = found.entries
                 self.looks = found.looks
                 let waiters = self.reloadWaiters
@@ -172,6 +176,8 @@ final class LookLibrary {
         }
     }
     private var reloading = false, reloadAgain = false
+    /// Counts changes to the list made on the main thread.
+    private var version = 0
     private var reloadWaiters: [() -> Void] = []
     static let scanQueue = DispatchQueue(label: "app.whisku.look-library", qos: .userInitiated)
 
@@ -206,6 +212,7 @@ final class LookLibrary {
                 guard case .added = result.result else { done(result.result); return }
                 // Only the new file changes the list: added without reading the whole folder again.
                 if let (entry, look) = result.added, self.looks[entry.file] == nil {
+                    self.version += 1
                     self.looks[entry.file] = look
                     self.entries = (self.entries + [entry]).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
                 }
@@ -245,36 +252,12 @@ final class LookLibrary {
         }
     }
 
-    /// Checks a file and copies it into the folder (under a new name if one is taken by a different file).
+    /// Checks a file and copies it into the folder (under a new name if one is taken by a different file): copyIn, as
+    /// importFileInBackground uses, then the folder read again.
     func importFile(_ url: URL) -> ImportResult {
-        let read = LookCheck.readBytes(path: url.path)
-        guard let bytes = read.bytes else { return .refused(read.problem.map { [$0] } ?? []) }
-        let (look, problems) = LookCheck.check(bytes)   // the bytes that get copied are the ones checked
-        guard let look else { return .refused(problems.filter { $0.level == .error }) }
-        let fm = FileManager.default
-        let data = Data(bytes)
-        do {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            // The file's own name without its extension, made safe, then " 2", " 3"… if a different file has it.
-            var stem = url.deletingPathExtension().lastPathComponent
-                .components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)).joined()
-                .trimmingCharacters(in: .whitespaces)
-            if stem.count > 60 { stem = String(stem.prefix(60)) }
-            if stem.isEmpty || stem.hasPrefix(".") { stem = "Look" }
-            var name = stem + ".whiskulook"
-            var n = 2
-            while fm.fileExists(atPath: folder.appendingPathComponent(name).path) {
-                if fm.contents(atPath: folder.appendingPathComponent(name).path) == data { break }   // already there
-                name = "\(stem) \(n).whiskulook"
-                n += 1
-            }
-            let target = folder.appendingPathComponent(name)
-            if !fm.fileExists(atPath: target.path) { try data.write(to: target, options: .atomic) }
-            reload()
-            return .added(Entry(file: name, name: look.name))
-        } catch {
-            return .refused([LookProblem(level: .error, code: "file", path: "", detail: "can't copy the file into the looks folder")])
-        }
+        let r = LookLibrary.copyIn(url, to: folder)
+        if case .added = r.result { reload() }
+        return r.result
     }
 
     /// Settings › Cat's color row (Save): `changes` (nil: taken out) in a look's file, everything else in it kept (a

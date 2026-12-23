@@ -17,6 +17,8 @@ final class LookPictures {
     }
 
     static let density: CGFloat = 4
+    /// For comparison only (WHISKU_CPU_PICTURES=1): pictures made by Core Graphics.
+    static let cpuForComparison = ProcessInfo.processInfo.environment["WHISKU_CPU_PICTURES"] == "1"
     private(set) var parts: [LookPart: Picture] = [:]
     /// Time to build them all (ms), for the bench.
     private(set) var buildMs: Double = 0
@@ -73,6 +75,9 @@ final class LookPictures {
                 }
                 var rings = [ring(shape.points, closed: isFill)]
                 if isFill { rings += shape.holes.map { ring($0, closed: true) } }
+                // A head line stops at the map's edges (cut there, as the Core Graphics drawing does): no dabs outside
+                // the map, where the map's stretch means nothing.
+                if part == .head && !isFill { rings = HeadBall.cutToMap(rings[0]).map(\.points).filter { !$0.isEmpty } }
                 var width: CGFloat = 0
                 if case .stroke(let w) = shape.paint { width = CGFloat(w) }
                 list.append(LookPaint.Piece(rings: rings, isStroke: !isFill, width: width, color: color, path: nil))
@@ -173,7 +178,6 @@ final class LookPictures {
     /// joined by quads so there are no gaps: as triangles (device pixels).
     static func headLineTriangles(_ piece: LookPaint.Piece, _ m: CGAffineTransform) -> [SIMD2<Float>] {
         var out: [SIMD2<Float>] = []
-        guard let line = piece.rings.first, !line.isEmpty else { return out }
         let half = piece.width / 2
         func v(_ p: CGPoint) -> SIMD2<Float> { let q = p.applying(m); return SIMD2(Float(q.x), Float(q.y)) }
         func dab(_ p: CGPoint) {
@@ -188,15 +192,18 @@ final class LookPictures {
                 out += [c, prev, q]; prev = q
             }
         }
-        dab(line[0])
-        for i in 1..<max(1, line.count) {
-            let a = line[i - 1], b = line[i]
-            let (su, sv) = headScales(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
-            let len = hypot((b.x - a.x) * su, (b.y - a.y) * sv)
-            let n = max(1, Int((len / max(0.2, half / 3)).rounded(.up)))
-            for k in 1...n {
-                let t = CGFloat(k) / CGFloat(n)
-                dab(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+        // Each ring is one run of the line inside the map (pictureShapes cuts lines at its edges).
+        for line in piece.rings where !line.isEmpty {
+            dab(line[0])
+            for i in 1..<max(1, line.count) {
+                let a = line[i - 1], b = line[i]
+                let (su, sv) = headScales(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
+                let len = hypot((b.x - a.x) * su, (b.y - a.y) * sv)
+                let n = max(1, Int((len / max(0.2, half / 3)).rounded(.up)))
+                for k in 1...n {
+                    let t = CGFloat(k) / CGFloat(n)
+                    dab(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+                }
             }
         }
         return out
@@ -286,7 +293,12 @@ final class LookPictures {
     /// A head line drawn on its map as round dabs as wide as the line on the head ball itself: the map is stretched
     /// (more toward the top), so each dab is narrowed or widened by the stretch where it sits.
     private static func stampHeadLine(_ piece: LookPaint.Piece, in ctx: CGContext) {
-        guard let line = piece.rings.first, !line.isEmpty else { return }
+        guard let whole = piece.rings.first, !whole.isEmpty else { return }
+        for run in HeadBall.cutToMap(whole) where !run.points.isEmpty { stampHeadRun(run.points, piece.width, in: ctx) }
+    }
+
+    private static func stampHeadRun(_ line: [CGPoint], _ width: CGFloat, in ctx: CGContext) {
+        let piece = (width: width, rings: [line])
         let half = piece.width / 2
         func scales(_ p: CGPoint) -> (CGFloat, CGFloat) {   // cat units per grid unit across u and v, on the ball
             func d(_ a: HeadBall.Point, _ b: HeadBall.Point) -> CGFloat {
@@ -343,7 +355,7 @@ extension LookPaint {
     /// This look's pictures for `gpu` (made the first time, if LookLoader hasn't already).
     func pictures(for gpu: GPUCanvas) -> LookPictures {
         if let p = gpuPictures as? LookPictures { return p }
-        let p = ProcessInfo.processInfo.environment["WHISKU_CPU_PICTURES"] == "1"
+        let p = LookPictures.cpuForComparison
             ? LookPictures(cpu: self, device: gpu.gpu.device, queue: gpu.gpu.queue) : LookPictures(self, gpu: gpu.gpu)
         gpuPictures = p
         return p

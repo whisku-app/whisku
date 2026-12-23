@@ -693,6 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wear(look, notifyFriend: notifyFriend)
         } else {   // nothing to wear (the folder can't be written): the coat setting's cat
             library.selected = nil
+            LookLoader.shared.cancel()   // a look still being got ready mustn't land on top of this
             CatRenderer.activeLook = nil
         }
     }
