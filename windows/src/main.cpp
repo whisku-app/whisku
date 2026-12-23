@@ -4057,7 +4057,13 @@ int runRender() {
             benchWay = 0;
             benchLook = nullptr;
         }
+        // `--scene <name>`: only that scene (huge looks drawn the old way can take seconds a frame).
+        const auto onlyScene = stringArgument(L"--scene");
         for (const Scene& scene : scenes) {
+            if (onlyScene) {
+                const std::string name = scene.name;
+                if (std::wstring(name.begin(), name.end()) != *onlyScene) continue;
+            }
             const CatSettings st = scene.friendCat ? friendSettings() : fixedSettings();
             CatPhysics p;
             Script s;
@@ -4131,6 +4137,7 @@ int runRender() {
                 log += line("%-16s%-9s%-16.2f%-8.2f%-8.2f%-9.2f%-15s%-13s%.2f", scene.name, wayName(way),
                             pct(0.5), pct(0.95), drawMean, stepMean, cpu, fps, waitMedian);
             }
+            writeLog(L"whisku-bench-render.txt", log + "(still running)\n");   // a run cut short keeps what it measured
         }
     }
     if (gpuVsGdiplus && !GpuGraphics::available())
