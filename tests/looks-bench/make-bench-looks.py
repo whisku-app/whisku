@@ -7,14 +7,14 @@ every visible part at its limits, after the architecture agent's make-worst-look
 - max-clip-black:  the same, reaching past the grid, so legs and tail are clipped
 - max-stroke-black: every part's points spent on width-12 strokes (a line's drawn points, in 5-unit pieces, count 6
   times; on the head 12 times)
-- the rules (since 2026-12-23): a fill counts its corners + 7 (on the head + 15), a line its drawn points 6 times + 7
+- the rules (since 2026-12-22): a fill counts its corners + 7 (on the head + 15), a line its drawn points 6 times + 7
   (12 times + 15); every part's outline (every edge in 5-unit pieces) has a budget (LookPart.maxLength); paint is solid
   and how much a part paints doesn't count
 - stack-all-black: solid whole fills stacked on every part, as many as the points allow (no area budget any more)
 - comb-all-black: a comb on every part, its outline as long as the part's budget allows
 - tabby-bar: an empty look on the Shorthair, so "now - before" is what the silver tabby itself costs
 - many-*: as many tiny shapes as the points allow (no shape cap); *-alpha: see-through colors, which paint no longer
-  has (since 2026-12-23 they load with a see-through warning and are drawn solid)
+  has (since 2026-12-22 they load with a see-through warning and are drawn solid)
 - head-comb-black: one head fill shaped like a comb (120 thin teeth), its outline as long as HEAD_PIECES allows: a
   fill costs by how many edges each row of pixels crosses, which corners don't count (the architecture agent, 12-22)
 """
