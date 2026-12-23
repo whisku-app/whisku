@@ -342,6 +342,9 @@ final class GPUCanvas: Canvas {
         layersInUse = []
         for (k, t) in shadowsInUse { shadowFree[k, default: []].append(t) }
         shadowsInUse = []
+        // Sizes come in 32-pixel steps (padded), so only a few are ever kept; past that, start again.
+        if layerFree.values.reduce(0, { $0 + $1.count }) > 24 { layerFree = [:] }
+        if shadowFree.values.reduce(0, { $0 + $1.count }) > 16 { shadowFree = [:] }
         let t = Target(msaa: framePool!.msaa, stencil: framePool!.stencil, resolve: target, box: CGRect(x: 0, y: 0, width: width, height: height))
         targets = [t]
         prePasses = []
@@ -433,8 +436,19 @@ final class GPUCanvas: Canvas {
 
     private func sizeKey(_ r: CGRect) -> Int { Int(r.width) << 16 | Int(r.height) }
 
-    /// A layer target covering `box` (frame pixels): its own small textures (multisampled ones memoryless).
-    private func layerTarget(_ box: CGRect) -> Target {
+    /// Spare textures by size, for the bench: how many are kept.
+    var keptTextures: Int { layerFree.values.reduce(0, { $0 + $1.count }) + shadowFree.values.reduce(0, { $0 + $1.count }) }
+
+    /// A box grown to 32-pixel steps (from its top left): a moving arm or a popping bubble then reuses a few texture
+    /// sizes instead of a new one every frame. The padding is clear.
+    private func padded(_ box: CGRect) -> CGRect {
+        CGRect(x: box.minX, y: box.minY, width: (box.width / 32).rounded(.up) * 32, height: (box.height / 32).rounded(.up) * 32)
+    }
+
+    /// A layer target covering `box` (frame pixels, padded to 32-pixel steps): its own small textures (multisampled
+    /// ones memoryless).
+    private func layerTarget(_ unpadded: CGRect) -> Target {
+        let box = padded(unpadded)
         let key = sizeKey(box)
         let t: Target
         if var free = layerFree[key], let reuse = free.popLast() {
@@ -751,7 +765,7 @@ final class GPUCanvas: Canvas {
         guard !box.isNull, box.width >= 1, box.height >= 1 else { return }
         drawingShadow = true
         // The shape, moved, in the shadow's color, in a layer of its own (not clipped: the clip applies when it's laid on).
-        let layer = layerTarget(box)
+        let layer = layerTarget(box)   // padded: its box is a little bigger, the padding clear
         targets.append(layer)
         saveGState()
         gs.alpha = 1; gs.blend = .normal; gs.clips = []; gs.clipID = 0
@@ -761,10 +775,11 @@ final class GPUCanvas: Canvas {
         prePasses.append(.layer(layer))
         // Blurred into a texture the same size (Metal Performance Shaders' Gaussian blur; outside counts as clear).
         // Its own texture this frame: blurs all run before the frame's pass, so two shadows can't share one.
-        let key = sizeKey(box)
+        let lbox = layer.box
+        let key = sizeKey(lbox)
         var dstTex: MTLTexture?
         if var free = shadowFree[key], let t = free.popLast() { shadowFree[key] = free; dstTex = t } else {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(box.width), height: Int(box.height), mipmapped: false)
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(lbox.width), height: Int(lbox.height), mipmapped: false)
             d.usage = [.shaderRead, .shaderWrite]; d.storageMode = .private
             dstTex = gpu.device.makeTexture(descriptor: d)
         }
@@ -775,7 +790,7 @@ final class GPUCanvas: Canvas {
         blurs[sigmaKey] = blur
         if let dst = dstTex {
             prePasses.append(.blur(blur, layer.resolve, dst))
-            drawTextureRegion(dst, box: box, uv: (0, 0, 1, 1), alpha: gs.alpha)
+            drawTextureRegion(dst, box: lbox, uv: (0, 0, 1, 1), alpha: gs.alpha)
         }
         drawingShadow = false
     }
