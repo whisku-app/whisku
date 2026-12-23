@@ -54,6 +54,63 @@ enum GPUCompare {
         exit(0)
     }
 
+    /// `--gpu-window [--seconds N] [--fps F] [--scene name]`: a real cat window (Core Graphics, or the GPU with
+    /// WHISKU_GPU=1) driven by a bench scene, then this process's CPU, the window server's, and frames shown.
+    static func runWindow() -> Never {
+        RenderBenchmark.useFixedSettings()
+        let args = CommandLine.arguments
+        func arg(_ name: String) -> String? {
+            guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        let seconds = Double(arg("--seconds") ?? "") ?? 10, fps = Double(arg("--fps") ?? "") ?? 60
+        let sceneName = arg("--scene") ?? "awake, idle"
+        guard let scene = RenderBenchmark.scenes.first(where: { $0.name == sceneName }) else { print("no scene \(sceneName)"); exit(2) }
+        if let path = arg("--look"), let look = LookCheck.read(path: path).look { CatRenderer.activeLook = LookPaint(look) }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let window = OverlayWindow(positionKey: "Whisku.GPUBenchPos", defaultShiftX: -840)
+        let view = window.catView
+        let script = RenderBenchmark.Script()
+        let gpu = view.gpuCanvas != nil
+        var start: CFTimeInterval = 0, measuring = false, cpu0 = 0.0, server0: Double? = nil, ticks = 0, shown0 = 0, last: CFTimeInterval = 0
+        DispatchQueue.main.async {
+            window.orderFrontRegardless()
+            start = CACurrentMediaTime()
+            let timer = Timer(timeInterval: 1 / fps, repeats: true) { _ in
+                let now = CACurrentMediaTime()
+                let dt = last == 0 ? CGFloat(1 / fps) : CGFloat(now - last)
+                last = now
+                script.frame += 1
+                script.input.now = now
+                scene.drive(script, view)
+                view.physics.step(dt: dt, windowFrameInScreen: window.frame, scripted: script.input)
+                view.needsDisplay = true
+                ticks += 1
+                let elapsed = now - start
+                if !measuring && elapsed >= 2 {
+                    measuring = true
+                    server0 = RenderBenchmark.Presenter.windowServerCPUSeconds()
+                    cpu0 = RenderBenchmark.Presenter.processCPUSeconds()
+                    ticks = 0; shown0 = view.gpuFramesShown; start = now
+                } else if measuring && elapsed >= seconds {
+                    let cpu = RenderBenchmark.Presenter.processCPUSeconds() - cpu0
+                    var text = String(format: "%@, %@ at %.0f fps: process %.1f%% of one core (%.3f ms a tick)",
+                                      gpu ? "GPU" : "Core Graphics", sceneName as NSString, fps, cpu / elapsed * 100, cpu * 1000 / Double(max(ticks, 1)))
+                    if let a = server0, let b = RenderBenchmark.Presenter.windowServerCPUSeconds() {
+                        text += String(format: "; window server %.1f%%", (b - a) / elapsed * 100)
+                    }
+                    if gpu { text += String(format: "; frames shown %.0f a second", Double(view.gpuFramesShown - shown0) / elapsed) }
+                    print(text)
+                    exit(0)
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        app.run()
+        exit(0)
+    }
+
     static func run() -> Never {
         RenderBenchmark.useFixedSettings()
         let args = CommandLine.arguments

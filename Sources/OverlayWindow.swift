@@ -1,5 +1,7 @@
 import Foundation
 import AppKit
+import QuartzCore
+import Metal
 
 final class CatCanvasView: NSView {
     let physics = CatPhysics()
@@ -30,9 +32,85 @@ final class CatCanvasView: NSView {
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { false }
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        if gpuCanvas != nil {
+            wantsLayer = true   // the layer is a CAMetalLayer (makeBackingLayer)
+            layerContentsRedrawPolicy = .onSetNeedsDisplay
+        }
+    }
+
+    required init?(coder: NSCoder) { super.init(coder: coder) }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         drawContents(in: ctx, showPermissionPill: !isRemote && InputEngine.shared.status == .needsPermission)
+    }
+
+    // MARK: Drawing with the GPU
+
+    /// Draw with the GPU (Metal) instead of Core Graphics: a hidden switch for now (`defaults write <app id>
+    /// Whisku.GPU -bool true`, read when the view is made), and only where Metal works.
+    static var prefersGPU: Bool {
+        UserDefaults.standard.bool(forKey: "Whisku.GPU") || ProcessInfo.processInfo.environment["WHISKU_GPU"] == "1"
+    }
+    private(set) lazy var gpuCanvas: GPUCanvas? = CatCanvasView.prefersGPU ? GPUCanvas() : nil
+    /// Frames the GPU has put on screen (for the bench).
+    private(set) var gpuFramesShown = 0
+
+    override func makeBackingLayer() -> CALayer {
+        guard let canvas = gpuCanvas else { return super.makeBackingLayer() }
+        let layer = CAMetalLayer()
+        layer.device = canvas.gpu.device
+        layer.pixelFormat = .bgra8Unorm
+        layer.isOpaque = false
+        layer.framebufferOnly = true
+        layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        layer.maximumDrawableCount = 3
+        return layer
+    }
+
+    override var wantsUpdateLayer: Bool { gpuCanvas != nil }
+
+    /// A Metal layer isn't drawn by AppKit's display pass, so with the GPU, marking the view for drawing draws it on the
+    /// next turn of the run loop (once, however often it was marked).
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set {
+            super.needsDisplay = newValue
+            guard newValue, gpuCanvas != nil, !gpuDrawPending else { return }
+            gpuDrawPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.gpuDrawPending = false
+                self.drawWithGPU()
+            }
+        }
+    }
+    private var gpuDrawPending = false
+
+    override func updateLayer() { drawWithGPU() }
+
+    private func drawWithGPU() {
+        guard let canvas = gpuCanvas, let layer = layer as? CAMetalLayer else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        guard size.width >= 1, size.height >= 1 else { return }
+        if layer.drawableSize != size { layer.drawableSize = size }
+        if layer.contentsScale != scale { layer.contentsScale = scale }
+        canvas.inFlight.wait()   // at most 3 frames on their way, so the per-frame memory can be reused
+        guard let drawable = layer.nextDrawable(), let cb = canvas.gpu.queue.makeCommandBuffer() else {
+            canvas.inFlight.signal(); return
+        }
+        cb.addCompletedHandler { _ in canvas.inFlight.signal() }
+        drawable.addPresentedHandler { [weak self] d in
+            if d.presentedTime > 0 { DispatchQueue.main.async { self?.gpuFramesShown += 1 } }
+        }
+        canvas.begin(into: drawable.texture, scale: scale, commandBuffer: cb)
+        drawContents(in: canvas, showPermissionPill: !isRemote && InputEngine.shared.status == .needsPermission)
+        canvas.end()
+        cb.present(drawable)
+        cb.commit()
     }
 
     /// Everything the window shows. `--bench-render` draws through here too.
