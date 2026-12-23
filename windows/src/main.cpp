@@ -2469,7 +2469,8 @@ inline GpuGraphics* gpuCanvas() {
             textcache::beforeShutdown().push_back([] { gpuCanvasHolder().reset(); });   // it keeps GDI+ objects
         }
     }
-    return GpuGraphics::available() ? gpuCanvasHolder().get() : nullptr;   // after the GPU stops: GDI+
+    // Only with the switch on: available() starts Direct3D, which nobody else should pay for. After the GPU stops: GDI+.
+    return gpuCanvasHolder() && GpuGraphics::available() ? gpuCanvasHolder().get() : nullptr;
 }
 
 template <class G> void drawFriendLabel(G& g, const std::wstring& text, bool dim) {
