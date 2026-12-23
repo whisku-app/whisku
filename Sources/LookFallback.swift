@@ -27,45 +27,39 @@ final class LookFallbackPictures {
         buildMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
     }
 
+    /// The part's paint into a picture: CoverageFill, not Core Graphics (fast for any amount of paint).
     private static func draw(_ part: LookPart, _ list: [LookPaint.Piece], rect r: CGRect, w: Int, h: Int) -> Raster? {
         var raster = Raster(w: w, h: h)
-        let ok = raster.px.withUnsafeMutableBytes { raw -> Bool in
-            guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-            else { return false }
-            ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
-            ctx.scaleBy(x: CGFloat(w) / r.width, y: CGFloat(h) / r.height)
-            ctx.translateBy(x: -r.minX, y: -r.minY)
-            for piece in list {
-                ctx.setFillColor(piece.color); ctx.setStrokeColor(piece.color)
-                if piece.whole { ctx.fill(r.insetBy(dx: -1, dy: -1)); continue }
-                let rings = piece.rings   // in the picture's units (pictureShapes)
-                let p = CGMutablePath()
-                for ring in rings { p.addLines(between: ring); if !piece.isStroke { p.closeSubpath() } }
-                ctx.addPath(p)
-                if piece.isStroke {
-                    if part == .head {   // as on the GPU: as wide as the line on the head ball (a dab per point)
-                        ctx.beginPath()
-                        let tris = LookPictures.headLineTriangles(piece, .identity)
-                        var i = 0
-                        while i + 2 < tris.count {
-                            ctx.move(to: CGPoint(x: CGFloat(tris[i].x), y: CGFloat(tris[i].y)))
-                            ctx.addLine(to: CGPoint(x: CGFloat(tris[i + 1].x), y: CGFloat(tris[i + 1].y)))
-                            ctx.addLine(to: CGPoint(x: CGFloat(tris[i + 2].x), y: CGFloat(tris[i + 2].y)))
-                            ctx.closePath(); i += 3
-                        }
-                        ctx.fillPath()
-                    } else {
-                        ctx.setLineWidth(piece.width); ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.strokePath()
-                    }
-                } else {
-                    ctx.fillPath(using: .evenOdd)
-                }
+        // Picture units → pixels, row 0 = r.minY.
+        let m = CGAffineTransform(a: CGFloat(w) / r.width, b: 0, c: 0, d: CGFloat(h) / r.height,
+                                  tx: -r.minX * CGFloat(w) / r.width, ty: -r.minY * CGFloat(h) / r.height)
+        let pxPerUnit = (abs(m.a) + abs(m.d)) / 2
+        func px(_ p: CGPoint) -> SIMD2<Float> { let q = p.applying(m); return SIMD2(Float(q.x), Float(q.y)) }
+        for piece in list {
+            let c = GPUCanvas.rgba(piece.color)
+            let a = c.w
+            func ch(_ v: Float) -> UInt32 { UInt32((v * a * 255).rounded()) & 0xFF }
+            let color = ch(c.z) | ch(c.y) << 8 | ch(c.x) << 16 | (UInt32((a * 255).rounded()) & 0xFF) << 24
+            if piece.whole {
+                let W = Float(w), H = Float(h)
+                CoverageFill.fill([[SIMD2(0, 0), SIMD2(W, 0), SIMD2(W, H), SIMD2(0, H)]], evenOdd: false, color: color, into: &raster)
+                continue
             }
-            return true
+            if piece.isStroke {
+                if part == .head {
+                    CoverageFill.fillUnion(LookPictures.headLineTriangles(piece, m), color: color, into: &raster)
+                } else {
+                    for ring in piece.rings {
+                        LookPictures.strokeTriangles(ring, half: piece.width / 2, m: m, pxPerUnit: pxPerUnit) { tris in
+                            CoverageFill.fillUnion(tris, color: color, into: &raster)
+                        }
+                    }
+                }
+            } else {
+                CoverageFill.fill(piece.rings.map { $0.map(px) }, evenOdd: true, color: color, into: &raster)
+            }
         }
-        return ok ? raster : nil
+        return raster
     }
 }
 
@@ -346,5 +340,103 @@ extension LookPaint {
             }
         }
         ctx.restoreGState()
+    }
+}
+
+// MARK: Filling shapes on the CPU (the fallback's pictures)
+
+/// Fills shapes into a Raster with smooth edges (4 × 4 samples a pixel), fast with many edges: each pixel row is cut
+/// by 4 lines, and the edges crossing them are kept in x order from line to line (they rarely swap). Core Graphics
+/// took 56 s for the worst 512 KB head file; this is meant for any look in well under a second.
+enum CoverageFill {
+    private struct Edge { var x0, y0, x1, y1: Float; let dir: Int8; var slope: Float { (x1 - x0) / (y1 - y0) } }
+
+    /// Fills `rings` (pixels, y down) with `color` (premultiplied BGRA), even-odd or non-zero.
+    static func fill(_ rings: [[SIMD2<Float>]], evenOdd: Bool, color: UInt32, into r: inout Raster) {
+        var edges: [Edge] = []
+        for ring in rings where ring.count >= 3 {
+            for i in 0..<ring.count {
+                let a = ring[i], b = ring[(i + 1) % ring.count]
+                if a.y == b.y { continue }
+                edges.append(a.y < b.y ? Edge(x0: a.x, y0: a.y, x1: b.x, y1: b.y, dir: 1) : Edge(x0: b.x, y0: b.y, x1: a.x, y1: a.y, dir: -1))
+            }
+        }
+        draw(edges, evenOdd: evenOdd, color: color, into: &r)
+    }
+
+    /// Fills everything any of the triangles covers (overlaps count once).
+    static func fillUnion(_ tris: [SIMD2<Float>], color: UInt32, into r: inout Raster) {
+        var edges: [Edge] = []
+        edges.reserveCapacity(tris.count)
+        var i = 0
+        while i + 2 < tris.count {
+            var a = tris[i], b = tris[i + 1], c = tris[i + 2]
+            i += 3
+            // All triangles wound the same way, so non-zero counts every cover and nothing cancels.
+            if (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y) < 0 { swap(&b, &c) }
+            for (p, q) in [(a, b), (b, c), (c, a)] where p.y != q.y {
+                edges.append(p.y < q.y ? Edge(x0: p.x, y0: p.y, x1: q.x, y1: q.y, dir: 1) : Edge(x0: q.x, y0: q.y, x1: p.x, y1: p.y, dir: -1))
+            }
+        }
+        draw(edges, evenOdd: false, color: color, into: &r)
+    }
+
+    private static func draw(_ all: [Edge], evenOdd: Bool, color: UInt32, into r: inout Raster) {
+        guard !all.isEmpty, r.w > 0, r.h > 0 else { return }
+        let sub = 4, w = r.w, h = r.h, cells = w * sub
+        // Edges by the first sub-line they cross.
+        var starts = [[Int32]](repeating: [], count: h * sub + 1)
+        for (k, e) in all.enumerated() {
+            let first = max(0, Int((e.y0 * Float(sub) - 0.5).rounded(.up)))
+            let last = min(h * sub - 1, Int((e.y1 * Float(sub) - 0.5).rounded(.up)) - 1)
+            if first <= last { starts[first].append(Int32(k)) }
+        }
+        // Active edges: where they cross the current sub-line, how much that moves per sub-line, where they end.
+        var ax: [Float] = [], adx: [Float] = [], aEnd: [Float] = [], aDir: [Int32] = []
+        // Each crossing adds its direction at its quarter-pixel cell; a running sum along the line is the winding.
+        var delta = [Int32](repeating: 0, count: cells + 1)
+        var cov = [Int32](repeating: 0, count: w)
+        let ca = color >> 24, total = UInt32(sub * sub)
+        r.px.withUnsafeMutableBufferPointer { dst in
+            for y in 0..<h {
+                var touched = false
+                for s in 0..<sub {
+                    let line = y * sub + s
+                    let sy = (Float(line) + 0.5) / Float(sub)
+                    var n = 0
+                    for i in 0..<ax.count where sy < aEnd[i] {
+                        ax[n] = ax[i] + adx[i]; adx[n] = adx[i]; aEnd[n] = aEnd[i]; aDir[n] = aDir[i]; n += 1
+                    }
+                    ax.removeLast(ax.count - n); adx.removeLast(adx.count - n); aEnd.removeLast(aEnd.count - n); aDir.removeLast(aDir.count - n)
+                    for k in starts[line] {
+                        let e = all[Int(k)], slope = (e.x1 - e.x0) / (e.y1 - e.y0)
+                        ax.append(e.x0 + (sy - e.y0) * slope); adx.append(slope / Float(sub)); aEnd.append(e.y1); aDir.append(Int32(e.dir))
+                    }
+                    if ax.isEmpty { continue }
+                    var lo = cells, hi = 0
+                    for i in 0..<ax.count {
+                        let q = min(cells, max(0, Int((ax[i] * Float(sub) - 0.5).rounded(.up))))
+                        delta[q] += aDir[i]
+                        lo = min(lo, q); hi = max(hi, q)
+                    }
+                    var wind: Int32 = 0
+                    for q in lo..<max(lo, hi) {
+                        wind += delta[q]; delta[q] = 0
+                        if evenOdd ? (wind & 1) != 0 : wind != 0 { cov[q / sub] += 1; touched = true }
+                    }
+                    delta[hi] = 0
+                }
+                guard touched else { continue }
+                for x in 0..<w where cov[x] > 0 {
+                    let k = UInt32(cov[x]); cov[x] = 0
+                    let i = y * w + x
+                    if k >= total && ca == 255 { dst[i] = color; continue }
+                    // The color scaled by how much of the pixel it covers, laid over.
+                    let scaled = (((color & 0xFF) * k / total) & 0xFF) | ((((color >> 8) & 0xFF) * k / total) << 8)
+                        | ((((color >> 16) & 0xFF) * k / total) << 16) | ((((color >> 24) & 0xFF) * k / total) << 24)
+                    dst[i] = Raster.over(scaled, dst[i])
+                }
+            }
+        }
     }
 }
