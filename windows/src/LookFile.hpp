@@ -59,7 +59,7 @@ inline Kind kind(Part p) {
 struct RestSize { int64_t u, v; };
 inline RestSize restSize(Part p) {
     switch (p) {
-        case Part::Head: return { 166, 93 };   // the head ball laid out flat (see Sources/LookPaint.swift HeadBall)
+        case Part::Head: return { 160, 160 };  // the face map (see Sources/LookPaint.swift HeadBall): about 160 across the face
         case Part::Belly: case Part::Back: return { 104, 76 };
         case Part::LeftEar: case Part::RightEar: return { 28, 45 };
         case Part::Tail: return { 70, 11 };
@@ -163,18 +163,21 @@ inline int64_t pieces(int64_t du, int64_t dv, RestSize size, int64_t step = 5000
 inline bool cutsEveryEdge(Part p) { return kind(p) == Kind::Bending || p == Part::Head; }
 
 /// A head grid point on the head ball, head-local (the same ball as LookPaint.hpp's HeadBall, in double precision so every
-/// checker counts alike): an egg 47.5 to each side, 40 up, 30 down, 29.6 deep; u round it ±100°, v from 75° up to under the chin.
+/// checker counts alike): an egg 47.5 to each side, 40 up, 30 down, 29.6 deep, and its face map (Sources/LookPaint.swift
+/// HeadBall). Only square roots and arithmetic, in the same order as lookfile.js and LookPaint.swift: the same numbers.
 inline void headBallPoint(double u, double v, double out[3]) {
-    const double pi = 3.141592653589793;
-    u = std::min(100.0, std::max(0.0, u)); v = std::min(100.0, std::max(0.0, v));
-    const double th = (u / 100 - 0.5) * 2 * 100.0 * pi / 180, ph = (-75.0 + v / 100 * (90.0 - -75.0)) * pi / 180;
-    out[0] = 47.5 * std::sin(th) * std::cos(ph); out[1] = (ph < 0 ? 40.0 : 30.0) * std::sin(ph); out[2] = 29.6 * std::cos(th) * std::cos(ph);
+    const double span = 1.7, reach = 1.72;
+    double X = (u / 50 - 1) * span, Y = (v / 50 - 1) * span;
+    const double r = std::sqrt(X * X + Y * Y);
+    if (r > reach) { X = X * reach / r; Y = Y * reach / r; }
+    const double r2 = X * X + Y * Y, s = std::sqrt(1 - r2 / 4), uy = Y * s;
+    out[0] = 47.5 * X * s; out[1] = (uy < 0 ? 40.0 : 30.0) * uy; out[2] = 29.6 * (1 - r2 / 2);
 }
 
 /// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 5 cat
-/// units, at least 1 (the flat map is stretched near the top of the head, so it would cut more than needed there). Every
-/// checker measures it the same way: the edge in 1-unit steps of the flat map (as `pieces` cuts), the straight distances
-/// between their ends on the ball added up.
+/// units, at least 1 (the face map stretches toward its rim, so its own lengths would cut wrongly there). Every checker
+/// measures it the same way: the edge in 1-unit steps of the map (as `pieces` cuts), the straight distances between
+/// their ends on the ball added up.
 inline int64_t headPieces(const Point& p, const Point& q) {
     const int64_t pu = centi(p.u), pv = centi(p.v), qu = centi(q.u), qv = centi(q.v);
     const int64_t m = pieces(qu - pu, qv - pv, restSize(Part::Head), 10000);

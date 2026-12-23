@@ -72,10 +72,10 @@ def n(v):
     return '0' if s in ('-0','') else s
 
 # ---- The built-in looks (since step 2): the Shorthair and the Orange & white as looks, fur + paint ----
-# Body artwork goes onto the belly grid exactly (belly u, v = body units); face artwork is laid on the head ball (a point
-# at rest, inverted); lines become thin filled shapes (cheaper than strokes); the coats' leg, ear and tail colors become
-# paint. The files fit the normal look limits (docs/look-format.md). Paint is solid: the artwork's see-through marks
-# become the solid color they make over the one color under them (the same pixels, edges too).
+# Body artwork goes onto the belly grid exactly (belly u, v = body units); face artwork is laid on the head ball's face
+# map (a point at rest, inverted); lines become thin filled shapes; the coats' leg, ear and tail colors become paint.
+# Paint is solid: the artwork's see-through marks become the solid color they make over the one color under them (the
+# same pixels, edges too).
 def hexa(rgb): return "#%06X" % rgb
 def solid(rgb, a, under=None):
     if a >= 1: return hexa(rgb)
@@ -84,12 +84,45 @@ def solid(rgb, a, under=None):
     ch = lambda s: round(((rgb >> s) & 255) * A + ((under >> s) & 255) * (1 - A))
     return "#%02X%02X%02X" % (ch(16), ch(8), ch(0))
 def belly_uv(x, y): return [round((x + 52) / 1.04, 2), round((y + 62) / 0.76, 2)]
+SPAN = 1.7   # the face map's grid square, in its own units each way (docs/look-format.md)
+OUTLINE_R = math.sqrt(2) / SPAN * 50   # grid distance from the face's middle to the head's outline seen from the front
 def head_uv(x, y):
-    r = 40 if y < 0 else 30
-    ph = math.asin(max(-1, min(1, y / r)))
-    w = 47.5 * math.cos(ph)
-    th = math.asin(max(-1, min(1, x / w))) if w > 1e-6 else 0
-    return [round(50 + math.degrees(th) / 2, 2), round((math.degrees(ph) + 75) / 1.65, 2)]
+    """A point of the face artwork (head-local at rest, on the egg's front; past its outline: on the outline) → the
+    head's face-map grid."""
+    qx, qy = x / 47.5, y / (40 if y < 0 else 30)
+    qz = math.sqrt(max(0.0, 1 - qx * qx - qy * qy))
+    l = math.sqrt(qx * qx + qy * qy + qz * qz) or 1
+    qx, qy, qz = qx / l, qy / l, qz / l
+    k = math.sqrt(2 / (1 + qz))
+    return [round(50 + qx * k / SPAN * 50, 2), round(50 + qy * k / SPAN * 50, 2)]
+def past_rim(p, r=70):   # the grid point r from the face's middle in p's direction (past the map's rim: taken at the rim)
+    a = math.atan2(p[1] - 50, p[0] - 50)
+    return [round(50 + r * math.cos(a), 2), round(50 + r * math.sin(a), 2)]
+def grid_of_unit(qx, qy, qz):   # a point of the unit ball (the egg normalised) → the face-map grid
+    k = math.sqrt(2 / max(1e-12, 1 + qz))
+    return [round(50 + qx * k / SPAN * 50, 2), round(50 + qy * k / SPAN * 50, 2)]
+def unit_of_grid(p):
+    X, Y = (p[0] / 50 - 1) * SPAN, (p[1] / 50 - 1) * SPAN
+    r2 = X * X + Y * Y; s = math.sqrt(max(0.0, 1 - r2 / 4))
+    return X * s, Y * s, 1 - r2 / 2
+def along_latitude(p, step=math.radians(5)):
+    """From grid point p sideways round the head at its height (latitude), away from the face, to past the rim."""
+    qx, qy, qz = unit_of_grid(p)
+    lat, lon = math.asin(max(-1, min(1, qy))), math.atan2(qx, qz)
+    side = 1 if lon >= 0 else -1
+    out, a = [], lon
+    while abs(a) < math.radians(135):
+        a += side * step
+        out.append(grid_of_unit(math.cos(lat) * math.sin(a), math.sin(lat), math.cos(lat) * math.cos(a)))
+    return out
+def round_past_rim(p, q, through, r=70, step=math.radians(15)):
+    """Points past the rim from p's direction round to q's, going the way that passes `through` (an angle): the map's rim
+    between them, where a shape takes in everything up to the back of the head."""
+    a0, a1 = math.atan2(p[1] - 50, p[0] - 50), math.atan2(q[1] - 50, q[0] - 50)
+    sweep = (a1 - a0) % (2 * math.pi)
+    if not ((through - a0) % (2 * math.pi) < sweep): sweep -= 2 * math.pi   # the other way round passes `through`
+    n = max(1, math.ceil(abs(sweep) / step))
+    return [[round(50 + r * math.cos(a0 + sweep * i / n), 2), round(50 + r * math.sin(a0 + sweep * i / n), 2)] for i in range(n + 1)]
 def thick(points, width):
     left, right = [], []
     for i, (x, y) in enumerate(points):
@@ -121,9 +154,9 @@ def quads(strokes, under=None):   # a nearly straight line as a thin quad
         out.append({"fill": solid(rgb, a, under), "points": [head_uv(x, y) for x, y in ring]})
     return out
 def bib_on_ball(ring, chin=29.5, spacing=4.5):
-    """The Orange & white's white bib on the head ball. Below the chin every point of the map is one point (the ball's
-    bottom), so the bib is cut just above the chin and its bottom runs along the map's bottom edge between the cut's
-    two ends: it covers the whole underside of the head, as the bib did when it reached past the head."""
+    """The Orange & white's white bib on the face map. It's cut just above the chin, and between the cut's two ends it
+    goes round the underside of the head past the map's rim: it covers the whole underside of the head, as the bib did
+    when it reached past the head. The points past the rim are marked: the ring's first is `start` (blaze_notch)."""
     cut = clip_y(ring, chin)
     ends = [i for i, (x, y) in enumerate(cut) if y == chin]
     assert len(ends) == 2 and ends[1] == ends[0] + 1, ends
@@ -135,8 +168,10 @@ def bib_on_ball(ring, chin=29.5, spacing=4.5):
     uv = []
     for i, (x, y) in out:
         uv.append(head_uv(x, y))
-        if i == ends[0]: uv.append([uv[-1][0], 100.0])
-        if i == ends[1]: uv.insert(len(uv) - 1, [uv[-1][0], 100.0])
+        if i == ends[0]:
+            e0 = uv[-1]
+            e1 = head_uv(*cut[ends[1]])
+            uv += round_past_rim(e0, e1, math.pi / 2)   # round the bottom of the head
     return uv
 
 def inside(ring, u, v):
@@ -174,18 +209,26 @@ def cut_out(ring, hole):
     edge = forward if mid_in(forward, ring) else backward
     return [start] + kept + [finish] + edge
 def blaze_notch(blaze):
-    """The orange over the head map with the blaze left out (it's fur): the map's top and sides, and round the blaze.
-    Where the blaze's edge reaches the map's lines u 5 and 95 (90° to each side: seen from the front, the head's lower
-    outline), the orange goes straight across to the map's side instead of following them down under the chin: along
-    the outline it would leave a strip with no width, drawn as a faint line."""
+    """The orange over the head with the blaze left out (it's fur): everything up to the map's rim over the top and the
+    sides, and round the blaze. Where the blaze's edge reaches the head's lower outline as seen from the front, the
+    orange goes straight out past the rim instead of following the outline down under the chin: along the outline it
+    would leave a strip with no width, drawn as a faint line."""
+    beyond = lambda p: math.dist(p, (50, 50)) > 60
     n = len(blaze)
-    k = next(i for i in range(n) if blaze[i][1] == 100.0 and blaze[(i + 1) % n][1] == 100.0)
-    path = [blaze[(k + 2 + i) % n] for i in range(n - 2)]   # from one chin end round the blaze to the other
-    if path[0][0] < path[-1][0]: path.reverse()   # from the right one, as the map's edge runs
-    side = lambda p: p[0] <= 5.0 + 1e-9 or p[0] >= 95.0 - 1e-9
-    while len(path) > 2 and side(path[0]) and side(path[1]): path.pop(0)
-    while len(path) > 2 and side(path[-1]) and side(path[-2]): path.pop()
-    return [[0, 0], [100, 0], [100, path[0][1]]] + path + [[0, path[-1][1]]]
+    k = next(i for i in range(n) if beyond(blaze[i]) and not beyond(blaze[(i + 1) % n]))   # the last point past the rim
+    path = []
+    for i in range(1, n + 1):   # from one chin end round the blaze to the other
+        p = blaze[(k + i) % n]
+        if beyond(p): break
+        path.append(p)
+    if path[0][0] < path[-1][0]: path.reverse()   # from the right one
+    low = lambda p: p[1] > 50 and math.dist(p, (50, 50)) >= OUTLINE_R - 0.05   # on the lower outline
+    while len(path) > 2 and low(path[0]) and low(path[1]): path.pop(0)
+    while len(path) > 2 and low(path[-1]) and low(path[-2]): path.pop()
+    # Out sideways at the height where the blaze's edge leaves the outline (as the flat map's edges once ran), round past
+    # the rim over the top, back in at the other side's height, then round the blaze.
+    right, left = along_latitude(path[0]), along_latitude(path[-1])
+    return right + round_past_rim(right[-1], left[-1], -math.pi / 2)[1:-1] + left[::-1] + path[::-1]
 
 def islands(shapes):   # same-colored shapes as one shape: the first ring, the others as separate islands
     by = {}

@@ -12,14 +12,26 @@ namespace look {
 namespace HeadBall {
 struct Point { float x, y, z; };
 constexpr float side = 47.5f, up = 40, down = 30, deep = 29.6f;
-constexpr float round = 100, top = -75, bottom = 90;   // degrees
+constexpr float span = 1.7f, reach = 1.72f;   // the face map (Sources/LookPaint.swift HeadBall)
 constexpr float pi = 3.14159265f;
 
+/// A head grid point on the ball, head-local (y down, z toward the viewer): the face map.
 inline Point point(float u, float v) {
-    u = std::min(100.0f, std::max(0.0f, u)); v = std::min(100.0f, std::max(0.0f, v));   // paint stops at the map's edges
-    const float th = (u / 100 - 0.5f) * 2 * round * pi / 180;
-    const float ph = (top + v / 100 * (bottom - top)) * pi / 180;
-    return { side * std::sin(th) * std::cos(ph), (ph < 0 ? up : down) * std::sin(ph), deep * std::cos(th) * std::cos(ph) };
+    float X = (u / 50 - 1) * span, Y = (v / 50 - 1) * span;
+    const float r = std::sqrt(X * X + Y * Y);
+    if (r > reach) { X = X * reach / r; Y = Y * reach / r; }
+    const float r2 = X * X + Y * Y, s = std::sqrt(1 - r2 / 4), uy = Y * s;
+    return { side * X * s, (uy < 0 ? up : down) * uy, deep * (1 - r2 / 2) };
+}
+
+/// Whether grid point (x, y) is inside a ring of grid points (even-odd).
+inline bool inside(const std::vector<Gdiplus::PointF>& ring, float x, float y) {
+    bool hit = false;
+    for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+        const auto& a = ring[i]; const auto& b = ring[j];
+        if ((a.Y > y) != (b.Y > y) && x < (b.X - a.X) * (y - a.Y) / (b.Y - a.Y) + a.X) hit = !hit;
+    }
+    return hit;
 }
 
 struct LineRun { std::vector<Gdiplus::PointF> points; bool own0, own1; };
@@ -52,18 +64,6 @@ inline std::vector<LineRun> cutToMap(const std::vector<Gdiplus::PointF>& line) {
     return runs;
 }
 
-/// The map's own edges on the ball (a point every 2.5 grid units): where the head can show paint.
-inline const std::vector<Point>& mapEdge() {
-    static const std::vector<Point> ring = [] {
-        std::vector<Point> r;
-        for (int i = 0; i < 40; ++i) r.push_back(point(i * 2.5f, 0));
-        for (int i = 0; i < 40; ++i) r.push_back(point(100, i * 2.5f));
-        for (int i = 0; i < 40; ++i) r.push_back(point(100 - i * 2.5f, 100));
-        for (int i = 0; i < 40; ++i) r.push_back(point(0, 100 - i * 2.5f));
-        return r;
-    }();
-    return ring;
-}
 
 /// The ball turned as the head is (the same turn as projectHead3D).
 struct View {
@@ -180,9 +180,17 @@ struct View {
         return runs;
     }
 
-    /// Where the head can show paint now (the map's edges as seen), pulled in a little so belly paint goes under its rim.
+    /// The ball's outline as seen now: a point every 5 degrees.
+    std::vector<Gdiplus::PointF> outline() const {
+        std::vector<Gdiplus::PointF> out;
+        for (int i = 0; i < 72; ++i) out.push_back(edge(i * 5 * pi / 180));
+        return out;
+    }
+
+    /// Where the head can show paint now: the ball's whole outline (the face map reaches past every side any turn
+    /// shows), pulled in a little so belly paint goes under its rim.
     std::vector<Gdiplus::PointF> covered() const {
-        auto ring = visibleRing(mapEdge());
+        auto ring = outline();
         for (auto& q : ring) q = Gdiplus::PointF(q.X * 0.985f, q.Y * 0.985f);
         return ring;
     }
@@ -578,8 +586,11 @@ public:
             }
             std::vector<std::vector<Gdiplus::PointF>> rings;
             if (!piece.stroke) {
-                for (const auto& ring : piece.ball) {
-                    auto seen = view.visibleRing(ring);
+                for (size_t k = 0; k < piece.ball.size(); ++k) {
+                    auto seen = view.visibleRing(piece.ball[k]);
+                    // A ring wholly out of sight that goes round the face (the face map's middle, always in sight):
+                    // everything in sight is inside it, so it shows as the ball's outline.
+                    if (seen.empty() && HeadBall::inside(piece.rings[k], 50, 50)) seen = view.outline();
                     if (seen.size() < 2) continue;
                     for (auto& q : seen) q = place(q);
                     rings.push_back(std::move(seen));

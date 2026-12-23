@@ -327,8 +327,11 @@ final class LookPaint {
             if piece.whole { ctx.setFillColor(piece.color); ctx.fill(ctx.boundingBoxOfClipPath); continue }
             let path = CGMutablePath()
             if !piece.isStroke {
-                for ring in piece.ball {
-                    let seen = view.visibleRing(ring)
+                for (k, ring) in piece.ball.enumerated() {
+                    var seen = view.visibleRing(ring)
+                    // A ring wholly out of sight that goes round the face (the face map's middle, always in sight):
+                    // everything in sight is inside it, so it shows as the ball's outline.
+                    if seen.isEmpty && HeadBall.inside(piece.rings[k], 50, 50) { seen = view.outline() }
                     if seen.count >= 2 { path.addLines(between: seen.map(place)); path.closeSubpath() }
                 }
                 paint(piece, path: path, in: ctx)
@@ -449,20 +452,24 @@ struct LimbGrid {
 
 /// The head paint's ball: an egg shape round the head center, 47.5 to each side, 40 up to the top of the head, 30 down
 /// to under the chin and 29.6 deep (the eyes sit on it, as the renderer draws them; at the cat's biggest turn its outline
-/// still reaches the drawn face's edge). Laid out flat, the head grid runs round it: u from 100° left of the middle of
-/// the face (0) to 100° right (100), v from 75° up (0) to straight down under the chin (100). Paint past the map's edges
-/// stops at them. Part of the look format (docs/look-format.md).
+/// still reaches the drawn face's edge). Its map is the face map: the egg taken as a unit ball (x / 47.5, y / 40 above
+/// the middle or / 30 below, z / 29.6) and laid flat by an equal-area map centred on the face (Lambert azimuthal): the
+/// middle of the face at grid (50, 50), x to the right, y down. The grid's 0–100 square spans `span` of the map's units
+/// each way; a point farther than `reach` from the middle (past what any turn shows, before the back of the head) is
+/// taken at `reach` in its direction. Part of the look format (docs/look-format.md).
 enum HeadBall {
     typealias Point = (x: CGFloat, y: CGFloat, z: CGFloat)
     static let side: CGFloat = 47.5, up: CGFloat = 40, down: CGFloat = 30, deep: CGFloat = 29.6
-    static let round: CGFloat = 100, top: CGFloat = -75, bottom: CGFloat = 90   // degrees
+    static let span: CGFloat = 1.7, reach: CGFloat = 1.72
 
-    /// A head grid point on the ball, head-local (z toward the viewer).
+    /// A head grid point on the ball, head-local (y down, z toward the viewer). Only square roots and arithmetic, in the
+    /// same order as every app (lookfile.js, LookPaint.hpp): the same numbers everywhere.
     static func point(u: CGFloat, v: CGFloat) -> Point {
-        let u = min(100, max(0, u)), v = min(100, max(0, v))
-        let th = (u / 100 - 0.5) * 2 * round * .pi / 180
-        let ph = (top + v / 100 * (bottom - top)) * .pi / 180
-        return (side * sin(th) * cos(ph), (ph < 0 ? up : down) * sin(ph), deep * cos(th) * cos(ph))
+        var X = (u / 50 - 1) * span, Y = (v / 50 - 1) * span
+        let r = (X * X + Y * Y).squareRoot()
+        if r > reach { X = X * reach / r; Y = Y * reach / r }
+        let r2 = X * X + Y * Y, s = (1 - r2 / 4).squareRoot(), uy = Y * s
+        return (side * X * s, (uy < 0 ? up : down) * uy, deep * (1 - r2 / 2))
     }
 
     /// A line (grid points) cut to the map's square: the pieces inside, each with whether its ends are the line's own.
@@ -487,15 +494,17 @@ enum HeadBall {
         return runs
     }
 
-    /// The map's own edges on the ball (a point every 2.5 grid units): where the head can show paint.
-    static let mapEdge: [Point] = {
-        var ring: [Point] = []
-        for i in 0..<40 { ring.append(point(u: CGFloat(i) * 2.5, v: 0)) }
-        for i in 0..<40 { ring.append(point(u: 100, v: CGFloat(i) * 2.5)) }
-        for i in 0..<40 { ring.append(point(u: 100 - CGFloat(i) * 2.5, v: 100)) }
-        for i in 0..<40 { ring.append(point(u: 0, v: 100 - CGFloat(i) * 2.5)) }
-        return ring
-    }()
+    /// Whether grid point (x, y) is inside a ring of grid points (even-odd).
+    static func inside(_ ring: [CGPoint], _ x: CGFloat, _ y: CGFloat) -> Bool {
+        var hit = false
+        var j = ring.count - 1
+        for i in 0..<ring.count {
+            let a = ring[i], b = ring[j]
+            if (a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x { hit.toggle() }
+            j = i
+        }
+        return hit
+    }
 
     /// The ball turned as the head is (the same turn as projectHead3D).
     struct View {
@@ -600,8 +609,13 @@ enum HeadBall {
 
         /// Where the head can show paint now: the map's edges as seen, pulled in a little, so belly paint goes under the
         /// head paint's rim instead of leaving a hairline between them.
+        /// The ball's outline as seen now: a point every 5°.
+        func outline() -> [CGPoint] { (0..<72).map { edge(CGFloat($0) * 5 * .pi / 180) } }
+
+        /// Where the head can show paint now: the ball's whole outline (the face map reaches past every side any turn
+        /// shows), pulled in a little so belly paint goes under its rim.
         func covered() -> [CGPoint] {
-            visibleRing(HeadBall.mapEdge).map { CGPoint(x: $0.x * 0.985, y: $0.y * 0.985) }
+            outline().map { CGPoint(x: $0.x * 0.985, y: $0.y * 0.985) }
         }
     }
 }

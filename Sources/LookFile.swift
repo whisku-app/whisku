@@ -77,7 +77,7 @@ enum LookPart: String, CaseIterable {
     /// must be the same in every checker: legs and the tail run along u and across v.
     var restSize: (u: Int64, v: Int64) {
         switch self {
-        case .head: return (166, 93)       // the head ball laid out flat (LookPaint's HeadBall): 200° round, 165° top to bottom
+        case .head: return (160, 160)      // the face map (LookPaint's HeadBall): about 160 cat units across the middle of the face
         case .belly, .back: return (104, 76)
         case .leftEar, .rightEar: return (28, 45)
         case .tail: return (70, 11)
@@ -501,9 +501,9 @@ enum LookCheck {
     }
 
     /// How many pieces a head edge from p to q is drawn with: its true length on the head ball, in pieces of at most 5
-    /// cat units, at least 1 (the flat map is stretched near the top of the head, so it would cut more than needed
-    /// there). Every checker measures it the same way: the edge in 1-unit steps of the flat map (as `pieces` cuts), the
-    /// straight distances between their ends on the ball added up.
+    /// cat units, at least 1 (the face map stretches toward its rim, so its own lengths would cut wrongly there). Every
+    /// checker measures it the same way: the edge in 1-unit steps of the map (as `pieces` cuts), the straight distances
+    /// between their ends on the ball added up.
     static func headPieces(_ p: LookPoint, _ q: LookPoint) -> Int64 {
         let pu = centi(p.u), pv = centi(p.v), qu = centi(q.u), qv = centi(q.v)
         let m = pieces(qu - pu, qv - pv, LookPart.head.restSize, step: 10000)

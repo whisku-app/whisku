@@ -1,35 +1,31 @@
 #!/usr/bin/env python3
-"""Writes the worst-case looks the speed benchmark wears (bench.yml: `Whisku.exe --bench-render --look <file>`):
-every visible part at its limits, after the architecture agent's make-worst-looks.py. Run it after changing a limit:
-    python3 tests/looks-bench/make-bench-looks.py
-- max-fill-black:  every part's shapes, points and outline, all inside the grid (legs and tail need no clip): wavy
-  fills, as many corners and as long an outline as both budgets allow
+"""Writes the heavy looks the speed benchmark wears (bench.yml: `Whisku.exe --bench-render --look <file>`), after the
+architecture agent's make-worst-looks.py. Looks have no points or outline budgets since 2026-12-23; these files are
+still sized by those old budgets (the numbers below, kept only for that), so the benchmark keeps comparing like with
+like. Run it after changing a rule:  python3 tests/looks-bench/make-bench-looks.py
+- max-fill-black:  every part filled with wavy fills, as many corners and as long an outline as the old budgets allowed,
+  all inside the grid (legs and tail need no clip)
 - max-clip-black:  the same, reaching past the grid, so legs and tail are clipped
-- max-stroke-black: every part's points spent on width-12 strokes (a line's drawn points, in 5-unit pieces, count 6
-  times; on the head 12 times)
-- the rules (since 2026-12-22): a fill counts its corners + 7 (on the head + 15), a line its drawn points 6 times + 7
-  (12 times + 15); every part's outline (every edge in 5-unit pieces) has a budget (LookPart.maxLength); paint is solid
-  and how much a part paints doesn't count
-- stack-all-black: solid whole fills stacked on every part, as many as the points allow (no area budget any more)
-- comb-all-black: a comb on every part, its outline as long as the part's budget allows
+- max-stroke-black: every part's old point budget spent on width-12 strokes
+- stack-all-black: solid whole fills stacked on every part
+- comb-all-black: a comb on every part, its outline as long as the old budget allowed
 - tabby-bar: an empty look on the Shorthair, so "now - before" is what the silver tabby itself costs
-- many-*: as many tiny shapes as the points allow (no shape cap); *-alpha: see-through colors, which paint no longer
-  has (since 2026-12-22 they load with a see-through warning and are drawn solid)
-- head-comb-black: one head fill shaped like a comb (120 thin teeth), its outline as long as HEAD_PIECES allows: a
-  fill costs by how many edges each row of pixels crosses, which corners don't count (the architecture agent, 12-22)
+- many-*: as many tiny shapes as the old points allowed; *-alpha: see-through colors (they load with a see-through
+  warning and are drawn solid)
+- head-comb-black: one head fill shaped like a comb (120 thin teeth), its outline as long as HEAD_PIECES allowed
 """
 import json
 import math
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # Sources/LookFile.swift LookPart.suggestedShapes
-POINTS = {"surface": 500, "ear": 150, "bending": 150}   # LookPart.maxDrawnPoints
-LENGTHS = {"surface": 500, "ear": 200, "bending": 200}  # LookPart.maxLength (5-unit pieces)
-CHARGE = 7   # each shape counts this many more (LookCheck.shapePoints)
-HEAD_POINTS, HEAD_CHARGE, HEAD_WEIGHT = 1000, 15, 12   # LookCheck: head maxDrawnPoints, headShapePoints, headStrokeWeight
-HEAD_PIECES = 750    # the head's outline budget, in 5-unit pieces: LookPart.head.maxLength
-SIZE = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
+SHAPES = {"surface": 6, "ear": 3, "bending": 3}        # the old "many shapes" note (until 2026-12-23)
+POINTS = {"surface": 500, "ear": 150, "bending": 150}   # the old point budgets (until 2026-12-23)
+LENGTHS = {"surface": 500, "ear": 200, "bending": 200}  # the old outline budgets (5-unit pieces)
+CHARGE = 7   # each shape counted this many more
+HEAD_POINTS, HEAD_CHARGE, HEAD_WEIGHT = 1000, 15, 12   # the old head budget, shape charge and line weight
+HEAD_PIECES = 750    # the old head outline budget, in 5-unit pieces
+SIZE = {"head": (160, 160), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}
 LEGS = ["leftArmFront", "leftArmBack", "rightArmFront", "rightArmBack", "leftHindFront", "leftHindBack",
         "rightHindFront", "rightHindBack"]
@@ -88,11 +84,17 @@ def pieces(du, dv, s, step=50000):
 
 
 def head_ball_point(u, v):
-    # The head ball (docs/look-format.md), as tests/looks/make-fixtures.py has it.
-    u = min(100.0, max(0.0, u)); v = min(100.0, max(0.0, v))
-    th = (u / 100 - 0.5) * 2 * 100 * math.pi / 180
-    ph = (-75 + v / 100 * (90 - -75)) * math.pi / 180
-    return (47.5 * math.sin(th) * math.cos(ph), (40 if ph < 0 else 30) * math.sin(ph), 29.6 * math.cos(th) * math.cos(ph))
+    # The head ball and its face map (docs/look-format.md): an egg 47.5 to each side, 40 up, 30 down, 29.6 deep, taken as
+    # a unit ball and laid flat by an equal-area map centred on the face; the 0-100 square spans 1.7 each way, a point
+    # farther than 1.72 from the middle is taken at 1.72. Square roots and arithmetic only, in the checkers' order.
+    X, Y = (u / 50 - 1) * 1.7, (v / 50 - 1) * 1.7
+    r = math.sqrt(X * X + Y * Y)
+    if r > 1.72:
+        X, Y = X * 1.72 / r, Y * 1.72 / r
+    r2 = X * X + Y * Y
+    s = math.sqrt(1 - r2 / 4)
+    uy = Y * s
+    return (47.5 * X * s, (40 if uy < 0 else 30) * uy, 29.6 * (1 - r2 / 2))
 
 
 def head_pieces(p, q):

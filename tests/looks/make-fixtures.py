@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 cases = []   # (file name, kind, codes, bytes)
 
 # ---------------------------------------------------------------- the apps' counting rules (docs/look-format.md)
-REST = {"head": (166, 93), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
+REST = {"head": (160, 160), "belly": (104, 76), "back": (104, 76), "leftEar": (28, 45), "rightEar": (28, 45),
         "tail": (70, 11)}          # every other part (legs): (60, 16)
 SURFACE, EAR = {"head", "belly", "back"}, {"leftEar", "rightEar"}
 # Points per part (docs/look-format.md "Budgets"): head, belly and back; ears; legs and the tail. A fill counts its
@@ -50,11 +50,17 @@ def pieces(du, dv, size, step=50000):
 
 
 def head_ball_point(u, v):
-    # The head ball (docs/look-format.md): 47.5 to each side, 40 up, 30 down, 29.6 deep; u round it ±100°, v from 75° up.
-    u = min(100.0, max(0.0, u)); v = min(100.0, max(0.0, v))
-    th = (u / 100 - 0.5) * 2 * 100 * math.pi / 180
-    ph = (-75 + v / 100 * (90 - -75)) * math.pi / 180
-    return (47.5 * math.sin(th) * math.cos(ph), (40 if ph < 0 else 30) * math.sin(ph), 29.6 * math.cos(th) * math.cos(ph))
+    # The head ball and its face map (docs/look-format.md): an egg 47.5 to each side, 40 up, 30 down, 29.6 deep, taken as
+    # a unit ball and laid flat by an equal-area map centred on the face; the 0-100 square spans 1.7 each way, a point
+    # farther than 1.72 from the middle is taken at 1.72. Square roots and arithmetic only, in the checkers' order.
+    X, Y = (u / 50 - 1) * 1.7, (v / 50 - 1) * 1.7
+    r = math.sqrt(X * X + Y * Y)
+    if r > 1.72:
+        X, Y = X * 1.72 / r, Y * 1.72 / r
+    r2 = X * X + Y * Y
+    s = math.sqrt(1 - r2 / 4)
+    uy = Y * s
+    return (47.5 * X * s, (40 if uy < 0 else 30) * uy, 29.6 * (1 - r2 / 2))
 
 
 def head_pieces(p, q):

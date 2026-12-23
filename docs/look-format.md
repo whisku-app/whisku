@@ -66,18 +66,25 @@ with a warning (`see-through`) and is drawn without its see-through part. Only t
 
 | Part | u (0 → 100) | v (0 → 100) |
 |---|---|---|
-| `head` | round the head, left to right (as you look): 100° left of the middle of the face (0), the middle (50), 100° right (100) | from 75° up, over the top of the head (0), to under the chin (100); the eyes are at about `v` 44 |
+| `head` | across the face, left to right (as you look), the middle of the face at 50; the eyes at about `u` 35 and 65 | down the face, from over the top of the head to under the chin, the middle at 50; the eyes at about `v` 49, the nose 61, under the chin 92 |
 | `belly` | across the body, left to right | from the chest (0) to the bottom (100); `v` below 0 goes on up behind the head (−50: level with its middle), showing wherever the head doesn't cover it |
 | `leftEar`, `rightEar` | from the inner edge of the ear's base to its outer edge | from the base up past the tip |
 | arms and hind legs | along the leg, from the shoulder or hip to the tip of the paw | across, from the inner edge (toward the cat's middle) to the outer edge |
 | `tail` | along the tail, from its base to the very tip | across, from its upper edge to its lower edge (as it rests) |
 
 - The head is a ball laid out flat: an egg shape round the head center, 47.5 cat units to each side, 40 up, 30 down to
-  under the chin and 29.6 deep (the eyes sit on it). The grid is in degrees round it, like a map of the world; paint
-  past its edges (`u` or `v` below 0 or above 100) stops at them. When the cat turns its head, the paint turns with
-  it: paint at the sides (about `u` 0–16 and 84–100) and over the top of the head (`v` 0–16) comes into view only when
-  the head turns or tilts that way, and paint that turns round the back of the ball is hidden. The head covers the
-  belly paint wherever its map can show. The Siamese mask keeps to the same edge.
+  under the chin and 29.6 deep (the eyes sit on it). Its grid is the **face map**, like a photo of the face from the
+  front that goes on round the sides, the top and under the chin: a disk centred on the face, (50, 50). Paint within
+  about 42 of the middle is on the head's front as seen face on; beyond that it wraps round the sides, the top and under
+  the chin and comes into view only when the head turns or tilts that way. The disk ends about 51 from the middle
+  (before the back of the head): a point farther out is taken at that distance in its direction. When the cat turns its
+  head, the paint turns with it, and paint that turns round the back of the ball is hidden. The head covers the belly
+  paint wherever it is. The Siamese mask keeps to the same edge.
+- The face map, exactly: the egg is taken as a unit ball (`x / 47.5`, `y / 40` above the middle or `/ 30` below,
+  `z / 29.6`, y down, z toward you) and laid flat by an equal-area map centred on the face (Lambert azimuthal): a grid
+  point (u, v) is `X = (u / 50 − 1) × 1.7`, `Y = (v / 50 − 1) × 1.7`; if `r = √(X² + Y²)` is over 1.72, X and Y are
+  scaled to make it 1.72; then with `s = √(1 − r² / 4)` the ball point is `(47.5 X s, b Y s, 29.6 (1 − r² / 2))`, `b`
+  = 40 when `Y` is below 0, else 30.
 - The belly paint moves with the body, and its chest turns a little with the head: when the cat looks aside, the
   outline beside the neck moves with the head, and the paint moves sideways with it by the same amount. That's 8.7 cat
   units with the head turned all the way, for paint from `v` about −43 up, fading along the outline's curve to none at
@@ -126,15 +133,13 @@ smooth curve, every line, and every edge on the head, a leg or the tail are cut 
 (those bend or wrap around the head); straight edges of filled shapes on the belly, back and ears are drawn whole.
 
 1. Round each coordinate to hundredths of a grid unit, half away from zero: `c = round(x × 100)`.
-2. Each part has a size at rest, in cat units for its whole grid (u, v): head 166 × 93, belly and back 104 × 76,
+2. Each part has a size at rest, in cat units for its whole grid (u, v): head 160 × 160, belly and back 104 × 76,
    ears 28 × 45, legs 60 × 16 (u runs along the leg), tail 70 × 11 (u runs along the tail).
 3. A segment from point p to point q with `du = c(q.u) − c(p.u)` and `dv = c(q.v) − c(p.v)` is drawn with `k`
    pieces: the smallest `k ≥ 1` with `(50000 × k)² ≥ (du × size.u)² + (dv × size.v)²`.
    On the head, instead: take `m`, the same count with 10000 in place of 50000 (1-unit steps); the points
-   `(c(p.u) + du × j / m) / 100`, `(c(p.v) + dv × j / m) / 100` for `j` = 0 … m; each moved onto the head ball (the egg
-   above: `θ = (u/100 − 0.5) × 200°`, `φ = −75° + v/100 × 165°`, both first held to 0–100, then
-   `(47.5 sin θ cos φ, r sin φ, 29.6 cos θ cos φ)` with `r` = 40 when `φ < 0`, else 30); `L` = the sum of the straight
-   distances between neighbors; `k = max(1, ⌈L / 5 − 10⁻⁹⌉)`.
+   `(c(p.u) + du × j / m) / 100`, `(c(p.v) + dv × j / m) / 100` for `j` = 0 … m; each moved onto the head ball through
+   the face map (above); `L` = the sum of the straight distances between neighbors; `k = max(1, ⌈L / 5 − 10⁻⁹⌉)`.
 4. A ring (a fill's `points`, or a hole) is drawn with the sum of `k` over its segments, the last point joined to the
    first. A stroke: the sum over its segments, plus 1. Where edges aren't cut (straight edges of fills, `"smooth":
    false`, on the belly, back and ears), a ring is drawn with its own points. A whole-part fill (above) is drawn with
