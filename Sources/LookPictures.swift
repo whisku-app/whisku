@@ -34,7 +34,7 @@ final class LookPictures {
             for (part, list) in LookPictures.pictureShapes(paint) {
                 if isCancelled() { complete = false; break }
                 guard let p = LookPictures.buildGPU(part, list, canvas: canvas, isCancelled: isCancelled) else {
-                    if isCancelled() { complete = false; break }
+                    if isCancelled() || canvas.failed { complete = false; break }   // not kept: made again when needed
                     continue
                 }
                 parts[part] = p
@@ -142,7 +142,7 @@ final class LookPictures {
             }
         }
         let last = canvas.end() ?? cb
-        if stopped { last.commit(); return nil }   // what was sent is finished off and dropped
+        if stopped || canvas.failed { last.commit(); return nil }   // what was sent is finished off and dropped
         if let bl = last.makeBlitCommandEncoder() { bl.generateMipmaps(for: tex); bl.endEncoding() }
         last.commit()
         last.waitUntilCompleted()
@@ -390,7 +390,7 @@ extension LookPaint {
     /// Makes the pictures now if the GPU draws the cat (LookLoader calls this off the main thread). Stopped part way by
     /// `isCancelled`, nothing is kept.
     func preparePictures(isCancelled: () -> Bool = { false }) {
-        guard gpuPictures == nil, GPUCanvas.preferred, let gpu = GPUCanvas.GPU.shared else { return }
+        guard gpuPictures == nil, GPUCanvas.drawsWithGPU, let gpu = GPUCanvas.GPU.shared else { return }
         let p = LookPictures(self, gpu: gpu, isCancelled: isCancelled)
         if p.complete { gpuPictures = p }
     }

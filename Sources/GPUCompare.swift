@@ -210,6 +210,85 @@ enum GPUCompare {
 
     /// `--gpu-window [--seconds N] [--fps F] [--scene name]`: a real cat window (Core Graphics, or the GPU with
     /// WHISKU_GPU=1) driven by a bench scene, then this process's CPU, the window server's, and frames shown.
+    /// `Whisku --gpu-fallback-selftest <look>` with WHISKU_GPU=1 and WHISKU_GPU_FAIL set (startup | texture | command |
+    /// drawable | none): a real cat window wearing the look, animated for 3 seconds while the failure is simulated. The
+    /// GPU must be given up only where it keeps failing, Core Graphics must keep drawing after that, the look must get
+    /// its CPU pictures back, and the main thread must never stall for long.
+    static func runFallbackSelfTest() -> Never {
+        RenderBenchmark.useFixedSettings()
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--gpu-fallback-selftest"), i + 1 < args.count, let look = LookCheck.read(path: args[i + 1]).look
+        else { print("usage: --gpu-fallback-selftest <look>  (with WHISKU_GPU=1 and WHISKU_GPU_FAIL=startup|texture|command|drawable|none)"); exit(2) }
+        let mode = GPUCanvas.simulatedFailure.isEmpty ? "none" : GPUCanvas.simulatedFailure
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let window = OverlayWindow(positionKey: "Whisku.GPUFallbackTestPos", defaultShiftX: -840)
+        let view = window.catView
+        let script = RenderBenchmark.Script()
+        guard let scene = RenderBenchmark.scenes.first(where: { $0.name == "typing" }) ?? RenderBenchmark.scenes.first else { exit(2) }
+        // As the app: the look is got ready off the main thread, and again for Core Graphics if the window gives up the GPU.
+        func wear() { LookLoader.shared.prepare(look) { CatRenderer.activeLook = $0 } }
+        NotificationCenter.default.addObserver(forName: CatCanvasView.gpuStoppedNotification, object: nil, queue: .main) { _ in wear() }
+        wear()
+        // Stalls: the main run loop's longest busy turn after the first second (the window settling in).
+        var busyStart: CFAbsoluteTime = 0, longest = 0.0, watching = false, longestAt = 0.0, testStart: CFAbsoluteTime = 0
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue,
+                                                          true, 0) { _, activity in
+            let now = CFAbsoluteTimeGetCurrent()
+            if activity == .afterWaiting { busyStart = now }
+            else if busyStart > 0 {
+                let ms = (now - busyStart) * 1000
+                if watching && ms > longest { longest = ms; longestAt = busyStart - testStart }
+                busyStart = 0
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        var last: CFTimeInterval = 0, start: CFTimeInterval = 0, cgAtStop: Int?
+        DispatchQueue.main.async {
+            window.orderFrontRegardless()
+            start = CACurrentMediaTime()
+            testStart = CFAbsoluteTimeGetCurrent()
+            var stoppedAt = -1.0
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+                let now = CACurrentMediaTime()
+                let dt = last == 0 ? CGFloat(1.0 / 60) : CGFloat(now - last)
+                last = now
+                script.frame += 1
+                script.input.now = now
+                scene.drive(script, view)
+                view.physics.step(dt: dt, windowFrameInScreen: window.frame, scripted: script.input)
+                view.needsDisplay = true
+                if view.gpuStopped && cgAtStop == nil { cgAtStop = view.cgFramesDrawn; stoppedAt = now - start }
+                if now - start >= 1 { watching = true }
+                guard now - start >= 3 else { return }
+                var failures = 0
+                func expect(_ ok: Bool, _ what: String) { print((ok ? "PASS  " : "FAIL  ") + what); if !ok { failures += 1 } }
+                let paint = CatRenderer.activeLook
+                let cgAfter = view.cgFramesDrawn - (cgAtStop ?? view.cgFramesDrawn)
+                switch mode {
+                case "startup":
+                    expect(view.gpuCanvas == nil && view.cgFramesDrawn > 60, "no GPU at all: Core Graphics draws (\(view.cgFramesDrawn) frames)")
+                    expect(LookPaint.fallbackPictures && paint?.cpuPictures != nil, "no GPU at all: paint comes from CPU pictures")
+                case "texture", "command":
+                    expect(view.gpuStopped, "\(mode) failures: the window gives up the GPU")
+                    expect(cgAfter > 60, "\(mode) failures: Core Graphics keeps drawing after that (\(cgAfter) frames)")
+                    expect(LookPaint.fallbackPictures && paint?.cpuPictures != nil, "\(mode) failures: the look keeps its paint (CPU pictures)")
+                case "drawable":
+                    expect(!view.gpuStopped && view.gpuFramesShown > 60, "missing drawables now and then: the GPU is kept (\(view.gpuFramesShown) frames shown)")
+                default:
+                    expect(!view.gpuStopped && view.gpuFramesShown > 120, "no failures: the GPU draws (\(view.gpuFramesShown) frames shown)")
+                }
+                expect(longest < 100, String(format: "the main thread never stalls long (longest %.0f ms, at %.2f s; GPU given up at %.2f s)",
+                                             longest, longestAt, stoppedAt))
+                print(failures == 0 ? "ALL PASS (\(mode))" : "\(failures) FAILED (\(mode))")
+                exit(failures == 0 ? 0 : 1)
+            }
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        app.run()
+        exit(0)
+    }
+
     static func runWindow() -> Never {
         RenderBenchmark.useFixedSettings()
         let args = CommandLine.arguments

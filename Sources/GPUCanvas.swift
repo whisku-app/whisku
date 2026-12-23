@@ -126,7 +126,8 @@ final class GPUCanvas: Canvas {
         """
 
         init?() {
-            guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+            guard GPUCanvas.simulatedFailure != "startup",
+                  let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
                   let library = try? device.makeLibrary(source: GPU.source, options: nil) else { return nil }
             self.device = device; self.queue = queue; self.library = library
             let sampleCount = device.supportsTextureSampleCount(4) ? 4 : 1
@@ -169,10 +170,13 @@ final class GPUCanvas: Canvas {
             self.stencilOnly = stencilOnly; self.color = color; self.linear = linear; self.radial = radial; self.image = image
             self.headBall = headBall
 
-            func ds(front: MTLStencilDescriptor, back: MTLStencilDescriptor? = nil) -> MTLDepthStencilState {
+            var madeAll = true
+            func ds(front: MTLStencilDescriptor, back: MTLStencilDescriptor? = nil) -> MTLDepthStencilState? {
                 let d = MTLDepthStencilDescriptor()
                 d.frontFaceStencil = front; d.backFaceStencil = back ?? front
-                return device.makeDepthStencilState(descriptor: d)!
+                let made = device.makeDepthStencilState(descriptor: d)
+                if made == nil { madeAll = false }
+                return made
             }
             func st(_ compare: MTLCompareFunction, read: UInt32, write: UInt32, pass: MTLStencilOperation,
                     fail: MTLStencilOperation = .keep) -> MTLStencilDescriptor {
@@ -182,25 +186,42 @@ final class GPUCanvas: Canvas {
                 return s
             }
             // Counting (only samples inside the clip): +1 front, −1 back, in the low 7 bits; even-odd flips bit 0.
-            windNonZero = ds(front: st(.equal, read: 0x80, write: 0x7F, pass: .incrementWrap),
+            let windNonZero = ds(front: st(.equal, read: 0x80, write: 0x7F, pass: .incrementWrap),
                              back: st(.equal, read: 0x80, write: 0x7F, pass: .decrementWrap))
-            windEvenOdd = ds(front: st(.equal, read: 0x80, write: 0x01, pass: .invert))
+            let windEvenOdd = ds(front: st(.equal, read: 0x80, write: 0x01, pass: .invert))
             // Covered at all (any number of triangles, either way round): count set to 1 (reference 0x81).
-            windAny = ds(front: st(.equal, read: 0x80, write: 0x7F, pass: .replace))
+            let windAny = ds(front: st(.equal, read: 0x80, write: 0x7F, pass: .replace))
             // Painting where the count isn't 0, and setting it back to 0 there.
-            cover = ds(front: st(.notEqual, read: 0x7F, write: 0x7F, pass: .zero))
-            inClip = ds(front: st(.equal, read: 0x80, write: 0, pass: .keep))
-            clipSetAll = ds(front: st(.always, read: 0, write: 0x80, pass: .replace))
-            clipClearBit = ds(front: st(.always, read: 0, write: 0x80, pass: .zero))
-            clipCut = ds(front: st(.equal, read: 0x7F, write: 0x80, pass: .zero))
-            clearCount = ds(front: st(.always, read: 0, write: 0x7F, pass: .zero))
+            let cover = ds(front: st(.notEqual, read: 0x7F, write: 0x7F, pass: .zero))
+            let inClip = ds(front: st(.equal, read: 0x80, write: 0, pass: .keep))
+            let clipSetAll = ds(front: st(.always, read: 0, write: 0x80, pass: .replace))
+            let clipClearBit = ds(front: st(.always, read: 0, write: 0x80, pass: .zero))
+            let clipCut = ds(front: st(.equal, read: 0x7F, write: 0x80, pass: .zero))
+            let clearCount = ds(front: st(.always, read: 0, write: 0x7F, pass: .zero))
             let sd = MTLSamplerDescriptor()
             sd.minFilter = .nearest; sd.magFilter = .nearest; sd.sAddressMode = .clampToEdge; sd.tAddressMode = .clampToEdge
-            nearest = device.makeSamplerState(descriptor: sd)!
+            let nearestMade = device.makeSamplerState(descriptor: sd)
             sd.minFilter = .linear; sd.magFilter = .linear; sd.mipFilter = .linear
             sd.maxAnisotropy = 16   // pictures squeezed one way (a head turning away) stay sharp the other way
-            smooth = device.makeSamplerState(descriptor: sd)!
+            let smoothMade = device.makeSamplerState(descriptor: sd)
+            // Stand-ins recorded into a frame whose own textures couldn't be made (that frame isn't drawn: see failed).
+            func tiny(_ format: MTLPixelFormat, msaa: Bool) -> MTLTexture? {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: 1, height: 1, mipmapped: false)
+                d.storageMode = .private
+                d.usage = msaa ? [.renderTarget] : [.renderTarget, .shaderRead]
+                if msaa && sampleCount > 1 { d.textureType = .type2DMultisample; d.sampleCount = sampleCount }
+                return device.makeTexture(descriptor: d)
+            }
+            guard madeAll, let windNonZero, let windEvenOdd, let windAny, let cover, let inClip, let clipSetAll, let clipClearBit,
+                  let clipCut, let clearCount, let nearestMade, let smoothMade, let c1 = tiny(.bgra8Unorm, msaa: false),
+                  let c4 = tiny(.bgra8Unorm, msaa: true), let s4 = tiny(.stencil8, msaa: true) else { return nil }
+            self.windNonZero = windNonZero; self.windEvenOdd = windEvenOdd; self.windAny = windAny; self.cover = cover
+            self.inClip = inClip; self.clipSetAll = clipSetAll; self.clipClearBit = clipClearBit; self.clipCut = clipCut
+            self.clearCount = clearCount; nearest = nearestMade; smooth = smoothMade
+            standIn = (color: c1, colorMS: c4, stencilMS: s4)
         }
+        /// Tiny textures standing in for ones that couldn't be made (never drawn with).
+        let standIn: (color: MTLTexture, colorMS: MTLTexture, stencilMS: MTLTexture)
     }
 
     // MARK: Graphics state
@@ -283,6 +304,22 @@ final class GPUCanvas: Canvas {
     /// or WHISKU_GPU=1 for tests).
     static var preferred: Bool { UserDefaults.standard.bool(forKey: "Whisku.GPU") || preferredByEnvironment }
     private static let preferredByEnvironment = ProcessInfo.processInfo.environment["WHISKU_GPU"] == "1"
+    /// Set once the cat window has given up the GPU (it kept failing): from then on Core Graphics draws, with paint from
+    /// CPU pictures (LookPaint.fallbackPictures).
+    static var stopped = false
+    /// Whether looks should be got ready for the GPU (pictures) rather than for Core Graphics.
+    static var drawsWithGPU: Bool { preferred && !stopped && GPU.shared != nil }
+    /// For the checks only (WHISKU_GPU_FAIL, or the Whisku.GPUFail setting in a test copy): "startup" (no GPU at all),
+    /// "texture" (no texture can be made after 30 frames), "command" (every frame fails on the GPU after 30), "drawable"
+    /// (every other frame gets no drawable after 30: brief, so the GPU is kept).
+    static let simulatedFailure = ProcessInfo.processInfo.environment["WHISKU_GPU_FAIL"]
+        ?? (Bundle.main.bundleIdentifier?.hasPrefix("app.whisku.dev.") == true ? UserDefaults.standard.string(forKey: "Whisku.GPUFail") : nil) ?? ""
+    /// Frames begun by any canvas (for the simulated failures).
+    static var framesBegun = 0
+    /// True when something this frame needed couldn't be made: the frame is recorded but not drawn (end() sends
+    /// nothing), and the caller shouldn't show it.
+    private(set) var failed = false
+    private var lastFrameFailed = false
 
     let gpu: GPU
     private(set) var width = 0, height = 0
@@ -330,6 +367,12 @@ final class GPUCanvas: Canvas {
         width = target.width; height = target.height
         commandBuffer = cb
         drawCalls = 0; vertexCount = 0
+        GPUCanvas.framesBegun += 1
+        if failed || lastFrameFailed {   // the pools may hold stand-ins: start them again
+            framePool = nil; layerFree = [:]; layersInUse = []; shadowFree = [:]; shadowsInUse = []
+        }
+        lastFrameFailed = failed
+        failed = false
         // Frames: multisampled pixels only in tile memory (memoryless). Pictures sent in pieces (flushLimit) carry on
         // from one pass to the next, so theirs are kept in memory.
         let memoryless = flushLimit == nil
@@ -367,6 +410,7 @@ final class GPUCanvas: Canvas {
     /// Sends the work so far and waits for it, then carries on in a new command buffer (only with flushLimit set).
     private func flushIfNeeded() {
         guard let limit = flushLimit, bytesThisBuffer > limit, let cb = commandBuffer, targets.count == 1, let t = targets.first else { return }
+        if failed { prePasses = []; t.rec.clear(); bytesThisBuffer = 0; return }   // nothing of a failed frame is sent
         runPrePasses(cb)
         encodePass(t, in: cb, final: false)
         t.rec.clear()
@@ -387,8 +431,13 @@ final class GPUCanvas: Canvas {
     func end() -> MTLCommandBuffer? {
         while targets.count > 1 { endTransparencyLayer() }
         guard let cb = commandBuffer, let t = targets.first else { return commandBuffer }
-        runPrePasses(cb)
-        encodePass(t, in: cb, final: true)
+        if failed {   // something couldn't be made: nothing is sent (the caller commits the empty buffer, shows nothing)
+            prePasses = []
+            t.rec.clear()
+        } else {
+            runPrePasses(cb)
+            encodePass(t, in: cb, final: true)
+        }
         if let a = arena { frameArenas[frameSlot].append(a); arena = nil }
         commandBuffer = nil
         return cb
@@ -431,7 +480,12 @@ final class GPUCanvas: Canvas {
         d.storageMode = memoryless ? .memoryless : .private
         d.usage = msaa ? [.renderTarget] : [.renderTarget, .shaderRead]
         if msaa && gpu.samples > 1 { d.textureType = .type2DMultisample; d.sampleCount = gpu.samples }
-        return gpu.device.makeTexture(descriptor: d)!
+        let simulated = GPUCanvas.simulatedFailure == "texture" && GPUCanvas.framesBegun > 30
+        guard !simulated, let made = gpu.device.makeTexture(descriptor: d) else {
+            failed = true
+            return format == .stencil8 ? gpu.standIn.stencilMS : msaa && gpu.samples > 1 ? gpu.standIn.colorMS : gpu.standIn.color
+        }
+        return made
     }
 
     private func sizeKey(_ r: CGRect) -> Int { Int(r.width) << 16 | Int(r.height) }
@@ -470,7 +524,7 @@ final class GPUCanvas: Canvas {
     // MARK: Vertex memory
 
     /// Room for `bytes` in this frame's vertex memory: the buffer and the offset to write at.
-    private func reserve(_ bytes: Int) -> (MTLBuffer, Int) {
+    private func reserve(_ bytes: Int) -> (MTLBuffer, Int)? {
         let need = (bytes + 255) & ~255
         bytesThisBuffer += need
         if let a = arena, arenaOffset + need <= a.length {
@@ -480,8 +534,9 @@ final class GPUCanvas: Canvas {
         let length = max(4 << 20, need)
         if let i = arenas.firstIndex(where: { $0.length >= length }) { arena = arenas.remove(at: i) }
         else { arena = gpu.device.makeBuffer(length: length, options: .storageModeShared) }
+        guard let made = arena else { failed = true; bytesThisBuffer -= need; return nil }
         arenaOffset = need
-        return (arena!, 0)
+        return (made, 0)
     }
 
     // MARK: State
@@ -636,7 +691,7 @@ final class GPUCanvas: Canvas {
         flush()
         guard !tri.isEmpty else { return nil }
         let bytes = tri.count * 8
-        let (buf, off) = reserve(bytes)
+        guard case let (buf, off)? = reserve(bytes) else { return nil }
         tri.withUnsafeBytes { src in (buf.contents() + off).copyMemory(from: src.baseAddress!, byteCount: bytes) }
         vertexCount += tri.count
         return (buf, off, tri.count, CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY))
@@ -648,7 +703,7 @@ final class GPUCanvas: Canvas {
         guard !c.isNull, c.width > 0, c.height > 0 else { return nil }
         let x0 = Float(c.minX), y0 = Float(c.minY), x1 = Float(c.maxX), y1 = Float(c.maxY)
         let v: [SIMD2<Float>] = [[x0, y0], [x1, y0], [x0, y1], [x1, y0], [x1, y1], [x0, y1]]
-        let (buf, off) = reserve(48)
+        guard case let (buf, off)? = reserve(48) else { return nil }
         v.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: 48) }
         return (buf, off)
     }
@@ -801,7 +856,7 @@ final class GPUCanvas: Canvas {
         let x0 = Float(box.minX), y0 = Float(box.minY), x1 = Float(box.maxX), y1 = Float(box.maxY)
         let verts: [SIMD4<Float>] = [[x0, y0, uv.0, uv.1], [x1, y0, uv.2, uv.1], [x0, y1, uv.0, uv.3],
                                      [x1, y0, uv.2, uv.1], [x1, y1, uv.2, uv.3], [x0, y1, uv.0, uv.3]]
-        let (buf, off) = reserve(96)
+        guard case let (buf, off)? = reserve(96) else { return }
         verts.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: 96) }
         var a = alpha
         let e = enc
@@ -830,7 +885,7 @@ final class GPUCanvas: Canvas {
             guard triangles.count >= 3 else { return }
             for p in triangles { minX = min(minX, p.x); maxX = max(maxX, p.x); minY = min(minY, p.y); maxY = max(maxY, p.y) }
             let bytes = triangles.count * 8
-            let (buf, off) = reserve(bytes)
+            guard case let (buf, off)? = reserve(bytes) else { return }
             triangles.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
             vertexCount += triangles.count
             enc.setVertexBuffer(buf, offset: off, index: 0)
@@ -995,7 +1050,7 @@ final class GPUCanvas: Canvas {
         let uv: [SIMD2<Float>] = [[0, 0], [1, 0], [0, 1], [1, 1]]
         func v(_ i: Int) -> SIMD4<Float> { SIMD4(Float(p[i].x), Float(p[i].y), uv[i].x, uv[i].y) }
         let verts = [v(0), v(1), v(2), v(1), v(3), v(2)]
-        let (buf, off) = reserve(96)
+        guard case let (buf, off)? = reserve(96) else { return }
         verts.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: 96) }
         var a = alpha ?? gs.alpha
         let e = enc
@@ -1015,7 +1070,7 @@ final class GPUCanvas: Canvas {
         guard !verts.isEmpty else { return }
         applyClip()
         let bytes = verts.count * 16
-        let (buf, off) = reserve(bytes)
+        guard case let (buf, off)? = reserve(bytes) else { return }
         verts.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
         var a = gs.alpha
         let e = enc
@@ -1042,7 +1097,7 @@ final class GPUCanvas: Canvas {
             return SIMD4(Float(p.x), Float(p.y), Float(l.x), Float(l.y))
         }
         let verts = [v[0], v[1], v[2], v[1], v[3], v[2]]
-        let (buf, off) = reserve(96)
+        guard case let (buf, off)? = reserve(96) else { return }
         verts.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: 96) }
         let view = HeadBall.View(yaw: yaw, pitch: pitch)
         func row(_ r: (CGFloat, CGFloat, CGFloat)) -> SIMD4<Float> { SIMD4(Float(r.0), Float(r.1), Float(r.2), 0) }

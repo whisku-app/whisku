@@ -87,9 +87,16 @@ final class InputEngine {
         AXIsProcessTrusted()
     }
 
+    /// Asked by every frame (the permission pill), so the answer is kept for a second: each ask is a call into the
+    /// system's privacy checks, which can be slow (an unbundled build, or while the screen is being drawn).
     var hasKeyboardGlobalPermission: Bool {
-        hasInputMonitoringPermission || hasAccessibilityPermission
+        let now = CACurrentMediaTime()
+        if let (answer, at) = permissionAnswer, now - at < 1 { return answer }
+        let answer = hasInputMonitoringPermission || hasAccessibilityPermission
+        permissionAnswer = (answer, now)
+        return answer
     }
+    private var permissionAnswer: (Bool, CFTimeInterval)?
 
     var currentKPM: Int {
         let now = CACurrentMediaTime()

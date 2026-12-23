@@ -42,6 +42,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The look the cat wore last time (its file must still be there and still be a valid look). Only that file is read
         // now; the rest of the folder (up to 200 looks) is read in the background, and then the choice is checked again
         // (the same look isn't got ready twice). At the first start the built-in looks are written first, as before.
+        // If the cat window gives up the GPU, the worn look is got ready again for Core Graphics (off the main thread).
+        NotificationCenter.default.addObserver(forName: CatCanvasView.gpuStoppedNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let w = self.wearing else { return }
+            self.wearing = nil
+            self.worn = nil
+            if let file = w.file, LookLibrary.shared.selected == file { self.wear(w.look, notifyFriend: false) }
+        }
         let library = LookLibrary.shared
         if library.builtinsMade, let file = library.selected, let look = library.readLook(file) {
             wear(look, notifyFriend: false)

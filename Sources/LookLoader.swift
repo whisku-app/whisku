@@ -26,7 +26,7 @@ final class LookLoader {
             // What drawing it will need: pictures for the GPU, pieces for Core Graphics (and the fallback's pictures).
             // A newer request stops the work part way (checked between shapes and batches), not only at the end.
             let replaced = { request != self.latest }
-            if GPUCanvas.preferred && GPUCanvas.GPU.shared != nil { paint.preparePictures(isCancelled: replaced) } else {
+            if GPUCanvas.drawsWithGPU { paint.preparePictures(isCancelled: replaced) } else {
                 paint.preparePieces(isCancelled: replaced)
                 if LookPaint.fallbackPictures { _ = paint.fallbackPictures(isCancelled: replaced) }
             }

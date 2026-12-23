@@ -34,16 +34,35 @@ final class CatCanvasView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        if gpuCanvas != nil {
-            wantsLayer = true   // the layer is a CAMetalLayer (makeBackingLayer)
+        if let canvas = gpuCanvas {
+            // The view keeps an ordinary layer; the GPU's frames go to a Metal layer laid over it, which is taken away
+            // if the GPU is given up (stopGPU), so Core Graphics can draw the view's own layer again.
+            wantsLayer = true
             layerContentsRedrawPolicy = .onSetNeedsDisplay
+            let m = CAMetalLayer()
+            m.device = canvas.gpu.device
+            m.pixelFormat = .bgra8Unorm
+            m.isOpaque = false
+            m.framebufferOnly = true
+            m.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+            m.maximumDrawableCount = 3
+            m.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(), "contentsScale": NSNull()]
+            m.frame = bounds
+            layer?.addSublayer(m)
+            metalLayer = m
         }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        metalLayer?.frame = bounds
     }
 
     required init?(coder: NSCoder) { super.init(coder: coder) }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        cgFramesDrawn += 1
         drawContents(in: ctx, showPermissionPill: !isRemote && InputEngine.shared.status == .needsPermission)
     }
 
@@ -53,6 +72,16 @@ final class CatCanvasView: NSView {
     /// Whisku.GPU -bool true`, read when the view is made), and only where Metal works.
     static var prefersGPU: Bool { GPUCanvas.preferred }
     private(set) lazy var gpuCanvas: GPUCanvas? = CatCanvasView.prefersGPU ? GPUCanvas() : nil
+    /// The GPU canvas while it's in use: nil once the window gave it up (stopGPU).
+    var activeGPU: GPUCanvas? { gpuStopped ? nil : gpuCanvas }
+    private(set) var gpuStopped = false
+    /// Frames in a row the GPU couldn't draw (a texture or buffer that couldn't be made, or a frame that failed on the
+    /// GPU). A frame that just got no drawable doesn't count: that happens briefly.
+    private var gpuFailures = 0
+    private var gpuTicks = 0
+    /// Frames Core Graphics drew (for the fallback self-test).
+    private(set) var cgFramesDrawn = 0
+    static let gpuStoppedNotification = Notification.Name("WhiskuGPUStopped")
     /// Frames the GPU has put on screen, when each reached it, and the GPU's time per frame (for the bench).
     private(set) var gpuFramesShown = 0
     static var recordFrames = false
@@ -60,47 +89,23 @@ final class CatCanvasView: NSView {
     private(set) var gpuMs: [Double] = []
     func clearFrameRecord() { shownTimes = []; gpuMs = [] }
 
-    override func makeBackingLayer() -> CALayer {
-        guard let canvas = gpuCanvas else { return super.makeBackingLayer() }
-        let layer = CAMetalLayer()
-        layer.device = canvas.gpu.device
-        layer.pixelFormat = .bgra8Unorm
-        layer.isOpaque = false
-        layer.framebufferOnly = true
-        layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        layer.maximumDrawableCount = 3
-        return layer
-    }
+    /// Where the GPU's frames go (nil without the GPU, or once it was given up).
+    private var metalLayer: CAMetalLayer?
 
-    override var wantsUpdateLayer: Bool { gpuCanvas != nil }
+    override var wantsUpdateLayer: Bool { activeGPU != nil }
 
     /// Moved to a screen with another scale (Retina ↔ 1×): drawn again at the new size.
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        if gpuCanvas != nil { needsDisplay = true }
+        if activeGPU != nil { needsDisplay = true }
     }
 
-    /// A Metal layer isn't drawn by AppKit's display pass, so with the GPU, marking the view for drawing draws it on the
-    /// next turn of the run loop (once, however often it was marked).
-    override var needsDisplay: Bool {
-        get { super.needsDisplay }
-        set {
-            super.needsDisplay = newValue
-            guard newValue, gpuCanvas != nil, !gpuDrawPending else { return }
-            gpuDrawPending = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.gpuDrawPending = false
-                self.drawWithGPU()
-            }
-        }
-    }
-    private var gpuDrawPending = false
-
+    /// With the GPU, AppKit's display pass calls updateLayer (the view's own layer is an ordinary one; the frames go to
+    /// the Metal layer over it), once per turn of the run loop however often the view was marked for drawing.
     override func updateLayer() { drawWithGPU() }
 
     private func drawWithGPU() {
-        guard let canvas = gpuCanvas, let layer = layer as? CAMetalLayer, let window else { return }
+        guard let canvas = activeGPU, let layer = metalLayer, let window else { return }
         // Not on screen (hidden in full screen, on another Space, covered): nothing to draw, and asking for a drawable
         // could wait up to a second. The next frame after it shows again draws as usual.
         guard window.isVisible, window.occlusionState.contains(.visible) else { return }
@@ -109,26 +114,56 @@ final class CatCanvasView: NSView {
         guard size.width >= 1, size.height >= 1 else { return }
         if layer.drawableSize != size { layer.drawableSize = size }
         if layer.contentsScale != scale { layer.contentsScale = scale }
+        if layer.frame != bounds { layer.frame = bounds }
         // At most 3 frames on their way, so the per-frame memory can be reused. If the GPU is that far behind, this
         // frame is skipped rather than holding up the main thread; the next tick asks again.
         guard canvas.inFlight.wait(timeout: .now()) == .success else { return }
-        guard let drawable = layer.nextDrawable(), let cb = canvas.gpu.queue.makeCommandBuffer() else {
+        gpuTicks += 1
+        let tick = gpuTicks, simulated = GPUCanvas.simulatedFailure
+        // No drawable (for a moment, e.g. while the screen changes): this frame is skipped, the next one asks again.
+        guard !(simulated == "drawable" && tick > 30 && tick % 2 == 0),
+              let drawable = layer.nextDrawable(), let cb = canvas.gpu.queue.makeCommandBuffer() else {
             canvas.inFlight.signal(); return
         }
+        canvas.begin(into: drawable.texture, scale: scale, commandBuffer: cb)
+        drawContents(in: canvas, showPermissionPill: !isRemote && InputEngine.shared.status == .needsPermission)
+        canvas.end()
+        // Something the frame needed couldn't be made: nothing was sent, and the frame isn't shown.
+        if canvas.failed { canvas.inFlight.signal(); gpuFrameFailed("a texture or buffer couldn't be made"); return }
         let record = CatCanvasView.recordFrames
         cb.addCompletedHandler { [weak self] b in
             canvas.inFlight.signal()
+            let failedOnGPU = b.status == .error || (simulated == "command" && tick > 30)
+            DispatchQueue.main.async {
+                if failedOnGPU { self?.gpuFrameFailed("a frame failed on the GPU") } else { self?.gpuFailures = 0 }
+            }
             if record { let ms = (b.gpuEndTime - b.gpuStartTime) * 1000; DispatchQueue.main.async { self?.gpuMs.append(ms) } }
         }
         drawable.addPresentedHandler { [weak self] d in
             let t = d.presentedTime
             if t > 0 { DispatchQueue.main.async { self?.gpuFramesShown += 1; if record { self?.shownTimes.append(t) } } }
         }
-        canvas.begin(into: drawable.texture, scale: scale, commandBuffer: cb)
-        drawContents(in: canvas, showPermissionPill: !isRemote && InputEngine.shared.status == .needsPermission)
-        canvas.end()
         cb.present(drawable)
         cb.commit()
+    }
+
+    private func gpuFrameFailed(_ why: String) {
+        guard !gpuStopped else { return }
+        gpuFailures += 1
+        if gpuFailures >= 3 { stopGPU(why) }
+    }
+
+    /// The GPU kept failing: from now on Core Graphics draws this window (the layer goes back to an ordinary one), with
+    /// paint from CPU pictures; looks are got ready for that off the main thread (AppDelegate listens).
+    func stopGPU(_ why: String) {
+        guard !gpuStopped else { return }
+        gpuStopped = true
+        GPUCanvas.stopped = true
+        NSLog("[Whisku] stopped drawing with the GPU (%@); Core Graphics draws from now on", why)
+        metalLayer?.removeFromSuperlayer()
+        metalLayer = nil
+        needsDisplay = true
+        NotificationCenter.default.post(name: CatCanvasView.gpuStoppedNotification, object: self)
     }
 
     /// Everything the window shows. `--bench-render` draws through here too.

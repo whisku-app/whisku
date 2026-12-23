@@ -142,11 +142,21 @@ struct Raster {
 // MARK: Laying the pictures on, with the CPU
 
 extension LookPaint {
-    /// Prototype switch for the bench: draw paint from CPU pictures in Core Graphics (the fallback).
-    static let fallbackPictures = ProcessInfo.processInfo.environment["WHISKU_FALLBACK_PICTURES"] == "1"   // read once: the
-    // drawing checks it for every painted part, every frame
+    /// Paint from CPU pictures in Core Graphics (the fallback): where the GPU was asked for but there's none, or the cat
+    /// window gave it up (GPUCanvas.stopped); WHISKU_FALLBACK_PICTURES=1 for the bench. Cheap: the drawing checks it for
+    /// every painted part, every frame.
+    static var fallbackPictures: Bool { fallbackByEnvironment || GPUCanvas.stopped || (preferredAtLaunch && GPUCanvas.GPU.shared == nil) }
+    private static let fallbackByEnvironment = ProcessInfo.processInfo.environment["WHISKU_FALLBACK_PICTURES"] == "1"
+    private static let preferredAtLaunch = GPUCanvas.preferred
     /// The CG limb mesh instead of the CPU routine, to compare (WHISKU_FALLBACK_CGMESH=1).
     static let fallbackCGMesh = ProcessInfo.processInfo.environment["WHISKU_FALLBACK_CGMESH"] == "1"
+
+    /// The CPU pictures if they're made already; after the GPU stopped, not made here on the main thread (the look is got
+    /// ready again off it: AppDelegate), so the cat keeps moving meanwhile, without paint for a moment.
+    func readyFallbackPictures() -> LookFallbackPictures? {
+        if let p = cpuPictures as? LookFallbackPictures { return p }
+        return GPUCanvas.stopped ? nil : fallbackPictures()
+    }
 
     func fallbackPictures(isCancelled: () -> Bool = { false }) -> LookFallbackPictures {
         if let p = cpuPictures as? LookFallbackPictures { return p }
@@ -189,7 +199,7 @@ extension LookPaint {
     }
 
     func fallbackDrawRigid(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform) {
-        guard let pic = fallbackPictures().parts[part] else { return }
+        guard let pic = readyFallbackPictures()?.parts[part] else { return }
         let r = pic.rect
         func v(_ x: CGFloat, _ y: CGFloat, _ u: Float, _ w: Float) -> SIMD4<Float> {
             let d = device(ctx, CGPoint(x: x, y: y).applying(transform)); return SIMD4(d.x, d.y, u, w)
@@ -199,7 +209,7 @@ extension LookPaint {
     }
 
     func fallbackDrawShifted(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform, shift: CGFloat, weight: (CGFloat) -> CGFloat) {
-        guard let pic = fallbackPictures().parts[part] else { return }
+        guard let pic = readyFallbackPictures()?.parts[part] else { return }
         let r = pic.rect
         let rows = max(2, Int((r.height / 3).rounded(.up)))
         var verts: [SIMD4<Float>] = []
@@ -218,7 +228,7 @@ extension LookPaint {
     }
 
     func fallbackDrawBending(_ part: LookPart, in ctx: CGContext, grid: LimbGrid) {
-        guard let pic = fallbackPictures().parts[part] else { return }
+        guard let pic = readyFallbackPictures()?.parts[part] else { return }
         let r = pic.rect, s = LookPictures.restScale(part)
         var us: [CGFloat] = [-50]
         for u in grid.columns where u > -50 && u < 150 { if u - us.last! > 0.5 { us.append(u) } }
@@ -270,13 +280,13 @@ extension LookPaint {
     }
 
     func fallbackDrawPawPaint(in ctx: CGContext) {
-        guard fallbackPictures().parts[.belly] != nil else { return }
+        guard readyFallbackPictures()?.parts[.belly] != nil else { return }
         fallbackDrawRigid(.belly, in: ctx, transform: .identity)
     }
 
     /// The head: each pixel's spot on the head ball, worked out on a 4-pixel grid and filled in between.
     func fallbackDrawHead(in ctx: CGContext, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat, cover: CGPath) {
-        guard let pic = fallbackPictures().parts[.head] else { return }
+        guard let pic = readyFallbackPictures()?.parts[.head] else { return }
         let view = HeadBall.View(yaw: yaw, pitch: pitch)
         let c = cos(tilt), s = sin(tilt)
         var minX = Float.infinity, minY = Float.infinity, maxX = -Float.infinity, maxY = -Float.infinity

@@ -12,6 +12,7 @@ if CommandLine.arguments.contains("--gpu-compare") { GPUCompare.run() }
 if CommandLine.arguments.contains("--gpu-poses") { GPUCompare.runPoses() }
 if CommandLine.arguments.contains("--gpu-check") { GPUCompare.runCheck() }
 if CommandLine.arguments.contains("--gpu-window") { GPUCompare.runWindow() }
+if CommandLine.arguments.contains("--gpu-fallback-selftest") { GPUCompare.runFallbackSelfTest() }
 if CommandLine.arguments.contains("--gpu-load-test") { GPULoadTest.run() }
 if CommandLine.arguments.contains("--bench-present") { RenderBenchmark.runSending() }
 if CommandLine.arguments.contains("--frame-pace-selftest") { FrameScheduler.runSelfTest() }
