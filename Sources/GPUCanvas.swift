@@ -36,6 +36,7 @@ final class GPUCanvas: Canvas {
         let windNonZero: MTLDepthStencilState, windEvenOdd: MTLDepthStencilState, windAny: MTLDepthStencilState
         let cover: MTLDepthStencilState, inClip: MTLDepthStencilState
         let clipSetAll: MTLDepthStencilState, clipCut: MTLDepthStencilState, clearCount: MTLDepthStencilState
+        let clipClearBit: MTLDepthStencilState
         let nearest: MTLSamplerState, smooth: MTLSamplerState
 
         enum Blend: Hashable { case normal, destinationIn, copy }
@@ -44,13 +45,14 @@ final class GPUCanvas: Canvas {
         #include <metal_stdlib>
         using namespace metal;
         struct VOut { float4 pos [[position]]; float2 dev; float2 uv; };
-        vertex VOut vPos(uint vid [[vertex_id]], const device float2 *v [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
-            float2 p = v[vid];
-            VOut o; o.pos = float4(p.x / size.x * 2 - 1, 1 - p.y / size.y * 2, 0, 1); o.dev = p; o.uv = 0; return o;
+        // box: the pass's own area in frame pixels (origin xy, size zw): a layer covers only its box.
+        vertex VOut vPos(uint vid [[vertex_id]], const device float2 *v [[buffer(0)]], constant float4 &box [[buffer(1)]]) {
+            float2 p = v[vid], q = (p - box.xy) / box.zw;
+            VOut o; o.pos = float4(q.x * 2 - 1, 1 - q.y * 2, 0, 1); o.dev = p; o.uv = 0; return o;
         }
-        vertex VOut vPosUV(uint vid [[vertex_id]], const device float4 *v [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
-            float4 q = v[vid];
-            VOut o; o.pos = float4(q.x / size.x * 2 - 1, 1 - q.y / size.y * 2, 0, 1); o.dev = q.xy; o.uv = q.zw; return o;
+        vertex VOut vPosUV(uint vid [[vertex_id]], const device float4 *v [[buffer(0)]], constant float4 &box [[buffer(1)]]) {
+            float4 r = v[vid]; float2 q = (r.xy - box.xy) / box.zw;
+            VOut o; o.pos = float4(q.x * 2 - 1, 1 - q.y * 2, 0, 1); o.dev = r.xy; o.uv = r.zw; return o;
         }
         fragment float4 fColor(constant float4 &c [[buffer(0)]]) { return c; }
         struct Grad { float4 inv0; float4 inv1; float4 a; float4 b; };   // inv: device → user (a b tx / c d ty);
@@ -189,6 +191,7 @@ final class GPUCanvas: Canvas {
             cover = ds(front: st(.notEqual, read: 0x7F, write: 0x7F, pass: .zero))
             inClip = ds(front: st(.equal, read: 0x80, write: 0, pass: .keep))
             clipSetAll = ds(front: st(.always, read: 0, write: 0x80, pass: .replace))
+            clipClearBit = ds(front: st(.always, read: 0, write: 0x80, pass: .zero))
             clipCut = ds(front: st(.equal, read: 0x7F, write: 0x80, pass: .zero))
             clearCount = ds(front: st(.always, read: 0, write: 0x7F, pass: .zero))
             let sd = MTLSamplerDescriptor()
@@ -220,18 +223,61 @@ final class GPUCanvas: Canvas {
         var shadow: (dx: CGFloat, dy: CGFloat, blur: CGFloat, color: SIMD4<Float>)?
     }
 
-    /// One place drawing goes: the frame, or a transparency layer.
+    /// A frame's drawing commands, recorded as they come and played into a render pass at the end, so layers can be
+    /// drawn first and the frame's own pass is never interrupted (its multisampled pixels then never leave the GPU's
+    /// tile memory: no saving and reloading them around each layer).
+    final class Recorder {
+        enum Op {
+            case pipeline(MTLRenderPipelineState), depth(MTLDepthStencilState), ref(UInt32), vbuf(MTLBuffer, Int)
+            case fbytes([UInt8]), ftex(MTLTexture), fsampler(MTLSamplerState), draw(Int)
+        }
+        private(set) var ops: [Op] = []
+        func setRenderPipelineState(_ p: MTLRenderPipelineState) { ops.append(.pipeline(p)) }
+        func setDepthStencilState(_ d: MTLDepthStencilState?) { if let d { ops.append(.depth(d)) } }
+        func setStencilReferenceValue(_ v: UInt32) { ops.append(.ref(v)) }
+        func setVertexBuffer(_ b: MTLBuffer?, offset: Int, index: Int) { if let b { ops.append(.vbuf(b, offset)) } }
+        func setFragmentBytes(_ bytes: UnsafeRawPointer, length: Int, index: Int) {
+            ops.append(.fbytes(Array(UnsafeRawBufferPointer(start: bytes, count: length))))
+        }
+        func setFragmentTexture(_ t: MTLTexture?, index: Int) { if let t { ops.append(.ftex(t)) } }
+        func setFragmentSamplerState(_ s: MTLSamplerState?, index: Int) { if let s { ops.append(.fsampler(s)) } }
+        func drawPrimitives(type: MTLPrimitiveType, vertexStart: Int, vertexCount: Int) { ops.append(.draw(vertexCount)) }
+        func clear() { ops.removeAll(keepingCapacity: true) }
+        func play(into e: MTLRenderCommandEncoder) {
+            for op in ops {
+                switch op {
+                case .pipeline(let p): e.setRenderPipelineState(p)
+                case .depth(let d): e.setDepthStencilState(d)
+                case .ref(let v): e.setStencilReferenceValue(v)
+                case .vbuf(let b, let o): e.setVertexBuffer(b, offset: o, index: 0)
+                case .fbytes(let bytes): bytes.withUnsafeBytes { e.setFragmentBytes($0.baseAddress!, length: bytes.count, index: 0) }
+                case .ftex(let t): e.setFragmentTexture(t, index: 0)
+                case .fsampler(let s): e.setFragmentSamplerState(s, index: 0)
+                case .draw(let n): e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: n)
+                }
+            }
+        }
+    }
+
+    /// One place drawing goes: the frame, or a transparency layer (its own small texture, its box in frame pixels).
     final class Target {
-        let msaa: MTLTexture, stencil: MTLTexture, resolve: MTLTexture
-        var encoder: MTLRenderCommandEncoder?
+        let msaa: MTLTexture?, stencil: MTLTexture, resolve: MTLTexture
+        let box: CGRect
+        let rec = Recorder()
         var appliedClip = -1
-        var started = false
+        var appliedClipBox: CGRect?
+        var loaded = false   // making pictures: a pass already ran, so the next one carries on from it
         // The layer's own state to lay it on with.
         var alpha: Float = 1
         var blend: GPU.Blend = .normal
-        var clipIDAtStart = 0
-        init(msaa: MTLTexture, stencil: MTLTexture, resolve: MTLTexture) { self.msaa = msaa; self.stencil = stencil; self.resolve = resolve }
+        init(msaa: MTLTexture?, stencil: MTLTexture, resolve: MTLTexture, box: CGRect) {
+            self.msaa = msaa; self.stencil = stencil; self.resolve = resolve; self.box = box
+        }
     }
+
+    /// Work that must run before the frame's own pass, in order: a layer's pass, or blurring a shadow layer.
+    private enum PrePass { case layer(Target), blur(MPSImageGaussianBlur, MTLTexture, MTLTexture) }
+    private var prePasses: [PrePass] = []
 
     /// Whether the cat is drawn by the GPU: a hidden switch for now (`defaults write <app id> Whisku.GPU -bool true`,
     /// or WHISKU_GPU=1 for tests).
@@ -246,10 +292,9 @@ final class GPUCanvas: Canvas {
     private var targets: [Target] = []
     private var commandBuffer: MTLCommandBuffer?
     private var nextClipID = 1
-    private var size = SIMD2<Float>(1, 1)
     private var baseScale: CGFloat = 1
     private var drawingShadow = false
-    private var shadowTemps: [Int: (MTLTexture, MTLTexture)] = [:]
+    private var shadowTemps: [Int: MTLTexture] = [:]
     private var blurs: [Int: MPSImageGaussianBlur] = [:]
 
     // Per-frame vertex memory
@@ -261,9 +306,9 @@ final class GPUCanvas: Canvas {
     let inFlight = DispatchSemaphore(value: 3)
 
     // Pools
-    private var framePool: (msaa: MTLTexture, stencil: MTLTexture)?
-    private var layerPool: [Target] = []
-    private var layerFree: [Target] = []
+    private var framePool: (msaa: MTLTexture?, stencil: MTLTexture, memoryless: Bool)?
+    private var layerFree: [Int: [Target]] = [:]   // by size
+    private var layersInUse: [Target] = []
 
     /// Counts for the bench: draws and vertices this frame.
     private(set) var drawCalls = 0, vertexCount = 0
@@ -282,15 +327,21 @@ final class GPUCanvas: Canvas {
     /// scaled by `scale`, y down.
     func begin(into target: MTLTexture, scale: CGFloat, commandBuffer cb: MTLCommandBuffer) {
         width = target.width; height = target.height
-        size = SIMD2(Float(width), Float(height))
         commandBuffer = cb
         drawCalls = 0; vertexCount = 0
-        if framePool == nil || framePool!.msaa.width != width || framePool!.msaa.height != height {
-            framePool = (makeTexture(.bgra8Unorm, msaa: true), makeTexture(.stencil8, msaa: true))
-            layerPool = []; layerFree = []
+        // Frames: multisampled pixels only in tile memory (memoryless). Pictures sent in pieces (flushLimit) carry on
+        // from one pass to the next, so theirs are kept in memory.
+        let memoryless = flushLimit == nil
+        if framePool == nil || framePool!.stencil.width != width || framePool!.stencil.height != height || framePool!.memoryless != memoryless {
+            framePool = (gpu.samples > 1 ? makeTexture(.bgra8Unorm, width, height, msaa: true, memoryless: memoryless) : nil,
+                         makeTexture(.stencil8, width, height, msaa: true, memoryless: memoryless), memoryless)
+            layerFree = [:]; layersInUse = []
         }
-        let t = Target(msaa: framePool!.msaa, stencil: framePool!.stencil, resolve: target)
+        for l in layersInUse { layerFree[sizeKey(l.box), default: []].append(l) }   // free again: last frame is done with them
+        layersInUse = []
+        let t = Target(msaa: framePool!.msaa, stencil: framePool!.stencil, resolve: target, box: CGRect(x: 0, y: 0, width: width, height: height))
         targets = [t]
+        prePasses = []
         gs = GState(ctm: CGAffineTransform(scaleX: scale, y: scale))
         baseScale = scale
         states = []
@@ -300,7 +351,6 @@ final class GPUCanvas: Canvas {
         frameArenas[frameSlot] = []
         arena = nil; arenaOffset = 0
         bytesThisBuffer = 0
-        startEncoder(t, clear: true)
     }
 
     /// Making pictures (not frames): when this frame's vertex memory passes this many bytes, the work so far is sent
@@ -310,12 +360,10 @@ final class GPUCanvas: Canvas {
 
     /// Sends the work so far and waits for it, then carries on in a new command buffer (only with flushLimit set).
     private func flushIfNeeded() {
-        guard let limit = flushLimit, bytesThisBuffer > limit, let cb = commandBuffer, targets.count == 1, let t = targets.first,
-              let e = t.encoder else { return }
-        e.setColorStoreAction(.store, index: 0)
-        e.setStencilStoreAction(.store)
-        e.endEncoding()
-        t.encoder = nil
+        guard let limit = flushLimit, bytesThisBuffer > limit, let cb = commandBuffer, targets.count == 1, let t = targets.first else { return }
+        runPrePasses(cb)
+        encodePass(t, in: cb, final: false)
+        t.rec.clear()
         cb.commit()
         cb.waitUntilCompleted()
         // Everything that buffer used is free again.
@@ -325,52 +373,82 @@ final class GPUCanvas: Canvas {
         arenaOffset = 0
         bytesThisBuffer = 0
         commandBuffer = gpu.queue.makeCommandBuffer()
-        startEncoder(t, clear: false)
     }
 
-    /// Ends the frame: everything is resolved into the target. The caller commits (and presents) the command buffer it
-    /// gets back (a new one if work was sent on the way: see flushLimit).
+    /// Ends the frame: the layers are drawn, then the frame in one pass, resolved into the target. The caller commits
+    /// (and presents) the command buffer it gets back (a new one if work was sent on the way: see flushLimit).
     @discardableResult
     func end() -> MTLCommandBuffer? {
-        let cb = commandBuffer
         while targets.count > 1 { endTransparencyLayer() }
-        guard let t = targets.first, let enc = t.encoder else { return cb }
-        enc.setColorStoreAction(gpu.samples > 1 ? .multisampleResolve : .store, index: 0)
-        enc.setStencilStoreAction(.dontCare)
-        enc.endEncoding()
-        t.encoder = nil
+        guard let cb = commandBuffer, let t = targets.first else { return commandBuffer }
+        runPrePasses(cb)
+        encodePass(t, in: cb, final: true)
         if let a = arena { frameArenas[frameSlot].append(a); arena = nil }
         commandBuffer = nil
         return cb
     }
 
-    private func makeTexture(_ format: MTLPixelFormat, msaa: Bool) -> MTLTexture {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-        d.storageMode = .private
+    private func runPrePasses(_ cb: MTLCommandBuffer) {
+        for p in prePasses {
+            switch p {
+            case .layer(let l): encodePass(l, in: cb, final: true)
+            case .blur(let k, let src, let dst): k.encode(commandBuffer: cb, sourceTexture: src, destinationTexture: dst)
+            }
+        }
+        prePasses = []
+    }
+
+    /// One render pass for a target, playing its recorded commands. `final`: resolve it (the frame and layers); else
+    /// keep its pixels for the next pass (making pictures in pieces).
+    private func encodePass(_ t: Target, in cb: MTLCommandBuffer, final: Bool) {
+        let rp = MTLRenderPassDescriptor()
+        let c = rp.colorAttachments[0]!
+        let msaa = t.msaa != nil
+        if let m = t.msaa { c.texture = m; c.resolveTexture = t.resolve } else { c.texture = t.resolve }
+        c.loadAction = t.loaded ? .load : .clear
+        c.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        c.storeAction = final ? (msaa ? .multisampleResolve : .store) : (msaa ? .storeAndMultisampleResolve : .store)
+        rp.stencilAttachment.texture = t.stencil
+        rp.stencilAttachment.loadAction = t.loaded ? .load : .clear
+        rp.stencilAttachment.clearStencil = 0
+        rp.stencilAttachment.storeAction = final ? .dontCare : .store
+        guard let e = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+        var box = SIMD4<Float>(Float(t.box.minX), Float(t.box.minY), Float(t.box.width), Float(t.box.height))
+        e.setVertexBytes(&box, length: 16, index: 1)
+        t.rec.play(into: e)
+        e.endEncoding()
+        t.loaded = !final
+    }
+
+    private func makeTexture(_ format: MTLPixelFormat, _ w: Int, _ h: Int, msaa: Bool, memoryless: Bool = false) -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: max(1, w), height: max(1, h), mipmapped: false)
+        d.storageMode = memoryless ? .memoryless : .private
         d.usage = msaa ? [.renderTarget] : [.renderTarget, .shaderRead]
         if msaa && gpu.samples > 1 { d.textureType = .type2DMultisample; d.sampleCount = gpu.samples }
         return gpu.device.makeTexture(descriptor: d)!
     }
 
-    private func startEncoder(_ t: Target, clear: Bool) {
-        let rp = MTLRenderPassDescriptor()
-        let c = rp.colorAttachments[0]!
-        if gpu.samples > 1 { c.texture = t.msaa; c.resolveTexture = t.resolve } else { c.texture = t.resolve }
-        c.loadAction = clear ? .clear : .load
-        c.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        c.storeAction = .unknown
-        rp.stencilAttachment.texture = t.stencil
-        rp.stencilAttachment.loadAction = clear ? .clear : .load
-        rp.stencilAttachment.clearStencil = 0
-        rp.stencilAttachment.storeAction = .unknown
-        let enc = commandBuffer!.makeRenderCommandEncoder(descriptor: rp)!
-        enc.setVertexBytes(&size, length: 8, index: 1)
-        t.encoder = enc
-        if clear { t.appliedClip = -1 }
+    private func sizeKey(_ r: CGRect) -> Int { Int(r.width) << 16 | Int(r.height) }
+
+    /// A layer target covering `box` (frame pixels): its own small textures (multisampled ones memoryless).
+    private func layerTarget(_ box: CGRect) -> Target {
+        let key = sizeKey(box)
+        let t: Target
+        if var free = layerFree[key], let reuse = free.popLast() {
+            layerFree[key] = free
+            t = Target(msaa: reuse.msaa, stencil: reuse.stencil, resolve: reuse.resolve, box: box)
+        } else {
+            let w = Int(box.width), h = Int(box.height)
+            t = Target(msaa: gpu.samples > 1 ? makeTexture(.bgra8Unorm, w, h, msaa: true, memoryless: true) : nil,
+                       stencil: makeTexture(.stencil8, w, h, msaa: true, memoryless: true),
+                       resolve: makeTexture(.bgra8Unorm, w, h, msaa: false), box: box)
+        }
+        layersInUse.append(t)
+        return t
     }
 
     private var target: Target { targets[targets.count - 1] }
-    private var enc: MTLRenderCommandEncoder { target.encoder! }
+    private var enc: Recorder { target.rec }
 
     // MARK: Vertex memory
 
@@ -549,7 +627,7 @@ final class GPUCanvas: Canvas {
 
     /// A rectangle (device pixels) as two triangles, clamped to the target.
     private func quad(_ r: CGRect) -> (MTLBuffer, Int)? {
-        let c = r.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        let c = r.intersection(target.box)
         guard !c.isNull, c.width > 0, c.height > 0 else { return nil }
         let x0 = Float(c.minX), y0 = Float(c.minY), x1 = Float(c.maxX), y1 = Float(c.maxY)
         let v: [SIMD2<Float>] = [[x0, y0], [x1, y0], [x0, y1], [x1, y0], [x1, y1], [x0, y1]]
@@ -572,9 +650,19 @@ final class GPUCanvas: Canvas {
         guard t.appliedClip != gs.clipID else { return }
         t.appliedClip = gs.clipID
         let e = enc
-        let full = CGRect(x: 0, y: 0, width: width, height: height)
-        guard let all = quad(full) else { return }
         e.setRenderPipelineState(gpu.stencilOnly)
+        // Only the clip's own box is touched: first the old clip's box is cleared (outside the boxes the bit is
+        // already clear), then the new box is set and cut by each clip path.
+        if let old = t.appliedClipBox, let q = quad(old) {
+            e.setStencilReferenceValue(0)
+            e.setDepthStencilState(gpu.clipClearBit)
+            e.setVertexBuffer(q.0, offset: q.1, index: 0)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            drawCalls += 1
+        }
+        let box = clipBoundsDevice.intersection(t.box).integral
+        guard !box.isNull, box.width >= 1, box.height >= 1, let all = quad(box) else { t.appliedClipBox = nil; return }
+        t.appliedClipBox = box
         e.setStencilReferenceValue(0x80)
         e.setDepthStencilState(gpu.clipSetAll)
         e.setVertexBuffer(all.0, offset: all.1, index: 0)
@@ -656,52 +744,34 @@ final class GPUCanvas: Canvas {
     private func drawShadow(of path: CGPath, rule: CGPathFillRule, _ sh: (dx: CGFloat, dy: CGFloat, blur: CGFloat, color: SIMD4<Float>)) {
         var move = CGAffineTransform(translationX: sh.dx, y: sh.dy)
         guard let moved = path.copy(using: &move) else { return }
-        let box = moved.boundingBoxOfPath.insetBy(dx: -sh.blur * 1.5 - 2, dy: -sh.blur * 1.5 - 2)
-            .intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral
+        let box = moved.boundingBoxOfPath.insetBy(dx: -sh.blur * 1.5 - 2, dy: -sh.blur * 1.5 - 2).intersection(target.box).integral
         guard !box.isNull, box.width >= 1, box.height >= 1 else { return }
         drawingShadow = true
-        beginTransparencyLayer(auxiliaryInfo: nil)
-        let saved = gs.clips, savedID = gs.clipID
-        gs.clips = []; gs.clipID = 0   // the layer itself isn't clipped: the clip applies when it's laid on
-        fillDevicePath(moved, rule: rule, color: SIMD4(sh.color.x, sh.color.y, sh.color.z, sh.color.w))
-        gs.clips = saved; gs.clipID = savedID
-        // End the layer by hand: blur it before laying it on.
+        // The shape, moved, in the shadow's color, in a layer of its own (not clipped: the clip applies when it's laid on).
+        let layer = layerTarget(box)
+        targets.append(layer)
+        saveGState()
+        gs.alpha = 1; gs.blend = .normal; gs.clips = []; gs.clipID = 0
+        fillDevicePath(moved, rule: rule, color: sh.color)
         restoreGState()
-        let layer = targets.removeLast()
-        if let e = layer.encoder {
-            e.setColorStoreAction(gpu.samples > 1 ? .multisampleResolve : .store, index: 0)
-            e.setStencilStoreAction(.dontCare)
-            e.endEncoding()
-            layer.encoder = nil
-        }
-        layerFree.append(layer)
-        let sigmaKey = Int((sh.blur / 2 * 10).rounded())
-        let blur = blurs[sigmaKey] ?? MPSImageGaussianBlur(device: gpu.device, sigma: max(0.3, Float(sigmaKey) / 10))
-        blurs[sigmaKey] = blur
-        blur.edgeMode = .zero
-        // The shadow's box is copied into a small texture and blurred there (a clip region on the full layer didn't
-        // blur the right pixels), then laid on.
-        let bw = Int(box.width), bh = Int(box.height)
-        // Exactly the box's size, so the blur sees nothing but the shadow (outside counts as clear).
-        let key = bw << 16 | bh
+        targets.removeLast()
+        prePasses.append(.layer(layer))
+        // Blurred into a texture the same size (Metal Performance Shaders' Gaussian blur; outside counts as clear).
+        let key = sizeKey(box)
         if shadowTemps[key] == nil {
             if shadowTemps.count > 16 { shadowTemps.removeAll() }
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: bw, height: bh, mipmapped: false)
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(box.width), height: Int(box.height), mipmapped: false)
             d.usage = [.shaderRead, .shaderWrite]; d.storageMode = .private
-            shadowTemps[key] = (gpu.device.makeTexture(descriptor: d)!, gpu.device.makeTexture(descriptor: d)!)
+            shadowTemps[key] = gpu.device.makeTexture(descriptor: d)
         }
-        guard let cb = commandBuffer, let (src, dst) = shadowTemps[key] else { drawingShadow = false; return }
-        if let bl = cb.makeBlitCommandEncoder() {
-            bl.copy(from: layer.resolve, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: Int(box.minX), y: Int(box.minY), z: 0),
-                    sourceSize: MTLSize(width: bw, height: bh, depth: 1), to: src, destinationSlice: 0, destinationLevel: 0,
-                    destinationOrigin: MTLOrigin())
-            bl.endEncoding()
+        let sigmaKey = Int((sh.blur / 2 * 10).rounded())
+        let blur = blurs[sigmaKey] ?? MPSImageGaussianBlur(device: gpu.device, sigma: max(0.3, Float(sigmaKey) / 10))
+        blur.edgeMode = .zero
+        blurs[sigmaKey] = blur
+        if let dst = shadowTemps[key] {
+            prePasses.append(.blur(blur, layer.resolve, dst))
+            drawTextureRegion(dst, box: box, uv: (0, 0, 1, 1), alpha: gs.alpha)
         }
-        blur.clipRect = MTLRegionMake2D(0, 0, bw, bh)
-        blur.encode(commandBuffer: cb, sourceTexture: src, destinationTexture: dst)
-        let outer = target
-        startEncoder(outer, clear: false)
-        drawTextureRegion(dst, box: box, uv: (0, 0, Float(bw) / Float(dst.width), Float(bh) / Float(dst.height)), alpha: layer.alpha)
         drawingShadow = false
     }
 
@@ -1021,22 +1091,11 @@ final class GPUCanvas: Canvas {
     // MARK: Transparency layers
 
     func beginTransparencyLayer(auxiliaryInfo: CFDictionary?) {
-        let outer = target
-        if let e = outer.encoder {
-            e.setColorStoreAction(.store, index: 0)
-            e.setStencilStoreAction(.store)
-            e.endEncoding()
-            outer.encoder = nil
-        }
-        let layer: Target
-        if let l = layerFree.popLast() { layer = l } else {
-            layer = Target(msaa: makeTexture(.bgra8Unorm, msaa: true), stencil: makeTexture(.stencil8, msaa: true),
-                           resolve: makeTexture(.bgra8Unorm, msaa: false))
-            layerPool.append(layer)
-        }
-        layer.alpha = gs.alpha; layer.blend = gs.blend; layer.clipIDAtStart = gs.clipID
+        // A layer only as big as the clip (Whisku clips to the part first): its own small texture, drawn before the frame.
+        let box = clipBoundsDevice.intersection(target.box).integral
+        let layer = layerTarget(box.isNull || box.width < 1 || box.height < 1 ? CGRect(x: 0, y: 0, width: 1, height: 1) : box)
+        layer.alpha = gs.alpha; layer.blend = gs.blend
         targets.append(layer)
-        startEncoder(layer, clear: true)
         // Inside a layer: full alpha, normal blending (as Core Graphics); the layer is laid on with them at the end.
         saveGState()
         gs.alpha = 1; gs.blend = .normal
@@ -1046,20 +1105,13 @@ final class GPUCanvas: Canvas {
         guard targets.count > 1 else { return }
         restoreGState()
         let layer = targets.removeLast()
-        if let e = layer.encoder {
-            e.setColorStoreAction(gpu.samples > 1 ? .multisampleResolve : .store, index: 0)
-            e.setStencilStoreAction(.dontCare)
-            e.endEncoding()
-            layer.encoder = nil
-        }
-        layerFree.append(layer)
-        let outer = target
-        startEncoder(outer, clear: false)
+        prePasses.append(.layer(layer))
         // Lay the layer on, inside the clip as it was when it began.
         let saved = gs.blend
         gs.blend = layer.blend
-        let full: [CGPoint] = [.zero, CGPoint(x: width, y: 0), CGPoint(x: 0, y: height), CGPoint(x: width, y: height)]
-        drawTexture(layer.resolve, corners: full, smooth: false, alpha: layer.alpha)
+        let b = layer.box
+        drawTexture(layer.resolve, corners: [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY),
+                                             CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)], smooth: false, alpha: layer.alpha)
         gs.blend = saved
     }
 }
