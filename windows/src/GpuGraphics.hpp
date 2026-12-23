@@ -287,6 +287,8 @@ float4 psHead(VOut i) : SV_Target {
         ID3D11ShaderResourceView* srv = nullptr;
         RECT box{};                             // frame pixels
         int appliedClip = -1;
+        RECT clipBox{};            // where the clip bit was last set (frame pixels); outside it the bit is clear
+        bool hasClipBox = false;
         bool ok() const { return color && rtv && depth && dsv && resolved && srv; }
         void release() {
             for (IUnknown* p : std::initializer_list<IUnknown*>{ color, rtv, depth, dsv, resolved, srv }) if (p) p->Release();
@@ -344,6 +346,10 @@ float4 psHead(VOut i) : SV_Target {
         return true;
     }
 
+    /// How long the last end() waited for the GPU to finish the frame and hand it back (ms): the rest of a frame's time is
+    /// the CPU's own work.
+    double lastWaitMs = 0;
+
     /// Ends the frame and copies it into `bits` (premultiplied BGRA, w × h, rows top first), as GDI+ would have drawn it.
     /// False: the GPU stopped during the frame and `bits` is unchanged (draw this frame with GDI+).
     bool end(void* bits) {
@@ -353,7 +359,13 @@ float4 psHead(VOut i) : SV_Target {
         resolve(frame_);
         d_.ctx->CopyResource(staging_, frame_.resolved);
         D3D11_MAPPED_SUBRESOURCE m;
-        if (FAILED(d_.ctx->Map(staging_, 0, D3D11_MAP_READ, 0, &m))) {
+        LARGE_INTEGER w0, w1, f;
+        QueryPerformanceCounter(&w0);
+        const HRESULT mapped = d_.ctx->Map(staging_, 0, D3D11_MAP_READ, 0, &m);
+        QueryPerformanceCounter(&w1);
+        QueryPerformanceFrequency(&f);
+        lastWaitMs = (double)(w1.QuadPart - w0.QuadPart) * 1000.0 / (double)f.QuadPart;
+        if (FAILED(mapped)) {
             char t[64];
             snprintf(t, sizeof t, "the frame couldn't be read back (device 0x%08lX)", (unsigned long)d_.dev->GetDeviceRemovedReason());
             fail(t);
@@ -704,7 +716,7 @@ float4 psHead(VOut i) : SV_Target {
 
 private:
     struct PointF4 { float x, y, u, v; };
-    struct Clip { std::shared_ptr<Gdiplus::GraphicsPath> path; Gdiplus::CombineMode mode; };
+    struct Clip { std::shared_ptr<Gdiplus::GraphicsPath> path; Gdiplus::CombineMode mode; Gdiplus::RectF bounds; };
     struct State {
         Gdiplus::REAL m[6] = { 1, 0, 0, 1, 0, 0 };
         std::vector<Clip> clips;
@@ -730,6 +742,7 @@ private:
     std::vector<float> verts_;   // not used for batching yet
     ID3D11Buffer* vb_ = nullptr;
     UINT vbBytes_ = 0;
+    UINT vbUsed_ = 0;   // bytes of vb_ written since its last discard
     std::unordered_map<long long, Tex> textures_;   // pictures uploaded each time (keyboard, text, brushes), by size
     std::unique_ptr<Gdiplus::Bitmap> measureBitmap_;
     std::unique_ptr<Gdiplus::Graphics> measure_;
@@ -792,6 +805,7 @@ private:
             d_.ctx->ClearRenderTargetView(t.rtv, zero);
             d_.ctx->ClearDepthStencilView(t.dsv, D3D11_CLEAR_STENCIL, 1, 0);
             t.appliedClip = -1;
+            t.hasClipBox = false;
         }
     }
 
@@ -812,17 +826,24 @@ private:
         const UINT bytes = (UINT)(v.size() * sizeof(V));
         if (bytes > vbBytes_) {
             if (vb_) vb_->Release();
-            vbBytes_ = std::max<UINT>(bytes, 1u << 20);
+            vbBytes_ = std::max<UINT>(bytes, 4u << 20);
+            vbUsed_ = vbBytes_;   // a new buffer starts with a discard
             D3D11_BUFFER_DESC bd = {};
             bd.ByteWidth = vbBytes_; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
             bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
             d_.dev->CreateBuffer(&bd, nullptr, &vb_);
         }
         D3D11_MAPPED_SUBRESOURCE m;
-        if (FAILED(d_.ctx->Map(vb_, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-        std::memcpy(m.pData, v.data(), bytes);
+        // Each draw's vertices go after the last one's (no overwrite: nothing the GPU still needs is touched); only a full
+        // buffer is thrown away for a fresh one (discard), so the driver doesn't rename the buffer for every draw.
+        const UINT start = (vbUsed_ + (UINT)sizeof(V) - 1) / (UINT)sizeof(V) * (UINT)sizeof(V);
+        const bool fits = start + bytes <= vbBytes_;
+        if (FAILED(d_.ctx->Map(vb_, 0, fits ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+        const UINT offset = fits ? start : 0;
+        std::memcpy((BYTE*)m.pData + offset, v.data(), bytes);
         d_.ctx->Unmap(vb_, 0);
-        const UINT stride = sizeof(V), offset = 0;
+        vbUsed_ = offset + bytes;
+        const UINT stride = sizeof(V);
         d_.ctx->IASetVertexBuffers(0, 1, &vb_, &stride, &offset);
         d_.ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         d_.ctx->IASetInputLayout(uv ? d_.layoutPosUV : d_.layoutPos);
@@ -889,7 +910,9 @@ private:
 
     Gdiplus::Status pushClip(std::unique_ptr<Gdiplus::GraphicsPath> p, Gdiplus::CombineMode mode) {
         if (mode == Gdiplus::CombineModeReplace) state_.clips.clear();
-        state_.clips.push_back({ std::shared_ptr<Gdiplus::GraphicsPath>(p.release()), mode });
+        Gdiplus::RectF bounds;
+        p->GetBounds(&bounds);
+        state_.clips.push_back({ std::shared_ptr<Gdiplus::GraphicsPath>(p.release()), mode, bounds });
         state_.clipID = nextClipID_++;
         return Gdiplus::Ok;
     }
@@ -898,20 +921,35 @@ private:
         Target& t = *targets_.back();
         if (t.appliedClip == state_.clipID) return;
         t.appliedClip = state_.clipID;
+        // Only the clip's own box is touched (as on the Mac): the old clip's box is cleared (outside it the bit is already
+        // clear), then the new box is set and cut by each clip path.
+        if (t.hasClipBox) {
+            drawQuadDevice((float)t.clipBox.left, (float)t.clipBox.top, (float)t.clipBox.right, (float)t.clipBox.bottom,
+                           d_.psColor, d_.blendNone, d_.clipClear, 0);
+            t.hasClipBox = false;
+        }
         const RECT& b = t.box;
-        // Everything in, then each clip path cuts (intersect: outside it goes; exclude: inside it goes).
-        drawQuadDevice((float)b.left, (float)b.top, (float)b.right, (float)b.bottom, d_.psColor, d_.blendNone, d_.clipSet, 0x80);
+        float x0 = (float)b.left, y0 = (float)b.top, x1 = (float)b.right, y1 = (float)b.bottom;
+        for (const Clip& c : state_.clips) {   // an exclude clip can't make the box smaller
+            if (c.mode == Gdiplus::CombineModeExclude) continue;
+            x0 = std::max(x0, c.bounds.X); y0 = std::max(y0, c.bounds.Y);
+            x1 = std::min(x1, c.bounds.GetRight()); y1 = std::min(y1, c.bounds.GetBottom());
+        }
+        x0 = std::floor(x0); y0 = std::floor(y0); x1 = std::ceil(x1); y1 = std::ceil(y1);
+        if (x1 <= x0 || y1 <= y0) return;   // nothing is inside the clip: every bit stays clear
+        t.clipBox = RECT{ (LONG)x0, (LONG)y0, (LONG)x1, (LONG)y1 };
+        t.hasClipBox = true;
+        drawQuadDevice(x0, y0, x1, y1, d_.psColor, d_.blendNone, d_.clipSet, 0x80);
         for (const Clip& c : state_.clips) {
             std::vector<Gdiplus::PointF> tri;
             Gdiplus::RectF box;
             std::unique_ptr<Gdiplus::GraphicsPath> p(c.path->Clone());
-            if (fans(*p, tri, box)) {
+            if (fans(*p, tri, box)) {   // counted only where the bit is set, so nothing is left outside the box
                 Gdiplus::FillMode fm = c.path->GetFillMode();
                 drawPos(tri, d_.psColor, d_.blendNone, fm == Gdiplus::FillModeAlternate ? d_.windEvenOdd : d_.windNonZero, 0x80);
             }
-            drawQuadDevice((float)b.left, (float)b.top, (float)b.right, (float)b.bottom, d_.psColor, d_.blendNone,
-                           c.mode == Gdiplus::CombineModeExclude ? d_.clipCutInside : d_.clipCut, 0);
-            drawQuadDevice((float)b.left, (float)b.top, (float)b.right, (float)b.bottom, d_.psColor, d_.blendNone, d_.clearCount, 0);
+            drawQuadDevice(x0, y0, x1, y1, d_.psColor, d_.blendNone, c.mode == Gdiplus::CombineModeExclude ? d_.clipCutInside : d_.clipCut, 0);
+            drawQuadDevice(x0, y0, x1, y1, d_.psColor, d_.blendNone, d_.clearCount, 0);
         }
     }
 

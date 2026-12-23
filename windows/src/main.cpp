@@ -3912,6 +3912,9 @@ struct Buffer {
 /// `--look <file>`: the user's cat wears this look (for measuring what a look costs); a friend's cat never does.
 const look::Paint* benchLook = nullptr;
 
+/// How long the last frame drawn by the GPU waited for it to come back (ms; 0 for GDI+): the rest was the CPU's work.
+double lastFrameWaitMs = 0;
+
 /// `--vs-gdiplus`: "before" draws with GDI+ and "now" with the GPU (benchWay says which this frame).
 bool gpuVsGdiplus = false;
 int benchWay = 0;
@@ -3933,9 +3936,11 @@ void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings
         if (scene.friendCat) drawFriendLabel(*gpu, L"Mochi · online", false);
         if (scene.claudeBubbles) bubbles.draw(*gpu, nowSeconds());
         const bool drawn = gpu->end(buf.bits);
+        lastFrameWaitMs = gpu->lastWaitMs;
         textcache::dropLoose();
         if (drawn) return;
     }
+    lastFrameWaitMs = 0;
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(buf.bits));
     Gdiplus::Graphics g(&bmp);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
@@ -4006,7 +4011,8 @@ int runRender() {
     } else {
         log += "before = keyboard drawn in full, text set up every frame (as v1.5.0); now = this build\n";
     }
-    log += line("%-16s%-8s%-16s%-8s%-8s%-9s%-15s%s", "scene", "way", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached");
+    log += line("%-16s%-8s%-16s%-8s%-8s%-9s%-15s%-13s%s", "scene", "way", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached",
+                "of which waiting for the GPU, median");
     {
         Buffer buf(w, h);
         if (!buf.bits) { writeLog(L"whisku-bench-render.txt", log + "Could not make a drawing buffer\n"); return 1; }
@@ -4060,7 +4066,7 @@ int runRender() {
                 if (gpuVsGdiplus) { benchWay = (i / 30) % 2; benchLook = lookPaint.get(); }
                 prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); pace();
             }
-            std::vector<double> draw[2], step[2];
+            std::vector<double> draw[2], step[2], waits[2];
             double seconds[2] = { 0.0, 0.0 };
             for (int i = 0; i < frames * 2; ++i, ++s.frame) {
                 const int way = (i / 60) % 2;   // 0 = before, 1 = now
@@ -4078,6 +4084,7 @@ int runRender() {
                 QueryPerformanceCounter(&t2);
                 step[way].push_back(ms(t0, t1));
                 draw[way].push_back(ms(t1, t2));
+                waits[way].push_back(lastFrameWaitMs);
                 pace();
                 seconds[way] += nowSeconds() - f0;
             }
@@ -4093,8 +4100,13 @@ int runRender() {
                 auto pct = [&](double q) { return d.empty() ? 0.0 : d[std::min(d.size() - 1, (size_t)((d.size() - 1) * q + 0.5))]; };
                 char cpu[16];
                 snprintf(cpu, sizeof(cpu), "%.1f%%", cpuMsPerFrame * 60.0 / 1000.0 * 100.0);
-                log += line("%-16s%-8s%-16.2f%-8.2f%-8.2f%-9.2f%-15s%.0f", scene.name, way == 0 ? "before" : "now",
-                            pct(0.5), pct(0.95), drawMean, stepMean, cpu, seconds[way] > 0 ? d.size() / seconds[way] : 0.0);
+                std::vector<double>& wv = waits[way];
+                std::sort(wv.begin(), wv.end());
+                const double waitMedian = wv.empty() ? 0.0 : wv[wv.size() / 2];
+                char fps[16];
+                snprintf(fps, sizeof fps, "%.0f", seconds[way] > 0 ? d.size() / seconds[way] : 0.0);
+                log += line("%-16s%-8s%-16.2f%-8.2f%-8.2f%-9.2f%-15s%-13s%.2f", scene.name, way == 0 ? "before" : "now",
+                            pct(0.5), pct(0.95), drawMean, stepMean, cpu, fps, waitMedian);
             }
         }
     }
