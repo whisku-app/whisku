@@ -22,15 +22,25 @@ final class LookPictures {
     private(set) var parts: [LookPart: Picture] = [:]
     /// Time to build them all (ms), for the bench.
     private(set) var buildMs: Double = 0
+    /// False if `isCancelled` stopped the building part way (then these pictures mustn't be kept).
+    private(set) var complete = true
 
     /// Made by the GPU (fast for any amount of paint). Can run off the main thread: it uses its own canvas.
-    init(_ paint: LookPaint, gpu: GPUCanvas.GPU) {
+    /// `isCancelled` is asked between pieces and batches; once it says yes, building stops and `complete` is false.
+    init(_ paint: LookPaint, gpu: GPUCanvas.GPU, isCancelled: () -> Bool = { false }) {
         let t0 = DispatchTime.now().uptimeNanoseconds
         if let canvas = GPUCanvas() {
             canvas.flushLimit = 16 << 20   // send the work in pieces of about 16 MB, so huge lines don't pile up
             for (part, list) in LookPictures.pictureShapes(paint) {
-                if let p = LookPictures.buildGPU(part, list, canvas: canvas) { parts[part] = p }
+                if isCancelled() { complete = false; break }
+                guard let p = LookPictures.buildGPU(part, list, canvas: canvas, isCancelled: isCancelled) else {
+                    if isCancelled() { complete = false; break }
+                    continue
+                }
+                parts[part] = p
             }
+        } else {
+            complete = false
         }
         buildMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
     }
@@ -96,7 +106,7 @@ final class LookPictures {
         return (max(1, Int((r.width * kx).rounded(.up))), max(1, Int((r.height * ky).rounded(.up))))
     }
 
-    private static func buildGPU(_ part: LookPart, _ list: [LookPaint.Piece], canvas: GPUCanvas) -> Picture? {
+    private static func buildGPU(_ part: LookPart, _ list: [LookPaint.Piece], canvas: GPUCanvas, isCancelled: () -> Bool) -> Picture? {
         let gpu = canvas.gpu
         let r = rect(for: part)
         let (w, h) = pixelSize(part, r)
@@ -107,19 +117,24 @@ final class LookPictures {
         canvas.scaleBy(x: CGFloat(w) / r.width, y: CGFloat(h) / r.height)
         canvas.translateBy(x: -r.minX, y: -r.minY)
         let m = canvas.userSpaceToDeviceSpaceTransform
-        let pxPerUnit = (abs(m.a) + abs(m.d)) / 2
+        var stopped = false
         for piece in list {
+            if isCancelled() { stopped = true; break }
             canvas.setFillColor(piece.color)
             if piece.whole { canvas.fill(r.insetBy(dx: -1, dy: -1)); continue }
-            if part == .head && piece.isStroke {
-                canvas.fillUnion(color: piece.color) { send in send(headLineTriangles(piece, m)) }
-                continue
-            }
-            let rings = piece.rings   // already in the picture's units (pictureShapes)
+            let rings = piece.rings   // already in the picture's units (pictureShapes; head lines cut at the map's edges)
             if piece.isStroke {
+                let scales: ((CGPoint) -> (CGFloat, CGFloat))? = part == .head ? headScales : nil
                 canvas.fillUnion(color: piece.color) { send in
-                    for ring in rings { strokeTriangles(ring, half: piece.width / 2, m: m, pxPerUnit: pxPerUnit, send: send) }
+                    for ring in rings where !stopped {
+                        let ok = lineTriangles(ring, half: piece.width / 2, m: m, scales: scales) { tris in
+                            send(tris)
+                            return !isCancelled()
+                        }
+                        if !ok { stopped = true }
+                    }
                 }
+                if stopped { break }
             } else {
                 let p = CGMutablePath()
                 for ring in rings { p.addLines(between: ring); p.closeSubpath() }
@@ -127,86 +142,97 @@ final class LookPictures {
             }
         }
         let last = canvas.end() ?? cb
+        if stopped { last.commit(); return nil }   // what was sent is finished off and dropped
         if let bl = last.makeBlitCommandEncoder() { bl.generateMipmaps(for: tex); bl.endEncoding() }
         last.commit()
         last.waitUntilCompleted()
         return Picture(tex: tex, rect: r)
     }
 
-    /// A line with round ends and joins, as triangles (device pixels): a rectangle per segment and a round dab per point.
-    static func strokeTriangles(_ line: [CGPoint], half: CGFloat, m: CGAffineTransform, pxPerUnit: CGFloat,
-                                send: ([SIMD2<Float>]) -> Void) {
-        guard !line.isEmpty, half > 0 else { return }
+    /// A line with round ends and joins, as triangles (device pixels), handed to `send` in batches of about `batch`
+    /// points; `send` returns false to stop, and then so does this. The work grows with the line's points, not its
+    /// length: a quad per piece, a fan over only the outside of each turn (none where the gap wouldn't show), and a disc
+    /// at each end. `scales`: cat units per picture unit across x and y at a point. The head's map is stretched, so a line
+    /// there is as wide as it is on the head ball, and its pieces are cut every 5 cat units on the ball (as the Core
+    /// Graphics drawing cuts them) so the width follows the stretch. Nil: 1, 1.
+    @discardableResult
+    static func lineTriangles(_ line: [CGPoint], half: CGFloat, m: CGAffineTransform,
+                              scales: ((CGPoint) -> (CGFloat, CGFloat))? = nil, batch: Int = 1 << 16,
+                              send: ([SIMD2<Float>]) -> Bool) -> Bool {
+        guard !line.isEmpty, half > 0 else { return true }
         var out: [SIMD2<Float>] = []
-        out.reserveCapacity(1 << 16)
-        defer { if !out.isEmpty { send(out) } }
-        // Points along a straight stretch (the drawing cuts long edges into pieces) need no dab: keep only corners.
-        var pts: [CGPoint] = [line[0]]
-        if line.count > 2 {
-            for i in 1..<(line.count - 1) {
-                let a = pts[pts.count - 1], p = line[i], b = line[i + 1]
-                let ax = p.x - a.x, ay = p.y - a.y, bx = b.x - p.x, by = b.y - p.y
-                let la = (ax * ax + ay * ay).squareRoot(), lb = (bx * bx + by * by).squareRoot()
-                if la < 1e-9 { continue }
-                if lb > 1e-9 && abs(ax * by - ay * bx) < 1e-4 * la * lb && ax * bx + ay * by > 0 { continue }
-                pts.append(p)
-            }
-        }
-        if line.count > 1 { pts.append(line[line.count - 1]) }
-        let k = max(8, min(32, Int((half * pxPerUnit * 1.2).rounded(.up))))
-        let ring = (0..<k).map { i -> CGPoint in
-            let a = CGFloat(i) / CGFloat(k) * 2 * .pi
-            return CGPoint(x: cos(a) * half, y: sin(a) * half)
-        }
+        out.reserveCapacity(batch + 128)
+        var going = true
+        let pxX = (m.a * m.a + m.b * m.b).squareRoot(), pxY = (m.c * m.c + m.d * m.d).squareRoot()   // pixels per unit
         func v(_ p: CGPoint) -> SIMD2<Float> { let q = p.applying(m); return SIMD2(Float(q.x), Float(q.y)) }
-        for (i, p) in pts.enumerated() {
-            let c = v(p)
-            for j in 0..<k { out.append(c); out.append(v(CGPoint(x: p.x + ring[j].x, y: p.y + ring[j].y)))
-                out.append(v(CGPoint(x: p.x + ring[(j + 1) % k].x, y: p.y + ring[(j + 1) % k].y))) }
-            if i == 0 { continue }
-            let a = pts[i - 1], dx = p.x - a.x, dy = p.y - a.y, l = (dx * dx + dy * dy).squareRoot()
-            guard l > 1e-9 else { continue }
-            let nx = -dy / l * half, ny = dx / l * half
-            let a1 = v(CGPoint(x: a.x + nx, y: a.y + ny)), b1 = v(CGPoint(x: p.x + nx, y: p.y + ny))
-            let b2 = v(CGPoint(x: p.x - nx, y: p.y - ny)), a2 = v(CGPoint(x: a.x - nx, y: a.y - ny))
-            out += [a1, b1, b2, a1, b2, a2]
-            if out.count >= 1 << 16 { send(out); out.removeAll(keepingCapacity: true) }   // in batches of 64K points
+        func sc(_ p: CGPoint) -> (CGFloat, CGFloat) { scales?(p) ?? (1, 1) }
+        func flushIfFull() {
+            guard out.count >= batch else { return }
+            if going { going = send(out) }
+            out.removeAll(keepingCapacity: true)
         }
-    }
-
-    /// A head line as round dabs on its map, each as wide as the line on the head ball itself (see stampHeadLine),
-    /// joined by quads so there are no gaps: as triangles (device pixels).
-    static func headLineTriangles(_ piece: LookPaint.Piece, _ m: CGAffineTransform) -> [SIMD2<Float>] {
-        var out: [SIMD2<Float>] = []
-        let half = piece.width / 2
-        func v(_ p: CGPoint) -> SIMD2<Float> { let q = p.applying(m); return SIMD2(Float(q.x), Float(q.y)) }
-        func dab(_ p: CGPoint) {
-            let (su, sv) = headScales(p)
-            let rx = half / su, ry = half / sv
-            let k = max(10, min(40, Int((max(rx * abs(m.a), ry * abs(m.d)) * 1.2).rounded(.up))))
+        func sides(_ s: (CGFloat, CGFloat)) -> Int {   // of a whole disc, by its size in pixels
+            max(8, min(40, Int((max(half / s.0 * pxX, half / s.1 * pxY) * 1.2).rounded(.up))))
+        }
+        // The pen: a circle of radius `half` on the ball, so an ellipse on a stretched map. `angle` is on the ball.
+        func onPen(_ p: CGPoint, _ s: (CGFloat, CGFloat), _ angle: CGFloat) -> CGPoint {
+            CGPoint(x: p.x + cos(angle) * half / s.0, y: p.y + sin(angle) * half / s.1)
+        }
+        func fan(_ p: CGPoint, _ s: (CGFloat, CGFloat), from a0: CGFloat, sweep: CGFloat, steps: Int) {
             let c = v(p)
-            var prev = v(CGPoint(x: p.x + rx, y: p.y))
-            for j in 1...k {
-                let a = CGFloat(j) / CGFloat(k) * 2 * .pi
-                let q = v(CGPoint(x: p.x + cos(a) * rx, y: p.y + sin(a) * ry))
-                out += [c, prev, q]; prev = q
+            var last = v(onPen(p, s, a0))
+            for j in 1...max(1, steps) {
+                let q = v(onPen(p, s, a0 + sweep * CGFloat(j) / CGFloat(max(1, steps))))
+                out.append(c); out.append(last); out.append(q)
+                last = q
             }
+            flushIfFull()
         }
-        // Each ring is one run of the line inside the map (pictureShapes cuts lines at its edges).
-        for line in piece.rings where !line.isEmpty {
-            dab(line[0])
-            for i in 1..<max(1, line.count) {
-                let a = line[i - 1], b = line[i]
-                let (su, sv) = headScales(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
-                let len = hypot((b.x - a.x) * su, (b.y - a.y) * sv)
-                let n = max(1, Int((len / max(0.2, half / 3)).rounded(.up)))
-                for k in 1...n {
-                    let t = CGFloat(k) / CGFloat(n)
-                    dab(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+        var prev = line[0], sPrev = sc(prev), prevDir: CGVector? = nil
+        fan(prev, sPrev, from: 0, sweep: 2 * .pi, steps: sides(sPrev))   // the round start
+        func visit(_ p: CGPoint) {
+            let s1 = sc(p)
+            let sm = ((sPrev.0 + s1.0) / 2, (sPrev.1 + s1.1) / 2)
+            let dx = (p.x - prev.x) * sm.0, dy = (p.y - prev.y) * sm.1   // the piece on the ball (cat units)
+            let len = (dx * dx + dy * dy).squareRoot()
+            guard len > 1e-6 else { return }
+            let d = CGVector(dx: dx / len, dy: dy / len)
+            if let d0 = prevDir {
+                // The turn at prev. The normal n is the direction turned +90 degrees: turning toward +n leaves the gap
+                // on the -n side, and the other way round. Only the gap gets a fan, and only if it would show.
+                let turn = atan2(d0.dx * d.dy - d0.dy * d.dx, d0.dx * d.dx + d0.dy * d.dy)
+                if half * abs(turn) * max(pxX / sPrev.0, pxY / sPrev.1) > 0.2 {
+                    let n0 = atan2(d0.dx, -d0.dy)
+                    let steps = Int((abs(turn) / (2 * .pi) * CGFloat(sides(sPrev))).rounded(.up))
+                    fan(prev, sPrev, from: turn > 0 ? n0 + .pi : n0, sweep: turn, steps: steps)
                 }
             }
+            let nx = -d.dy * half, ny = d.dx * half
+            let a1 = v(CGPoint(x: prev.x + nx / sPrev.0, y: prev.y + ny / sPrev.1))
+            let a2 = v(CGPoint(x: prev.x - nx / sPrev.0, y: prev.y - ny / sPrev.1))
+            let b1 = v(CGPoint(x: p.x + nx / s1.0, y: p.y + ny / s1.1)), b2 = v(CGPoint(x: p.x - nx / s1.0, y: p.y - ny / s1.1))
+            out += [a1, b1, b2, a1, b2, a2]
+            flushIfFull()
+            prevDir = d; prev = p; sPrev = s1
         }
-        return out
+        var i = 1
+        while i < line.count && going {
+            let a = line[i - 1], b = line[i]
+            var pieces = 1
+            if scales != nil {
+                let s = sc(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
+                let ball = (((b.x - a.x) * s.0) * ((b.x - a.x) * s.0) + ((b.y - a.y) * s.1) * ((b.y - a.y) * s.1)).squareRoot()
+                pieces = max(1, Int((ball / 5).rounded(.up)))
+            }
+            for k in 1...pieces {
+                let t = CGFloat(k) / CGFloat(pieces)
+                visit(k == pieces ? b : CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+            }
+            i += 1
+        }
+        if going && line.count > 1 { fan(prev, sPrev, from: 0, sweep: 2 * .pi, steps: sides(sPrev)) }   // the round end
+        if going && !out.isEmpty { going = send(out) }
+        return going
     }
 
     /// Cat units per grid unit across u and v, on the head ball at map point p.
@@ -346,10 +372,12 @@ final class LookPictures {
 // MARK: Laying the pictures on, for the GPU
 
 extension LookPaint {
-    /// Makes the pictures now if the GPU draws the cat (LookLoader calls this off the main thread).
-    func preparePictures() {
+    /// Makes the pictures now if the GPU draws the cat (LookLoader calls this off the main thread). Stopped part way by
+    /// `isCancelled`, nothing is kept.
+    func preparePictures(isCancelled: () -> Bool = { false }) {
         guard gpuPictures == nil, GPUCanvas.preferred, let gpu = GPUCanvas.GPU.shared else { return }
-        gpuPictures = LookPictures(self, gpu: gpu)
+        let p = LookPictures(self, gpu: gpu, isCancelled: isCancelled)
+        if p.complete { gpuPictures = p }
     }
 
     /// This look's pictures for `gpu` (made the first time, if LookLoader hasn't already).

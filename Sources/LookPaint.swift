@@ -148,16 +148,19 @@ final class LookPaint {
         }
     }
 
-    /// Cuts the shapes into pieces for Core Graphics now, if not yet (LookLoader does it off the main thread).
-    func preparePieces() { _ = builtPieces() }
+    /// Cuts the shapes into pieces for Core Graphics now, if not yet (LookLoader does it off the main thread). Stopped
+    /// part way by `isCancelled` (asked between shapes), nothing is kept.
+    func preparePieces(isCancelled: () -> Bool = { false }) { _ = builtPieces(isCancelled: isCancelled) }
 
-    private func builtPieces() -> (pieces: [LookPart: [Piece]], paws: [Piece]) {
+    @discardableResult
+    private func builtPieces(isCancelled: () -> Bool = { false }) -> (pieces: [LookPart: [Piece]], paws: [Piece]) {
         buildLock.lock(); defer { buildLock.unlock() }
         if let built { return built }
         var pieces: [LookPart: [Piece]] = [:]
         for (part, shapes) in shapesByPart {
             var list: [Piece] = []
             for shape in shapes {
+                if isCancelled() { return ([:], []) }   // not kept: a later call builds them all
                 if LookCheck.wholeFill(shape, in: part) {
                     // The whole part: drawn as one fill of the part's own outline (on the head, where head paint shows).
                     // Its 4 corners are all it keeps; the caller's clip (legs, tail) or the head's cover gives the outline.

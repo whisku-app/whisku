@@ -24,9 +24,11 @@ final class LookLoader {
             guard let self, request == self.latest else { return }   // already replaced: don't even start
             let paint = LookPaint(look)
             // What drawing it will need: pictures for the GPU, pieces for Core Graphics (and the fallback's pictures).
-            if GPUCanvas.preferred && GPUCanvas.GPU.shared != nil { paint.preparePictures() } else {
-                paint.preparePieces()
-                if LookPaint.fallbackPictures { _ = paint.fallbackPictures() }
+            // A newer request stops the work part way (checked between shapes and batches), not only at the end.
+            let replaced = { request != self.latest }
+            if GPUCanvas.preferred && GPUCanvas.GPU.shared != nil { paint.preparePictures(isCancelled: replaced) } else {
+                paint.preparePieces(isCancelled: replaced)
+                if LookPaint.fallbackPictures { _ = paint.fallbackPictures(isCancelled: replaced) }
             }
             DispatchQueue.main.async {
                 guard request == self.latest else { return }

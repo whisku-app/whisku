@@ -12,30 +12,37 @@ final class LookFallbackPictures {
     struct Picture { let raster: Raster; let rect: CGRect }
     private(set) var parts: [LookPart: Picture] = [:]
     private(set) var buildMs: Double = 0
+    /// False if `isCancelled` stopped the building part way (then these pictures mustn't be kept).
+    private(set) var complete = true
     static let density: CGFloat = 2
 
-    init(_ paint: LookPaint) {
+    init(_ paint: LookPaint, isCancelled: () -> Bool = { false }) {
         let t0 = DispatchTime.now().uptimeNanoseconds
         for (part, list) in LookPictures.pictureShapes(paint) {
+            if isCancelled() { complete = false; break }
             let r = LookPictures.rect(for: part)
             let k = LookFallbackPictures.density / LookPictures.density
             var (w, h) = LookPictures.pixelSize(part, r)
             w = max(1, Int((CGFloat(w) * k).rounded(.up))); h = max(1, Int((CGFloat(h) * k).rounded(.up)))
-            guard let raster = LookFallbackPictures.draw(part, list, rect: r, w: w, h: h) else { continue }
+            guard let raster = LookFallbackPictures.draw(part, list, rect: r, w: w, h: h, isCancelled: isCancelled) else {
+                if isCancelled() { complete = false; break }
+                continue
+            }
             parts[part] = Picture(raster: raster, rect: r)
         }
         buildMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
     }
 
     /// The part's paint into a picture: CoverageFill, not Core Graphics (fast for any amount of paint).
-    private static func draw(_ part: LookPart, _ list: [LookPaint.Piece], rect r: CGRect, w: Int, h: Int) -> Raster? {
+    private static func draw(_ part: LookPart, _ list: [LookPaint.Piece], rect r: CGRect, w: Int, h: Int,
+                             isCancelled: () -> Bool) -> Raster? {
         var raster = Raster(w: w, h: h)
         // Picture units → pixels, row 0 = r.minY.
         let m = CGAffineTransform(a: CGFloat(w) / r.width, b: 0, c: 0, d: CGFloat(h) / r.height,
                                   tx: -r.minX * CGFloat(w) / r.width, ty: -r.minY * CGFloat(h) / r.height)
-        let pxPerUnit = (abs(m.a) + abs(m.d)) / 2
         func px(_ p: CGPoint) -> SIMD2<Float> { let q = p.applying(m); return SIMD2(Float(q.x), Float(q.y)) }
         for piece in list {
+            if isCancelled() { return nil }
             let c = GPUCanvas.rgba(piece.color)
             let a = c.w
             func ch(_ v: Float) -> UInt32 { UInt32((v * a * 255).rounded()) & 0xFF }
@@ -46,15 +53,17 @@ final class LookFallbackPictures {
                 continue
             }
             if piece.isStroke {
-                if part == .head {
-                    CoverageFill.fillUnion(LookPictures.headLineTriangles(piece, m), color: color, into: &raster)
-                } else {
-                    for ring in piece.rings {
-                        LookPictures.strokeTriangles(ring, half: piece.width / 2, m: m, pxPerUnit: pxPerUnit) { tris in
-                            CoverageFill.fillUnion(tris, color: color, into: &raster)
-                        }
+                // In batches into one mask, laid on once: overlaps count once even across batches.
+                var mask = UnionMask(w: w, h: h)
+                let scales: ((CGPoint) -> (CGFloat, CGFloat))? = part == .head ? LookPictures.headScales : nil
+                for ring in piece.rings {
+                    let ok = LookPictures.lineTriangles(ring, half: piece.width / 2, m: m, scales: scales) { tris in
+                        mask.add(tris)
+                        return !isCancelled()
                     }
+                    if !ok { return nil }
                 }
+                mask.lay(color: color, into: &raster)
             } else {
                 CoverageFill.fill(piece.rings.map { $0.map(px) }, evenOdd: true, color: color, into: &raster)
             }
@@ -139,10 +148,10 @@ extension LookPaint {
     /// The CG limb mesh instead of the CPU routine, to compare (WHISKU_FALLBACK_CGMESH=1).
     static let fallbackCGMesh = ProcessInfo.processInfo.environment["WHISKU_FALLBACK_CGMESH"] == "1"
 
-    func fallbackPictures() -> LookFallbackPictures {
+    func fallbackPictures(isCancelled: () -> Bool = { false }) -> LookFallbackPictures {
         if let p = cpuPictures as? LookFallbackPictures { return p }
-        let p = LookFallbackPictures(self)
-        cpuPictures = p
+        let p = LookFallbackPictures(self, isCancelled: isCancelled)
+        if p.complete { cpuPictures = p }   // stopped part way: not kept
         return p
     }
 
@@ -350,7 +359,7 @@ extension LookPaint {
 /// by 4 lines, and the edges crossing them are kept in x order from line to line (they rarely swap). Core Graphics
 /// took 56 s for the worst 512 KB head file; this is meant for any look in well under a second.
 enum CoverageFill {
-    private struct Edge { var x0, y0, x1, y1: Float; let dir: Int8; var slope: Float { (x1 - x0) / (y1 - y0) } }
+    struct Edge { var x0, y0, x1, y1: Float; let dir: Int8; var slope: Float { (x1 - x0) / (y1 - y0) } }
 
     /// Fills `rings` (pixels, y down) with `color` (premultiplied BGRA), even-odd or non-zero.
     static func fill(_ rings: [[SIMD2<Float>]], evenOdd: Bool, color: UInt32, into r: inout Raster) {
@@ -367,24 +376,49 @@ enum CoverageFill {
 
     /// Fills everything any of the triangles covers (overlaps count once).
     static func fillUnion(_ tris: [SIMD2<Float>], color: UInt32, into r: inout Raster) {
+        draw(unionEdges(tris), evenOdd: false, color: color, into: &r)
+    }
+
+    /// Triangles as edges, all wound the same way, so non-zero counts every cover and nothing cancels.
+    static func unionEdges(_ tris: [SIMD2<Float>]) -> [Edge] {
         var edges: [Edge] = []
         edges.reserveCapacity(tris.count)
         var i = 0
         while i + 2 < tris.count {
             var a = tris[i], b = tris[i + 1], c = tris[i + 2]
             i += 3
-            // All triangles wound the same way, so non-zero counts every cover and nothing cancels.
             if (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y) < 0 { swap(&b, &c) }
             for (p, q) in [(a, b), (b, c), (c, a)] where p.y != q.y {
                 edges.append(p.y < q.y ? Edge(x0: p.x, y0: p.y, x1: q.x, y1: q.y, dir: 1) : Edge(x0: q.x, y0: q.y, x1: p.x, y1: p.y, dir: -1))
             }
         }
-        draw(edges, evenOdd: false, color: color, into: &r)
+        return edges
     }
 
     private static func draw(_ all: [Edge], evenOdd: Bool, color: UInt32, into r: inout Raster) {
-        guard !all.isEmpty, r.w > 0, r.h > 0 else { return }
-        let sub = 4, w = r.w, h = r.h, cells = w * sub
+        let w = r.w
+        r.px.withUnsafeMutableBufferPointer { dst in
+            scan(all, evenOdd: evenOdd, w: r.w, h: r.h) { y, bits, lo, hi in
+                for x in lo..<hi where bits[x] != 0 { lay(UInt32(bits[x].nonzeroBitCount), color, at: y * w + x, dst) }
+            }
+        }
+    }
+
+    /// The color laid over pixel i, scaled by how many of its 16 samples it covers.
+    @inline(__always) static func lay(_ k: UInt32, _ color: UInt32, at i: Int, _ dst: UnsafeMutableBufferPointer<UInt32>) {
+        let total: UInt32 = 16
+        if k >= total && color >> 24 == 255 { dst[i] = color; return }
+        let scaled = (((color & 0xFF) * k / total) & 0xFF) | ((((color >> 8) & 0xFF) * k / total) << 8)
+            | ((((color >> 16) & 0xFF) * k / total) << 16) | ((((color >> 24) & 0xFF) * k / total) << 24)
+        dst[i] = Raster.over(scaled, dst[i])
+    }
+
+    /// The scan behind every fill: for each pixel row, which of each pixel's 16 samples (4 × 4) are inside, as bits,
+    /// handed to `row` with the columns touched (lo..<hi); the row's bits are cleared after.
+    static func scan(_ all: [Edge], evenOdd: Bool, w: Int, h: Int,
+                     row: (_ y: Int, _ bits: UnsafeMutablePointer<UInt16>, _ lo: Int, _ hi: Int) -> Void) {
+        guard !all.isEmpty, w > 0, h > 0 else { return }
+        let sub = 4, cells = w * sub
         // Edges by the first sub-line they cross.
         var starts = [[Int32]](repeating: [], count: h * sub + 1)
         for (k, e) in all.enumerated() {
@@ -396,47 +430,68 @@ enum CoverageFill {
         var ax: [Float] = [], adx: [Float] = [], aEnd: [Float] = [], aDir: [Int32] = []
         // Each crossing adds its direction at its quarter-pixel cell; a running sum along the line is the winding.
         var delta = [Int32](repeating: 0, count: cells + 1)
-        var cov = [Int32](repeating: 0, count: w)
-        let ca = color >> 24, total = UInt32(sub * sub)
-        r.px.withUnsafeMutableBufferPointer { dst in
-            for y in 0..<h {
-                var touched = false
-                for s in 0..<sub {
-                    let line = y * sub + s
-                    let sy = (Float(line) + 0.5) / Float(sub)
-                    var n = 0
-                    for i in 0..<ax.count where sy < aEnd[i] {
-                        ax[n] = ax[i] + adx[i]; adx[n] = adx[i]; aEnd[n] = aEnd[i]; aDir[n] = aDir[i]; n += 1
-                    }
-                    ax.removeLast(ax.count - n); adx.removeLast(adx.count - n); aEnd.removeLast(aEnd.count - n); aDir.removeLast(aDir.count - n)
-                    for k in starts[line] {
-                        let e = all[Int(k)], slope = (e.x1 - e.x0) / (e.y1 - e.y0)
-                        ax.append(e.x0 + (sy - e.y0) * slope); adx.append(slope / Float(sub)); aEnd.append(e.y1); aDir.append(Int32(e.dir))
-                    }
-                    if ax.isEmpty { continue }
-                    var lo = cells, hi = 0
-                    for i in 0..<ax.count {
-                        let q = min(cells, max(0, Int((ax[i] * Float(sub) - 0.5).rounded(.up))))
-                        delta[q] += aDir[i]
-                        lo = min(lo, q); hi = max(hi, q)
-                    }
-                    var wind: Int32 = 0
-                    for q in lo..<max(lo, hi) {
-                        wind += delta[q]; delta[q] = 0
-                        if evenOdd ? (wind & 1) != 0 : wind != 0 { cov[q / sub] += 1; touched = true }
-                    }
-                    delta[hi] = 0
+        let bits = UnsafeMutablePointer<UInt16>.allocate(capacity: w)
+        bits.initialize(repeating: 0, count: w)
+        defer { bits.deallocate() }
+        for y in 0..<h {
+            var rowLo = w, rowHi = 0
+            for s in 0..<sub {
+                let line = y * sub + s
+                let sy = (Float(line) + 0.5) / Float(sub)
+                var n = 0
+                for i in 0..<ax.count where sy < aEnd[i] {
+                    ax[n] = ax[i] + adx[i]; adx[n] = adx[i]; aEnd[n] = aEnd[i]; aDir[n] = aDir[i]; n += 1
                 }
-                guard touched else { continue }
-                for x in 0..<w where cov[x] > 0 {
-                    let k = UInt32(cov[x]); cov[x] = 0
-                    let i = y * w + x
-                    if k >= total && ca == 255 { dst[i] = color; continue }
-                    // The color scaled by how much of the pixel it covers, laid over.
-                    let scaled = (((color & 0xFF) * k / total) & 0xFF) | ((((color >> 8) & 0xFF) * k / total) << 8)
-                        | ((((color >> 16) & 0xFF) * k / total) << 16) | ((((color >> 24) & 0xFF) * k / total) << 24)
-                    dst[i] = Raster.over(scaled, dst[i])
+                ax.removeLast(ax.count - n); adx.removeLast(adx.count - n); aEnd.removeLast(aEnd.count - n); aDir.removeLast(aDir.count - n)
+                for k in starts[line] {
+                    let e = all[Int(k)], slope = (e.x1 - e.x0) / (e.y1 - e.y0)
+                    ax.append(e.x0 + (sy - e.y0) * slope); adx.append(slope / Float(sub)); aEnd.append(e.y1); aDir.append(Int32(e.dir))
                 }
+                if ax.isEmpty { continue }
+                var lo = cells, hi = 0
+                for i in 0..<ax.count {
+                    let q = min(cells, max(0, Int((ax[i] * Float(sub) - 0.5).rounded(.up))))
+                    delta[q] += aDir[i]
+                    lo = min(lo, q); hi = max(hi, q)
+                }
+                var wind: Int32 = 0
+                for q in lo..<max(lo, hi) {
+                    wind += delta[q]; delta[q] = 0
+                    if evenOdd ? (wind & 1) != 0 : wind != 0 {
+                        let x = q / sub
+                        bits[x] |= UInt16(1) << UInt16(s * sub + q % sub)
+                        rowLo = min(rowLo, x); rowHi = max(rowHi, x + 1)
+                    }
+                }
+                delta[hi] = 0
+            }
+            guard rowLo < rowHi else { continue }
+            row(y, bits, rowLo, rowHi)
+            for x in rowLo..<rowHi { bits[x] = 0 }
+        }
+    }
+}
+
+/// The union of triangles handed over in batches: each pixel's 16 samples as bits, so what two batches both cover
+/// counts once; laid on once at the end.
+struct UnionMask {
+    let w: Int, h: Int
+    private var bits: [UInt16]
+    init(w: Int, h: Int) { self.w = w; self.h = h; bits = [UInt16](repeating: 0, count: w * h) }
+
+    mutating func add(_ tris: [SIMD2<Float>]) {
+        let edges = CoverageFill.unionEdges(tris), w = self.w
+        bits.withUnsafeMutableBufferPointer { all in
+            CoverageFill.scan(edges, evenOdd: false, w: w, h: h) { y, row, lo, hi in
+                for x in lo..<hi { all[y * w + x] |= row[x] }
+            }
+        }
+    }
+
+    func lay(color: UInt32, into r: inout Raster) {
+        bits.withUnsafeBufferPointer { all in
+            r.px.withUnsafeMutableBufferPointer { dst in
+                for i in 0..<all.count where all[i] != 0 { CoverageFill.lay(UInt32(all[i].nonzeroBitCount), color, at: i, dst) }
             }
         }
     }
