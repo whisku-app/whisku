@@ -31,6 +31,7 @@ final class GPUCanvas: Canvas {
         let linear: [Blend: MTLRenderPipelineState]
         let radial: [Blend: MTLRenderPipelineState]
         let image: [Blend: MTLRenderPipelineState]
+        let headBall: [Blend: MTLRenderPipelineState]
         let windNonZero: MTLDepthStencilState, windEvenOdd: MTLDepthStencilState
         let cover: MTLDepthStencilState, inClip: MTLDepthStencilState
         let clipSetAll: MTLDepthStencilState, clipCut: MTLDepthStencilState, clearCount: MTLDepthStencilState
@@ -67,6 +68,33 @@ final class GPUCanvas: Canvas {
             if ((t < 0 && g.b.x == 0) || (t > 1 && g.b.y == 0)) discard_fragment();
             constexpr sampler s(filter::linear, address::clamp_to_edge);
             return lut.sample(s, float2((clamp(t, 0.0, 1.0) * 255 + 0.5) / 256, 0.5)) * g.b.z;
+        }
+        struct HeadU { float4 r0; float4 r1; float4 r2; float4 alpha; };
+        constant float SIDE = 47.5, UP = 40, DOWN = 30, DEEP = 29.6;
+        constant float ROUND = 100 * M_PI_F / 180, TOP = -75, BOTTOM = 90;
+        // The head paint: uv is the head-local point (cat units, before the tilt); find it on the head ball (the
+        // nearer of the egg's two halves), then its spot on the map.
+        fragment float4 fHead(VOut in [[stage_in]], constant HeadU &u [[buffer(0)]], texture2d<float> map [[texture(0)]],
+                              sampler s [[sampler(0)]]) {
+            float3 a = u.r0.xyz * in.uv.x + u.r1.xyz * in.uv.y, c = u.r2.xyz;
+            float bestZ = -1e9; float3 bestP = 0; float bestB = UP; bool found = false;
+            for (int h = 0; h < 2; h++) {
+                float b = h == 0 ? UP : DOWN;
+                float3 d = float3(1 / (SIDE * SIDE), 1 / (b * b), 1 / (DEEP * DEEP));
+                float A = dot(c * c, d), B = 2 * dot(a * c, d), C = dot(a * a, d) - 1;
+                float disc = B * B - 4 * A * C;
+                if (disc < 0) continue;
+                float z = (-B + sqrt(disc)) / (2 * A);
+                float3 p = a + z * c;
+                bool own = h == 0 ? p.y <= 0 : p.y >= 0;
+                if (own && z > bestZ) { bestZ = z; bestP = p; bestB = b; found = true; }
+            }
+            if (!found) discard_fragment();
+            float th = atan2(bestP.x / SIDE, bestP.z / DEEP);
+            float ph = asin(clamp(bestP.y / bestB, -1.0, 1.0)) * 180 / M_PI_F;
+            float uu = th / (2 * ROUND) + 0.5, vv = (ph - TOP) / (BOTTOM - TOP);
+            if (uu < 0 || uu > 1 || vv < 0 || vv > 1) discard_fragment();
+            return map.sample(s, float2(uu, vv)) * u.alpha.x;
         }
         fragment float4 fImage(VOut in [[stage_in]], constant float &alpha [[buffer(0)]], texture2d<float> t [[texture(0)]],
                                sampler s [[sampler(0)]]) {
@@ -113,8 +141,10 @@ final class GPUCanvas: Canvas {
             }
             guard let stencilOnly = pipe("vPos", "fColor", blend: nil, writes: false),
                   let color = table("vPos", "fColor"), let linear = table("vPos", "fLinear"),
-                  let radial = table("vPos", "fRadial"), let image = table("vPosUV", "fImage") else { return nil }
+                  let radial = table("vPos", "fRadial"), let image = table("vPosUV", "fImage"),
+                  let headBall = table("vPosUV", "fHead") else { return nil }
             self.stencilOnly = stencilOnly; self.color = color; self.linear = linear; self.radial = radial; self.image = image
+            self.headBall = headBall
 
             func ds(front: MTLStencilDescriptor, back: MTLStencilDescriptor? = nil) -> MTLDepthStencilState {
                 let d = MTLDepthStencilDescriptor()
@@ -142,6 +172,7 @@ final class GPUCanvas: Canvas {
             sd.minFilter = .nearest; sd.magFilter = .nearest; sd.sAddressMode = .clampToEdge; sd.tAddressMode = .clampToEdge
             nearest = device.makeSamplerState(descriptor: sd)!
             sd.minFilter = .linear; sd.magFilter = .linear; sd.mipFilter = .linear
+            sd.maxAnisotropy = 16   // pictures squeezed one way (a head turning away) stay sharp the other way
             smooth = device.makeSamplerState(descriptor: sd)!
         }
     }
@@ -721,6 +752,34 @@ final class GPUCanvas: Canvas {
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: verts.count)
         drawCalls += 1
         vertexCount += verts.count
+    }
+
+    /// The head's paint map laid on the head ball turned by yaw and pitch, tilted and moved to `center` (canvas
+    /// points), inside the clip: each pixel works out which spot of the map it shows (LookPaint's HeadBall).
+    func drawHeadBall(_ map: MTLTexture, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat) {
+        applyClip()
+        let c = cos(tilt), s = sin(tilt), m = gs.ctm
+        let local: [CGPoint] = [CGPoint(x: -52, y: -52), CGPoint(x: 52, y: -52), CGPoint(x: -52, y: 52), CGPoint(x: 52, y: 52)]
+        let v = local.map { l -> SIMD4<Float> in
+            let p = CGPoint(x: center.x + l.x * c - l.y * s, y: center.y + l.x * s + l.y * c).applying(m)
+            return SIMD4(Float(p.x), Float(p.y), Float(l.x), Float(l.y))
+        }
+        let verts = [v[0], v[1], v[2], v[1], v[3], v[2]]
+        let (buf, off) = reserve(96)
+        verts.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: 96) }
+        let view = HeadBall.View(yaw: yaw, pitch: pitch)
+        func row(_ r: (CGFloat, CGFloat, CGFloat)) -> SIMD4<Float> { SIMD4(Float(r.0), Float(r.1), Float(r.2), 0) }
+        var u: [SIMD4<Float>] = [row(view.r0), row(view.r1), row(view.r2), SIMD4(gs.alpha, 0, 0, 0)]
+        let e = enc
+        e.setRenderPipelineState(gpu.headBall[gs.blend]!)
+        e.setStencilReferenceValue(0x80)
+        e.setDepthStencilState(gpu.inClip)
+        e.setFragmentBytes(&u, length: 64, index: 0)
+        e.setFragmentTexture(map, index: 0)
+        e.setFragmentSamplerState(gpu.smooth, index: 0)
+        e.setVertexBuffer(buf, offset: off, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        drawCalls += 1
     }
 
     func draw(_ image: CGImage, in rect: CGRect, byTiling: Bool) {

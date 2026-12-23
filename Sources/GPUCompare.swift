@@ -6,6 +6,54 @@ import Metal
 /// with Core Graphics and with the GPU, frame by frame, times both, and saves one frame of each scene both ways plus
 /// their differences (PNG). For checking the GPU drawing; saves nothing else.
 enum GPUCompare {
+    /// `--gpu-poses <look> <folder>`: the look-preview poses drawn both ways (720×640 each), with their differences.
+    static func runPoses() -> Never {
+        RenderBenchmark.useFixedSettings()
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--gpu-poses"), i + 2 < args.count else { print("usage: --gpu-poses <look|none> <folder>"); exit(2) }
+        let out = URL(fileURLWithPath: args[i + 2], isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var paint: LookPaint?
+        if args[i + 1] != "none" {
+            let (look, problems) = LookCheck.read(path: args[i + 1])
+            guard let look else { LookCheck.printProblems(problems); exit(1) }
+            paint = LookPaint(look)
+        }
+        let scale: CGFloat = 2
+        let w = Int(CatPhysics.canvasSize.width * scale), h = Int(CatPhysics.canvasSize.height * scale)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info),
+              let canvas = GPUCanvas() else { print("No Metal"); exit(1) }
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: scale, y: -scale)
+        let graphics = NSGraphicsContext(cgContext: ctx, flipped: true)
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        td.usage = [.renderTarget, .shaderRead]; td.storageMode = .shared
+        let target = canvas.gpu.device.makeTexture(descriptor: td)!
+        if let paint {
+            CatRenderer.activeLook = paint
+            CatRenderer.pictureThemes = (keyboard: .classicMilk, eye: paint.baseCoat.defaultEye)
+        }
+        for (n, pose) in LookPreview.poses.enumerated() {
+            let physics = CatPhysics()
+            pose.set(physics)
+            ctx.clear(CGRect(x: 0, y: 0, width: 360, height: 320))
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = graphics
+            CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: false)
+            NSGraphicsContext.restoreGraphicsState()
+            let cb = canvas.gpu.queue.makeCommandBuffer()!
+            canvas.begin(into: target, scale: scale, commandBuffer: cb)
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = nil
+            CatRenderer.draw(in: canvas, physics: physics, showPermissionPill: false)
+            NSGraphicsContext.restoreGraphicsState()
+            canvas.end(); cb.commit(); cb.waitUntilCompleted()
+            let name = "\(n)-" + pose.name.lowercased().replacingOccurrences(of: " ", with: "-")
+                .replacingOccurrences(of: ",", with: "").replacingOccurrences(of: "(", with: "").replacingOccurrences(of: ")", with: "")
+            print("\(name): differing pixels (>8 / >32) " + save(cg: ctx, gpu: target, to: out, name: name))
+        }
+        exit(0)
+    }
+
     static func run() -> Never {
         RenderBenchmark.useFixedSettings()
         let args = CommandLine.arguments
@@ -17,6 +65,7 @@ enum GPUCompare {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let frames = Int(arg("--frames") ?? "") ?? 300
         let only = arg("--scenes").map { Set($0.split(separator: "|").map(String.init)) }
+        let gpuOnly = args.contains("--gpu-only")   // looks too slow for Core Graphics to time
         let scale: CGFloat = 2
         let w = Int(CatPhysics.canvasSize.width * scale), h = Int(CatPhysics.canvasSize.height * scale)
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -28,10 +77,16 @@ enum GPUCompare {
         let graphics = NSGraphicsContext(cgContext: ctx, flipped: true)
         let winFrame = CGRect(origin: .zero, size: CatPhysics.canvasSize)
         if let path = arg("--look") {
+            let t0 = RenderBenchmark.nanos(CLOCK_UPTIME_RAW)
             let (look, problems) = LookCheck.read(path: path)
             guard let look else { LookCheck.printProblems(problems); exit(1) }
-            CatRenderer.activeLook = LookPaint(look)
-            print("Wearing the look \"\(look.name)\" (base \(look.base.rawValue))")
+            let t1 = RenderBenchmark.nanos(CLOCK_UPTIME_RAW)
+            let paint = LookPaint(look)
+            let t2 = RenderBenchmark.nanos(CLOCK_UPTIME_RAW)
+            CatRenderer.activeLook = paint
+            let pics = paint.pictures(for: canvas)
+            print(String(format: "Wearing the look \"%@\" (base %@): read and checked %.0f ms, cut into pieces %.0f ms, pictures made %.0f ms",
+                         look.name, look.base.rawValue, Double(t1 - t0) / 1e6, Double(t2 - t1) / 1e6, pics.buildMs))
         }
         let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
         td.usage = [.renderTarget, .shaderRead]
@@ -54,10 +109,12 @@ enum GPUCompare {
                     scene.drive(script, view)
                     view.physics.step(dt: RenderBenchmark.frameDt, windowFrameInScreen: winFrame, scripted: script.input)
                     let c0 = RenderBenchmark.nanos(CLOCK_THREAD_CPUTIME_ID)
-                    NSGraphicsContext.saveGraphicsState()
-                    NSGraphicsContext.current = graphics
-                    view.drawContents(in: ctx, showPermissionPill: false)
-                    NSGraphicsContext.restoreGraphicsState()
+                    if !gpuOnly {
+                        NSGraphicsContext.saveGraphicsState()
+                        NSGraphicsContext.current = graphics
+                        view.drawContents(in: ctx, showPermissionPill: false)
+                        NSGraphicsContext.restoreGraphicsState()
+                    }
                     let c1 = RenderBenchmark.nanos(CLOCK_THREAD_CPUTIME_ID)
                     let cb = canvas.gpu.queue.makeCommandBuffer()!
                     canvas.begin(into: target, scale: scale, commandBuffer: cb)
@@ -78,7 +135,8 @@ enum GPUCompare {
                     if i == capture {
                         let name = scene.name.replacingOccurrences(of: " ", with: "-").replacingOccurrences(of: ",", with: "")
                             .replacingOccurrences(of: "'", with: "")
-                        diffText = save(cg: ctx, gpu: target, to: out, name: name)
+                        diffText = gpuOnly ? "(GPU only)" : save(cg: ctx, gpu: target, to: out, name: name)
+                        if gpuOnly { saveGPU(target, to: out.appendingPathComponent("\(name)-gpu.png")) }
                     }
                 }
             }
@@ -125,6 +183,19 @@ enum GPUCompare {
         png(gpuBytes, "\(name)-gpu.png")
         png(diff, "\(name)-diff.png")
         return "\(over8) / \(over32) of \(w * h)"
+    }
+
+    static func saveGPU(_ tex: MTLTexture, to url: URL) {
+        let w = tex.width, h = tex.height
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        tex.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        bytes.withUnsafeMutableBytes { raw in
+            guard let c = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                  let img = c.makeImage() else { return }
+            writePNG(img, url)
+        }
     }
 
     static func writePNG(_ img: CGImage, _ url: URL) {

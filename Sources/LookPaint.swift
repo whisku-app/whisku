@@ -33,6 +33,8 @@ final class LookPaint {
     private(set) var needsClip: [LookPart: Bool] = [:]
     /// The belly pieces that reach the tucked hind paws (sitting), which show the belly's paint.
     private(set) var pawPieces: [Piece] = []
+    /// The paint as pictures for the GPU (LookPictures), made the first time the GPU draws this look.
+    var gpuPictures: AnyObject?
     /// The look's colors (fur, nose, mouth, whiskers, outline, pads, eyes), over its base's own (`baseColors`).
     let colors: [LookColorKey: NSColor]
     /// The look's eye color, if it sets one (else the cat has its base cat's own).
@@ -223,6 +225,7 @@ final class LookPaint {
     /// Belly, back or an ear: the prepared paths under one transform (rest cat units → canvas).
     func drawRigid(_ part: LookPart, in ctx: Canvas, transform: CGAffineTransform) {
         guard let list = pieces[part] else { return }
+        if let g = ctx as? GPUCanvas { gpuDrawRigid(part, in: g, transform: transform); return }
         ctx.saveGState()
         ctx.concatenate(transform)
         for piece in list { if let path = piece.path { paint(piece, path: path, in: ctx) } }
@@ -249,6 +252,7 @@ final class LookPaint {
     func drawShifted(_ part: LookPart, in ctx: Canvas, transform: CGAffineTransform, shift: CGFloat,
                      weight: (CGFloat) -> CGFloat) {
         guard let list = pieces[part] else { return }
+        if let g = ctx as? GPUCanvas { gpuDrawShifted(part, in: g, transform: transform, shift: shift, weight: weight); return }
         if turned[part] == nil { turned[part] = LookPaint.turnCut(list, weight: weight) }
         guard let cut = turned[part] else { return }
         ctx.saveGState()
@@ -298,11 +302,13 @@ final class LookPaint {
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.
     func drawBending(_ part: LookPart, in ctx: Canvas, grid: LimbGrid) {
+        if let g = ctx as? GPUCanvas { gpuDrawBending(part, in: g, grid: grid); return }
         drawMapped(part, in: ctx) { grid.map($0) }
     }
 
     /// The belly's paint on the tucked hind paws (the caller has moved to body-local space and clipped to the paws).
     func drawPawPaint(in ctx: Canvas) {
+        if let g = ctx as? GPUCanvas { gpuDrawPawPaint(in: g); return }
         for piece in pawPieces { if let path = piece.path { paint(piece, path: path, in: ctx) } }
     }
 
@@ -311,6 +317,11 @@ final class LookPaint {
     /// `cover`: the head's cover (headCover) if the caller has built it this frame already.
     func drawHead(in ctx: Canvas, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat, cover: CGPath? = nil) {
         guard let list = pieces[.head] else { return }
+        if let g = ctx as? GPUCanvas {
+            gpuDrawHead(in: g, center: center, yaw: yaw, pitch: pitch, tilt: tilt,
+                        cover: cover ?? LookPaint.headCover(center: center, yaw: yaw, pitch: pitch, tilt: tilt))
+            return
+        }
         let view = HeadBall.View(yaw: yaw, pitch: pitch)
         let c = cos(tilt), s = sin(tilt)
         func place(_ p: CGPoint) -> CGPoint { CGPoint(x: center.x + p.x * c - p.y * s, y: center.y + p.x * s + p.y * c) }
@@ -402,6 +413,9 @@ struct LimbGrid {
     private var total: CGFloat = 1        // to the tip: the samples plus `tipLength`
     private var startDir = CGPoint(x: 0, y: 1)
     private var endDir = CGPoint(x: 0, y: 1)
+
+    /// Grid u at each sample along the limb (the grid is straight between them).
+    var columns: [CGFloat] { lengths.map { $0 / total * 100 } }
 
     init(inner: [CGPoint], outer: [CGPoint], tipLength: CGFloat) {
         self.inner = inner
