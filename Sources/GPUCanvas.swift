@@ -294,7 +294,8 @@ final class GPUCanvas: Canvas {
     private var nextClipID = 1
     private var baseScale: CGFloat = 1
     private var drawingShadow = false
-    private var shadowTemps: [Int: MTLTexture] = [:]
+    private var shadowFree: [Int: [MTLTexture]] = [:]   // blur textures by size; one per shadow each frame
+    private var shadowsInUse: [(Int, MTLTexture)] = []
     private var blurs: [Int: MPSImageGaussianBlur] = [:]
 
     // Per-frame vertex memory
@@ -339,6 +340,8 @@ final class GPUCanvas: Canvas {
         }
         for l in layersInUse { layerFree[sizeKey(l.box), default: []].append(l) }   // free again: last frame is done with them
         layersInUse = []
+        for (k, t) in shadowsInUse { shadowFree[k, default: []].append(t) }
+        shadowsInUse = []
         let t = Target(msaa: framePool!.msaa, stencil: framePool!.stencil, resolve: target, box: CGRect(x: 0, y: 0, width: width, height: height))
         targets = [t]
         prePasses = []
@@ -757,18 +760,20 @@ final class GPUCanvas: Canvas {
         targets.removeLast()
         prePasses.append(.layer(layer))
         // Blurred into a texture the same size (Metal Performance Shaders' Gaussian blur; outside counts as clear).
+        // Its own texture this frame: blurs all run before the frame's pass, so two shadows can't share one.
         let key = sizeKey(box)
-        if shadowTemps[key] == nil {
-            if shadowTemps.count > 16 { shadowTemps.removeAll() }
+        var dstTex: MTLTexture?
+        if var free = shadowFree[key], let t = free.popLast() { shadowFree[key] = free; dstTex = t } else {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(box.width), height: Int(box.height), mipmapped: false)
             d.usage = [.shaderRead, .shaderWrite]; d.storageMode = .private
-            shadowTemps[key] = gpu.device.makeTexture(descriptor: d)
+            dstTex = gpu.device.makeTexture(descriptor: d)
         }
+        if let t = dstTex { shadowsInUse.append((key, t)) }
         let sigmaKey = Int((sh.blur / 2 * 10).rounded())
         let blur = blurs[sigmaKey] ?? MPSImageGaussianBlur(device: gpu.device, sigma: max(0.3, Float(sigmaKey) / 10))
         blur.edgeMode = .zero
         blurs[sigmaKey] = blur
-        if let dst = shadowTemps[key] {
+        if let dst = dstTex {
             prePasses.append(.blur(blur, layer.resolve, dst))
             drawTextureRegion(dst, box: box, uv: (0, 0, 1, 1), alpha: gs.alpha)
         }

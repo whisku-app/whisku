@@ -62,10 +62,19 @@ enum GPUCompare {
             partLooks.append((part.rawValue, Look(name: part.rawValue, base: .black, colors: [:],
                                                   parts: [part: [LookShape(paint: .fill, color: red, points: pts, holes: [], smooth: false)]])))
         }
+        // Head lines just past the map's edges: Core Graphics draws nothing there, so the GPU mustn't either (they once
+        // drew big blobs).
+        func line(_ pts: [(Double, Double)], _ width: Double) -> LookShape {
+            LookShape(paint: .stroke(width: width), color: red, points: pts.map { LookPoint(u: $0.0, v: $0.1) }, holes: [], smooth: false)
+        }
+        partLooks.append(("head lines past the map", Look(name: "edges", base: .black, colors: [:], parts: [.head: [
+            line([(10, -3), (90, -3)], 3), line([(10, 103), (90, 103)], 3), line([(-3, 10), (-3, 90)], 3), line([(103, 10), (103, 90)], 3),
+            line([(20, -50), (80, -48)], 12)]])))
         // The tucked hind paws show the belly's paint: a band low on the belly, mostly over the paws.
         partLooks.append(("tucked paws", Look(name: "paws", base: .black, colors: [:],
                                               parts: [.belly: [LookShape(paint: .fill, color: red, points: blob(14, 86, 86, 106), holes: [], smooth: false)]])))
         var worstPart = 0.0
+        var mostShown: [String: Int] = [:]   // the most paint pixels each part shows in any pose (Core Graphics)
         for pose in LookPreview.poses {
             CatRenderer.activeLook = nil
             CatRenderer.pictureThemes = (keyboard: .classicMilk, eye: CatCoatTheme.classicBlack.defaultEye)
@@ -81,11 +90,15 @@ enum GPUCompare {
                     if inCG { a += 1 }; if inGPU { b += 1 }; if inCG != inGPU { x += 1 }
                 }
                 frames += 1
+                mostShown[name] = max(mostShown[name] ?? 0, a)
                 // Shown in this pose (at least 40 pixels of paint in Core Graphics): at most 30% may differ in place
                 // (edges); not shown: the GPU mustn't paint anything either.
                 let share = a >= 40 ? Double(x) / Double(a) : 0
                 worstPart = max(worstPart, share)
-                if (a >= 40 && share > 0.3) || (a < 40 && b >= 40) {
+                // Barely shown (10–39 pixels, like the hind legs mostly behind the body): the GPU must show at least a
+                // third as much, so a part that's dropped still fails.
+                let small = a >= 10 && a < 40 && b * 3 < a
+                if (a >= 40 && share > 0.3) || (a < 40 && b >= 40) || small {
                     failures += 1
                     print(String(format: "FAIL: %@ paint, %@: Core Graphics %d pixels, GPU %d, %.0f%% in different places",
                                  name as NSString, pose.name as NSString, a, b, share * 100))
@@ -94,6 +107,9 @@ enum GPUCompare {
         }
         print(String(format: "  parts: %d looks × %d poses, at most %.0f%% of a part's paint in different places", partLooks.count,
                      LookPreview.poses.count, worstPart * 100))
+        // Parts no preview pose shows (under 10 pixels everywhere) can't be checked here; nobody sees them today either.
+        let unseen = partLooks.map(\.0).filter { ($0 != "head lines past the map") && (mostShown[$0] ?? 0) < 10 }
+        if !unseen.isEmpty { print("  not shown by any preview pose (so not checked): " + unseen.joined(separator: ", ")) }
 
         // 2. Whole looks: the frames must match apart from edge smoothing and head lines.
         for path in args[(i + 1)...] {
