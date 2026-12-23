@@ -2463,7 +2463,8 @@ inline GpuGraphics* gpuCanvas() {
     if (!tried) {
         tried = true;
         wchar_t v[8] = {};
-        if (GetEnvironmentVariableW(L"WHISKU_GPU", v, 8) && v[0] == L'1' && GpuGraphics::available()) {
+        // Not on Direct3D's software renderer: there GDI+ is 10-20 times faster (GpuGraphics::Device::software).
+        if (GetEnvironmentVariableW(L"WHISKU_GPU", v, 8) && v[0] == L'1' && GpuGraphics::available() && !GpuGraphics::Device::shared().software) {
             gpuCanvasHolder() = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
             textcache::beforeShutdown().push_back([] { gpuCanvasHolder().reset(); });   // it keeps GDI+ objects
         }
@@ -3683,9 +3684,32 @@ int runGpuCheck() {
                     if ((inG >= 40 && share > 0.3) || (inG < 40 && inD >= 40) || (inG >= 10 && inG < 40 && inD * 3 < inG)) {
                         ++failures;
                         char line[256];
-                        snprintf(line, sizeof line, "FAIL: %s paint, %s: GDI+ %d pixels, GPU %d, %.0f%% in different places\n", name.c_str(),
-                                 wideToUtf8(poses[i].name).c_str(), inG, inD, share * 100);
+                        snprintf(line, sizeof line, "FAIL: %s paint, %s: GDI+ %d pixels, GPU %d, %.0f%% in different places (part-%d.png)\n",
+                                 name.c_str(), wideToUtf8(poses[i].name).c_str(), inG, inD, share * 100, frames);
                         report += line;
+                        if (canSave) {   // GDI+ | GPU | where the paint shows: red only with GDI+, blue only on the GPU, gray both
+                            std::vector<BYTE> map(a.size(), 0);
+                            for (size_t k = 0; k < a.size(); k += 4) {
+                                const bool g = differs(a0, a, k), d = differs(b0, b, k);
+                                if (!g && !d) continue;
+                                map[k] = g && !d ? 0 : g && d ? 120 : 220;          // B
+                                map[k + 1] = g && d ? 120 : 0;                       // G
+                                map[k + 2] = g && !d ? 220 : g && d ? 120 : 0;      // R
+                                map[k + 3] = 255;
+                            }
+                            Gdiplus::Bitmap left(W, H, W * 4, PixelFormat32bppPARGB, a.data()), mid(W, H, W * 4, PixelFormat32bppPARGB, b.data()),
+                                right(W, H, W * 4, PixelFormat32bppPARGB, map.data());
+                            Gdiplus::Bitmap three(W * 3, H, PixelFormat32bppARGB);
+                            Gdiplus::Graphics pg(&three);
+                            pg.Clear(Gdiplus::Color(255, 204, 209, 204));
+                            pg.DrawImage(&left, 0, 0, W, H);
+                            pg.DrawImage(&mid, W, 0, W, H);
+                            Gdiplus::SolidBrush white(Gdiplus::Color(255, 255, 255, 255));
+                            pg.FillRectangle(&white, W * 2, 0, W, H);
+                            pg.DrawImage(&right, W * 2, 0, W, H);
+                            const std::wstring out = folder + L"\\part-" + std::to_wstring(frames) + L".png";
+                            three.Save(out.c_str(), &png, nullptr);
+                        }
                     }
                 }
             }

@@ -51,6 +51,9 @@ public:
         UINT samples = 4;
         std::string problem;    // why it couldn't start (for the checks' reports)
         std::string adapter;    // the graphics card's name ("Microsoft Basic Render Driver" is the CPU, not a GPU)
+        // Direct3D drawn by the CPU (no usable graphics card: virtual machines, some remote desktops). Measured on GitHub's
+        // runner (run 51397876182): 10-20 times GDI+'s time a frame, so the app keeps GDI+ there; checks may still use it.
+        bool software = false;
 
         static Device& shared() {
             static Device d;
@@ -147,9 +150,17 @@ float4 psHead(VOut i) : SV_Target {
                 IDXGIAdapter* a = nullptr;
                 DXGI_ADAPTER_DESC desc = {};
                 if (SUCCEEDED(dx->GetAdapter(&a)) && a && SUCCEEDED(a->GetDesc(&desc))) {
+                    software = desc.VendorId == 0x1414 && desc.DeviceId == 0x8C;   // Microsoft Basic Render Driver
+                    IDXGIAdapter1* a1 = nullptr;
+                    DXGI_ADAPTER_DESC1 d1 = {};
+                    if (SUCCEEDED(a->QueryInterface(__uuidof(IDXGIAdapter1), (void**)&a1)) && a1) {
+                        if (SUCCEEDED(a1->GetDesc1(&d1)) && (d1.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) software = true;
+                        a1->Release();
+                    }
                     char name[256] = {};
                     WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof name - 1, nullptr, nullptr);
-                    char t[320]; snprintf(t, sizeof t, "%s, feature level %x.%x", name, (got >> 12) & 0xF, (got >> 8) & 0xF);
+                    char t[320]; snprintf(t, sizeof t, "%s, feature level %d.%d%s", name, (got >> 12) & 0xF, (got >> 8) & 0xF,
+                                          software ? " (software)" : "");
                     adapter = t;
                 }
                 if (a) a->Release();
