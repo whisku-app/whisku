@@ -59,6 +59,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b, 0x9d, 0x00, 
 #pragma comment(lib, "comdlg32.lib")   // the Open dialog (Settings > Cat > Import...)
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "winhttp.lib")
@@ -2455,6 +2456,20 @@ bool physicsLooksSane(const CatPhysics& p) {
     return true;
 }
 
+/// The GPU (Direct3D 11, GpuGraphics.hpp) instead of GDI+: asked for with WHISKU_GPU=1 for now. Null if it isn't asked
+/// for or Direct3D can't start (then GDI+ draws, as always).
+inline GpuGraphics* gpuCanvas() {
+    static std::unique_ptr<GpuGraphics> canvas;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        wchar_t v[8] = {};
+        if (GetEnvironmentVariableW(L"WHISKU_GPU", v, 8) && v[0] == L'1' && GpuGraphics::available())
+            canvas = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
+    }
+    return canvas.get();
+}
+
 template <class G> void drawFriendLabel(G& g, const std::wstring& text, bool dim) {
     if (text.empty()) return;
     const Gdiplus::Font* font = textcache::font(l10n::drawingFont(), 11.0f, Gdiplus::FontStyleBold, true);
@@ -2665,6 +2680,15 @@ FramePace tickAndRender(AppState& app, bool woken = false) {
     app.ensureBuffer(w, h);
     if (!app.memDC || !app.dibBits) return pace;
 
+    if (GpuGraphics* gpu = gpuCanvas()) {
+        // The GPU draws the frame, then it's read back into the same bitmap, so the window works as it always did.
+        gpu->begin(w, h);
+        gpu->ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
+        CatRenderer::draw(*gpu, app.physics, app.settings, app.lookPaint.get());
+        if (app.breaks.isShowingBubble()) app.breaks.draw(*gpu, breaks::clock());
+        else app.claude.draw(*gpu, now);
+        gpu->end(app.dibBits);
+    } else {
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(app.dibBits));
     Gdiplus::Graphics g(&bmp);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
@@ -2673,6 +2697,7 @@ FramePace tickAndRender(AppState& app, bool woken = false) {
     // While the break reminder is up, it takes the Claude bubbles' place above the cat.
     if (app.breaks.isShowingBubble()) app.breaks.draw(g, breaks::clock());
     else app.claude.draw(g, now);
+    }
 
     POINT ptDst = { wr.left, wr.top };
     SIZE szWnd = { w, h };
@@ -3608,6 +3633,16 @@ const look::Paint* benchLook = nullptr;
 /// Draws one frame exactly as tickAndRender / renderFriendCat do.
 void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings& st, const Scene& scene,
                const claude::Center& bubbles) {
+    if (GpuGraphics* gpu = gpuCanvas()) {   // WHISKU_GPU=1: the GPU, read back into the buffer (as the window does)
+        gpu->begin(w, h);
+        gpu->ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
+        CatRenderer::draw(*gpu, p, st, scene.friendCat ? nullptr : benchLook);
+        if (scene.friendCat) drawFriendLabel(*gpu, L"Mochi · online", false);
+        if (scene.claudeBubbles) bubbles.draw(*gpu, nowSeconds());
+        gpu->end(buf.bits);
+        textcache::dropLoose();
+        return;
+    }
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(buf.bits));
     Gdiplus::Graphics g(&bmp);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));

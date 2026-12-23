@@ -11,7 +11,7 @@ if %ERRORLEVEL%==0 (
     cl /nologo /std:c++17 /O2 /MT /EHsc /utf-8 /DUNICODE /D_UNICODE ^
        /W3 src\main.cpp app.res /Fe:Whisku.exe ^
        /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /MANIFESTINPUT:app.manifest ^
-       user32.lib gdi32.lib gdiplus.lib shell32.lib advapi32.lib winhttp.lib wtsapi32.lib bcrypt.lib ole32.lib oleaut32.lib comdlg32.lib
+       user32.lib gdi32.lib gdiplus.lib d3d11.lib shell32.lib advapi32.lib winhttp.lib wtsapi32.lib bcrypt.lib ole32.lib oleaut32.lib comdlg32.lib
     if errorlevel 1 exit /b 1
     del /q main.obj app.res 2>nul
     echo ==> Built successfully with MSVC: %~dp0Whisku.exe
@@ -24,7 +24,7 @@ if %ERRORLEVEL%==0 (
     if errorlevel 1 exit /b 1
     g++ -std=c++17 -O2 -mwindows -municode -DUNICODE -D_UNICODE -static ^
         src\main.cpp app_res.o -o Whisku.exe ^
-        -luser32 -lgdi32 -lgdiplus -lshell32 -ladvapi32 -lwinhttp -lwtsapi32 -lbcrypt -lole32 -loleaut32 -lcomdlg32 -luuid -lcomctl32
+        -luser32 -lgdi32 -lgdiplus -ld3d11 -lshell32 -ladvapi32 -lwinhttp -lwtsapi32 -lbcrypt -lole32 -loleaut32 -lcomdlg32 -luuid -lcomctl32
     if errorlevel 1 exit /b 1
     del /q app_res.o 2>nul
     echo ==> Built successfully with MinGW: %~dp0Whisku.exe

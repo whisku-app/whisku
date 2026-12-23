@@ -15,6 +15,8 @@
 #include "CatPhysics.hpp"
 #include "TextCache.hpp"
 #include "LookPaint.hpp"
+#include "GpuGraphics.hpp"
+#include <type_traits>
 
 enum class CatHitZone {
     None,
@@ -1617,6 +1619,12 @@ private:
             x_ = (int)std::floor(x0) - 2; y_ = (int)std::floor(y0) - 2;
             w_ = (int)std::ceil(x1) + 2 - x_; h_ = (int)std::ceil(y1) + 2 - y_;
             if (w_ <= 0 || h_ <= 0 || w_ > 2048 || h_ > 2048) return;   // then it's drawn straight on, without the fade
+            if constexpr (std::is_same_v<G, GpuGraphics>) {
+                // The GPU: a layer of its own, faded by a shader at the end (GpuGraphics::popLayer).
+                target.pushLayer(RECT{ x_, y_, x_ + w_, y_ + h_ });
+                gpuLayer_ = true;
+                return;
+            } else {
             pixels().assign((size_t)w_ * h_ * 4, 0);   // the arms take turns with the same memory
             bitmap_ = std::make_unique<Bitmap>(w_, h_, w_ * 4, PixelFormat32bppPARGB, pixels().data());
             inner_ = std::make_unique<Graphics>(bitmap_.get());
@@ -1625,11 +1633,25 @@ private:
             inner_->SetCompositingQuality(target.GetCompositingQuality());
             m.Translate((REAL)-x_, (REAL)-y_, MatrixOrderAppend);
             inner_->SetTransform(&m);
+            }
         }
-        G& graphics() { return inner_ ? *inner_ : target_; }
+        G& graphics() {
+            if constexpr (std::is_same_v<G, GpuGraphics>) return target_;
+            else return inner_ ? *inner_ : target_;
+        }
         /// Fades the picture in along `from` → `to` (`fade(t)`: how far at share t of the way) and lays it on.
         template <typename Fade> void end(Pt from, Pt to, const Fade& fade) {
             using namespace Gdiplus;
+            if constexpr (std::is_same_v<G, GpuGraphics>) {
+                if (!gpuLayer_) return;
+                Matrix m;
+                target_.GetTransform(&m);
+                PointF ends[2] = { PointF(from.x, from.y), PointF(to.x, to.y) };
+                m.TransformPoints(ends, 2);
+                const float f[5] = { fade.start, fade.end, fade.mid, fade.midAlpha, fade.soft ? 1.0f : 0.0f };
+                target_.popLayer(ends[0], ends[1], f);
+                return;
+            } else {
             if (!inner_) return;
             inner_->Flush(FlushIntentionSync);
             inner_.reset();
@@ -1678,9 +1700,11 @@ private:
             Bitmap picture(w_, h_, w_ * 4, PixelFormat32bppPARGB, data);
             target_.DrawImage(&picture, Rect(x_, y_, w_, h_), 0, 0, w_, h_, UnitPixel);
             target_.Restore(st);
+            }
         }
     private:
         G& target_;
+        bool gpuLayer_ = false;
         std::unique_ptr<Gdiplus::Bitmap> bitmap_;
         std::unique_ptr<Gdiplus::Graphics> inner_;
         int x_ = 0, y_ = 0, w_ = 0, h_ = 0;
@@ -1714,7 +1738,7 @@ private:
             RectF::Union(box, box, pawRect);
             layer = std::make_unique<ArmLayer<G>>(g, box);
         }
-        Graphics& lg = layer ? layer->graphics() : g;
+        G& lg = layer ? layer->graphics() : g;
         fillArm(lg, lp, coat, sittingArmFades, fade.first, fade.second, painted ? ArmFill::Solid : ArmFill::Fading);
         Pen p(coat == CatCoatTheme::Siamese ? siameseOutline(158) : creaseColor(coat), 1.45f);
         p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound);
@@ -1819,7 +1843,7 @@ private:
         RectF pawRect(end.x - pawR, end.y - pawR * 0.85f, pawR * 2.0f, pawR * 1.7f);
 
         // A look's paint on this leg: the fur side, or the pad side while it waves or swats.
-        auto paintLook = [&](Graphics& pg) {
+        auto paintLook = [&](auto& pg) {
             if (!limbLook || !drawingLook) return;
             const look::Part part = palm > 0.5f ? limbLook->back : limbLook->front;
             if (!drawingLook->has(part)) return;
@@ -1841,7 +1865,7 @@ private:
             RectF::Union(box, box, pawRect);
             layer = std::make_unique<ArmLayer<G>>(g, box);
         }
-        Graphics& lg = layer ? layer->graphics() : g;
+        G& lg = layer ? layer->graphics() : g;
         if (frontArm) fillArm(lg, limbPath, coat, movingArmFades, start, end, grouped ? ArmFill::Solid : ArmFill::Fading);
         auto endLayer = [&] { if (layer) layer->end(start, end, armLayerFade(coat, movingArmFades)); };
         if (coat != CatCoatTheme::Siamese) {
