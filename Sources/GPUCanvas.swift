@@ -74,10 +74,9 @@ final class GPUCanvas: Canvas {
         constant float SIDE = 47.5, UP = 40, DOWN = 30, DEEP = 29.6;
         constant float ROUND = 100 * M_PI_F / 180, TOP = -75, BOTTOM = 90;
         // The head paint: uv is the head-local point (cat units, before the tilt); find it on the head ball (the
-        // nearer of the egg's two halves), then its spot on the map.
-        fragment float4 fHead(VOut in [[stage_in]], constant HeadU &u [[buffer(0)]], texture2d<float> map [[texture(0)]],
-                              sampler s [[sampler(0)]]) {
-            float3 a = u.r0.xyz * in.uv.x + u.r1.xyz * in.uv.y, c = u.r2.xyz;
+        // nearer of the egg's two halves), then its spot on the map. w = 0 where the ball or the map isn't.
+        float3 headMap(float2 l, constant HeadU &u) {
+            float3 a = u.r0.xyz * l.x + u.r1.xyz * l.y, c = u.r2.xyz;
             float bestZ = -1e9; float3 bestP = 0; float bestB = UP; bool found = false;
             for (int h = 0; h < 2; h++) {
                 float b = h == 0 ? UP : DOWN;
@@ -90,12 +89,33 @@ final class GPUCanvas: Canvas {
                 bool own = h == 0 ? p.y <= 0 : p.y >= 0;
                 if (own && z > bestZ) { bestZ = z; bestP = p; bestB = b; found = true; }
             }
-            if (!found) discard_fragment();
+            if (!found) return float3(0);
             float th = atan2(bestP.x / SIDE, bestP.z / DEEP);
             float ph = asin(clamp(bestP.y / bestB, -1.0, 1.0)) * 180 / M_PI_F;
             float uu = th / (2 * ROUND) + 0.5, vv = (ph - TOP) / (BOTTOM - TOP);
-            if (uu < 0 || uu > 1 || vv < 0 || vv > 1) discard_fragment();
-            return map.sample(s, float2(uu, vv)) * u.alpha.x;
+            if (uu < 0 || uu > 1 || vv < 0 || vv > 1) return float3(0);
+            // Fade over the last sliver seen edge-on (facing the viewer under about 7°).
+            float3 n = normalize(float3(bestP.x / (SIDE * SIDE), bestP.y / (bestB * bestB), bestP.z / (DEEP * DEEP)));
+            return float3(uu, vv, smoothstep(0.0, 0.12, dot(n, normalize(c))));
+        }
+        // Four samples per pixel (a rotated grid), each found on the ball on its own: where the map is squeezed hard
+        // (near its bottom point, at the edge) one sample per pixel would pick stray lines and show dots.
+        fragment float4 fHead(VOut in [[stage_in]], constant HeadU &u [[buffer(0)]], texture2d<float> map [[texture(0)]],
+                              sampler s [[sampler(0)]]) {
+            float2 dx = dfdx(in.uv), dy = dfdy(in.uv);
+            const float2 offs[4] = { float2(-0.125, -0.375), float2(0.375, -0.125), float2(0.125, 0.375), float2(-0.375, 0.125) };
+            float4 sum = 0;
+            for (int k = 0; k < 4; k++) {
+                float2 l = in.uv + dx * offs[k].x + dy * offs[k].y;
+                float3 m = headMap(l, u);
+                if (m.z > 0) {
+                    // Each sample covers a quarter of the pixel: gradients from its neighbours at half the step.
+                    float3 mx = headMap(l + dx * 0.5, u), my = headMap(l + dy * 0.5, u);
+                    float2 gx = (mx.z > 0 ? mx.xy - m.xy : float2(0)), gy = (my.z > 0 ? my.xy - m.xy : float2(0));
+                    sum += map.sample(s, m.xy, gradient2d(gx, gy)) * m.z;
+                }
+            }
+            return sum * 0.25 * u.alpha.x;
         }
         fragment float4 fImage(VOut in [[stage_in]], constant float &alpha [[buffer(0)]], texture2d<float> t [[texture(0)]],
                                sampler s [[sampler(0)]]) {
