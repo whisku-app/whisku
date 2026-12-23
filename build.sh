@@ -157,6 +157,7 @@ COMMON_FLAGS=(
     -framework CoreGraphics
     -framework QuartzCore
     -framework Metal
+    -framework MetalPerformanceShaders
     -framework IOKit
     -framework CoreAudio
     -framework CryptoKit

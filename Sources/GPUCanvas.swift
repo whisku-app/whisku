@@ -3,6 +3,7 @@ import AppKit
 import Metal
 import QuartzCore
 import simd
+import MetalPerformanceShaders
 
 /// Draws the cat with the GPU (Metal), taking the same calls as a Core Graphics context (Canvas).
 ///
@@ -195,6 +196,8 @@ final class GPUCanvas: Canvas {
         var clips: [ClipEntry] = []
         var clipID = 0
         var interpolation: CGInterpolationQuality = .default
+        /// A shadow under fills: offset and blur in device pixels, its color (not premultiplied).
+        var shadow: (dx: CGFloat, dy: CGFloat, blur: CGFloat, color: SIMD4<Float>)?
     }
 
     /// One place drawing goes: the frame, or a transparency layer.
@@ -225,6 +228,10 @@ final class GPUCanvas: Canvas {
     private var commandBuffer: MTLCommandBuffer?
     private var nextClipID = 1
     private var size = SIMD2<Float>(1, 1)
+    private var baseScale: CGFloat = 1
+    private var drawingShadow = false
+    private var shadowTemps: [Int: (MTLTexture, MTLTexture)] = [:]
+    private var blurs: [Int: MPSImageGaussianBlur] = [:]
 
     // Per-frame vertex memory
     private var arenas: [MTLBuffer] = []
@@ -266,6 +273,7 @@ final class GPUCanvas: Canvas {
         let t = Target(msaa: framePool!.msaa, stencil: framePool!.stencil, resolve: target)
         targets = [t]
         gs = GState(ctm: CGAffineTransform(scaleX: scale, y: scale))
+        baseScale = scale
         states = []
         currentPath = CGMutablePath()
         frameSlot = (frameSlot + 1) % 3
@@ -348,7 +356,12 @@ final class GPUCanvas: Canvas {
         default: gs.blend = .normal
         }
     }
-    func setShadow(offset: CGSize, blur: CGFloat, color: CGColor?) {}   // phase 2: bubbles
+    /// As Core Graphics in a window: the offset and blur are in points, the window's own space (y up), not changed by
+    /// the drawing's moves and turns.
+    func setShadow(offset: CGSize, blur: CGFloat, color: CGColor?) {
+        guard let color, color.alpha > 0, blur > 0 || offset != .zero else { gs.shadow = nil; return }
+        gs.shadow = (offset.width * baseScale, -offset.height * baseScale, blur * baseScale, GPUCanvas.rgba(color))
+    }
     var interpolationQuality: CGInterpolationQuality {
         get { gs.interpolation }
         set { gs.interpolation = newValue }
@@ -557,6 +570,7 @@ final class GPUCanvas: Canvas {
     // MARK: Fills and strokes
 
     private func fillDevicePath(_ path: CGPath, rule: CGPathFillRule, color: SIMD4<Float>) {
+        if let shadow = gs.shadow, !drawingShadow { drawShadow(of: path, rule: rule, shadow) }
         guard let f = fans(path) else { return }
         applyClip()
         let e = enc
@@ -586,6 +600,81 @@ final class GPUCanvas: Canvas {
     }
 
     func fillPath(using rule: CGPathFillRule) { fillDevicePath(takePath(), rule: rule, color: gs.fill) }
+
+    /// A shadow under a fill: the shape, moved by the offset, drawn in the shadow's color into a spare layer, blurred
+    /// there (Metal Performance Shaders' Gaussian blur, only over the shadow's box), and laid on inside the clip.
+    private func drawShadow(of path: CGPath, rule: CGPathFillRule, _ sh: (dx: CGFloat, dy: CGFloat, blur: CGFloat, color: SIMD4<Float>)) {
+        var move = CGAffineTransform(translationX: sh.dx, y: sh.dy)
+        guard let moved = path.copy(using: &move) else { return }
+        let box = moved.boundingBoxOfPath.insetBy(dx: -sh.blur * 1.5 - 2, dy: -sh.blur * 1.5 - 2)
+            .intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral
+        guard !box.isNull, box.width >= 1, box.height >= 1 else { return }
+        drawingShadow = true
+        beginTransparencyLayer(auxiliaryInfo: nil)
+        let saved = gs.clips, savedID = gs.clipID
+        gs.clips = []; gs.clipID = 0   // the layer itself isn't clipped: the clip applies when it's laid on
+        fillDevicePath(moved, rule: rule, color: SIMD4(sh.color.x, sh.color.y, sh.color.z, sh.color.w))
+        gs.clips = saved; gs.clipID = savedID
+        // End the layer by hand: blur it before laying it on.
+        restoreGState()
+        let layer = targets.removeLast()
+        if let e = layer.encoder {
+            e.setColorStoreAction(gpu.samples > 1 ? .multisampleResolve : .store, index: 0)
+            e.setStencilStoreAction(.dontCare)
+            e.endEncoding()
+            layer.encoder = nil
+        }
+        layerFree.append(layer)
+        let sigmaKey = Int((sh.blur / 2 * 10).rounded())
+        let blur = blurs[sigmaKey] ?? MPSImageGaussianBlur(device: gpu.device, sigma: max(0.3, Float(sigmaKey) / 10))
+        blurs[sigmaKey] = blur
+        blur.edgeMode = .zero
+        // The shadow's box is copied into a small texture and blurred there (a clip region on the full layer didn't
+        // blur the right pixels), then laid on.
+        let bw = Int(box.width), bh = Int(box.height)
+        // Exactly the box's size, so the blur sees nothing but the shadow (outside counts as clear).
+        let key = bw << 16 | bh
+        if shadowTemps[key] == nil {
+            if shadowTemps.count > 16 { shadowTemps.removeAll() }
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: bw, height: bh, mipmapped: false)
+            d.usage = [.shaderRead, .shaderWrite]; d.storageMode = .private
+            shadowTemps[key] = (gpu.device.makeTexture(descriptor: d)!, gpu.device.makeTexture(descriptor: d)!)
+        }
+        guard let cb = commandBuffer, let (src, dst) = shadowTemps[key] else { drawingShadow = false; return }
+        if let bl = cb.makeBlitCommandEncoder() {
+            bl.copy(from: layer.resolve, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: Int(box.minX), y: Int(box.minY), z: 0),
+                    sourceSize: MTLSize(width: bw, height: bh, depth: 1), to: src, destinationSlice: 0, destinationLevel: 0,
+                    destinationOrigin: MTLOrigin())
+            bl.endEncoding()
+        }
+        blur.clipRect = MTLRegionMake2D(0, 0, bw, bh)
+        blur.encode(commandBuffer: cb, sourceTexture: src, destinationTexture: dst)
+        let outer = target
+        startEncoder(outer, clear: false)
+        drawTextureRegion(dst, box: box, uv: (0, 0, Float(bw) / Float(dst.width), Float(bh) / Float(dst.height)), alpha: layer.alpha)
+        drawingShadow = false
+    }
+
+    /// Part of a texture (uv box) laid on a device-pixel box, inside the clip.
+    private func drawTextureRegion(_ tex: MTLTexture, box: CGRect, uv: (Float, Float, Float, Float), alpha: Float) {
+        applyClip()
+        let x0 = Float(box.minX), y0 = Float(box.minY), x1 = Float(box.maxX), y1 = Float(box.maxY)
+        let verts: [SIMD4<Float>] = [[x0, y0, uv.0, uv.1], [x1, y0, uv.2, uv.1], [x0, y1, uv.0, uv.3],
+                                     [x1, y0, uv.2, uv.1], [x1, y1, uv.2, uv.3], [x0, y1, uv.0, uv.3]]
+        let (buf, off) = reserve(96)
+        verts.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: 96) }
+        var a = alpha
+        let e = enc
+        e.setRenderPipelineState(gpu.image[gs.blend]!)
+        e.setStencilReferenceValue(0x80)
+        e.setDepthStencilState(gpu.inClip)
+        e.setFragmentBytes(&a, length: 4, index: 0)
+        e.setFragmentTexture(tex, index: 0)
+        e.setFragmentSamplerState(gpu.nearest, index: 0)
+        e.setVertexBuffer(buf, offset: off, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        drawCalls += 1
+    }
 
     /// Paints everything any of the triangles (device pixels) covers, in one color: overlaps count once. For lines made
     /// of pieces (segments and round dabs) when look paint is made into pictures. `make` hands over the triangles in

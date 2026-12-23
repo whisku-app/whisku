@@ -74,6 +74,12 @@ final class CatCanvasView: NSView {
 
     override var wantsUpdateLayer: Bool { gpuCanvas != nil }
 
+    /// Moved to a screen with another scale (Retina ↔ 1×): drawn again at the new size.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if gpuCanvas != nil { needsDisplay = true }
+    }
+
     /// A Metal layer isn't drawn by AppKit's display pass, so with the GPU, marking the view for drawing draws it on the
     /// next turn of the run loop (once, however often it was marked).
     override var needsDisplay: Bool {
@@ -94,13 +100,18 @@ final class CatCanvasView: NSView {
     override func updateLayer() { drawWithGPU() }
 
     private func drawWithGPU() {
-        guard let canvas = gpuCanvas, let layer = layer as? CAMetalLayer else { return }
-        let scale = window?.backingScaleFactor ?? 2
+        guard let canvas = gpuCanvas, let layer = layer as? CAMetalLayer, let window else { return }
+        // Not on screen (hidden in full screen, on another Space, covered): nothing to draw, and asking for a drawable
+        // could wait up to a second. The next frame after it shows again draws as usual.
+        guard window.isVisible, window.occlusionState.contains(.visible) else { return }
+        let scale = window.backingScaleFactor
         let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
         guard size.width >= 1, size.height >= 1 else { return }
         if layer.drawableSize != size { layer.drawableSize = size }
         if layer.contentsScale != scale { layer.contentsScale = scale }
-        canvas.inFlight.wait()   // at most 3 frames on their way, so the per-frame memory can be reused
+        // At most 3 frames on their way, so the per-frame memory can be reused. If the GPU is that far behind, this
+        // frame is skipped rather than holding up the main thread; the next tick asks again.
+        guard canvas.inFlight.wait(timeout: .now()) == .success else { return }
         guard let drawable = layer.nextDrawable(), let cb = canvas.gpu.queue.makeCommandBuffer() else {
             canvas.inFlight.signal(); return
         }

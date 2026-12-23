@@ -357,6 +357,28 @@ enum CatRenderer {
             if let glow = keyGlow[cap.key] { areas.append(deviceArea(of: cap, glow: glow, toDevice: grid.toDevice)) }
         }
         areas = disjoint(areas)
+        if ctx.cgContext == nil {
+            // The GPU: the saved keyboard (kept as a texture) without the lit areas, then the keys there drawn as usual,
+            // straight onto the frame. No new picture per frame, so typing costs little.
+            paste(saved.image, at: saved.deviceRect, in: ctx, toDevice: grid.toDevice) { device in
+                if !areas.isEmpty {
+                    device.addRect(saved.deviceRect)
+                    for area in areas { device.addRect(area) }
+                    device.clip(using: .evenOdd)
+                }
+            }
+            if !areas.isEmpty {
+                ctx.saveGState()
+                ctx.concatenate(grid.toDevice.inverted())   // the areas are device pixels
+                ctx.clip(to: areas)
+                ctx.concatenate(grid.toDevice)
+                drawKeyboardLive(in: ctx, keyGlow: keyGlow, theme: theme, eyeTheme: eyeTheme, showLegends: showLegends,
+                                 onlyNear: areas, toDevice: grid.toDevice, halos: false, body: true)
+                ctx.restoreGState()
+            }
+            if !keyGlow.isEmpty { drawKeyHalos(in: ctx, keyGlow: keyGlow, color: glowColor(eyeTheme)) }
+            return
+        }
         // The lit keys, drawn as usual on a picture exactly like the saved one (same pixels, same size): a clip, or a
         // picture's own border, changes how edges near it are smoothed. Keys that can't reach the areas are skipped.
         let litKeys = areas.isEmpty ? nil : litKeysPicture(over: saved) { picture in
