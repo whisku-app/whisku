@@ -69,6 +69,7 @@ enum GPUCompare {
         if let path = arg("--look"), let look = LookCheck.read(path: path).look { CatRenderer.activeLook = LookPaint(look) }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        CatCanvasView.recordFrames = true
         let window = OverlayWindow(positionKey: "Whisku.GPUBenchPos", defaultShiftX: -840)
         let view = window.catView
         let script = RenderBenchmark.Script()
@@ -93,6 +94,7 @@ enum GPUCompare {
                     server0 = RenderBenchmark.Presenter.windowServerCPUSeconds()
                     cpu0 = RenderBenchmark.Presenter.processCPUSeconds()
                     ticks = 0; shown0 = view.gpuFramesShown; start = now
+                    view.clearFrameRecord()
                 } else if measuring && elapsed >= seconds {
                     let cpu = RenderBenchmark.Presenter.processCPUSeconds() - cpu0
                     var text = String(format: "%@, %@ at %.0f fps: process %.1f%% of one core (%.3f ms a tick)",
@@ -100,7 +102,19 @@ enum GPUCompare {
                     if let a = server0, let b = RenderBenchmark.Presenter.windowServerCPUSeconds() {
                         text += String(format: "; window server %.1f%%", (b - a) / elapsed * 100)
                     }
-                    if gpu { text += String(format: "; frames shown %.0f a second", Double(view.gpuFramesShown - shown0) / elapsed) }
+                    if gpu {
+                        text += String(format: "; frames shown %.1f a second", Double(view.gpuFramesShown - shown0) / elapsed)
+                        let t = view.shownTimes
+                        if t.count > 2 {
+                            let gaps = zip(t.dropFirst(), t).map { ($0 - $1) * 1000 }.sorted()
+                            let missed = gaps.filter { $0 > 1.5 * 1000 / fps }.count
+                            text += String(format: "; gap between frames median %.1f ms, p99 %.1f ms, missed %.1f%%",
+                                           gaps[gaps.count / 2], gaps[min(gaps.count - 1, Int(Double(gaps.count) * 0.99))],
+                                           Double(missed) / Double(gaps.count) * 100)
+                        }
+                        let g = view.gpuMs.sorted()
+                        if !g.isEmpty { text += String(format: "; GPU median %.3f ms, p95 %.3f ms", g[g.count / 2], g[Int(Double(g.count) * 0.95)]) }
+                    }
                     print(text)
                     exit(0)
                 }

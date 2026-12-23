@@ -53,8 +53,12 @@ final class CatCanvasView: NSView {
     /// Whisku.GPU -bool true`, read when the view is made), and only where Metal works.
     static var prefersGPU: Bool { GPUCanvas.preferred }
     private(set) lazy var gpuCanvas: GPUCanvas? = CatCanvasView.prefersGPU ? GPUCanvas() : nil
-    /// Frames the GPU has put on screen (for the bench).
+    /// Frames the GPU has put on screen, when each reached it, and the GPU's time per frame (for the bench).
     private(set) var gpuFramesShown = 0
+    static var recordFrames = false
+    private(set) var shownTimes: [CFTimeInterval] = []
+    private(set) var gpuMs: [Double] = []
+    func clearFrameRecord() { shownTimes = []; gpuMs = [] }
 
     override func makeBackingLayer() -> CALayer {
         guard let canvas = gpuCanvas else { return super.makeBackingLayer() }
@@ -100,9 +104,14 @@ final class CatCanvasView: NSView {
         guard let drawable = layer.nextDrawable(), let cb = canvas.gpu.queue.makeCommandBuffer() else {
             canvas.inFlight.signal(); return
         }
-        cb.addCompletedHandler { _ in canvas.inFlight.signal() }
+        let record = CatCanvasView.recordFrames
+        cb.addCompletedHandler { [weak self] b in
+            canvas.inFlight.signal()
+            if record { let ms = (b.gpuEndTime - b.gpuStartTime) * 1000; DispatchQueue.main.async { self?.gpuMs.append(ms) } }
+        }
         drawable.addPresentedHandler { [weak self] d in
-            if d.presentedTime > 0 { DispatchQueue.main.async { self?.gpuFramesShown += 1 } }
+            let t = d.presentedTime
+            if t > 0 { DispatchQueue.main.async { self?.gpuFramesShown += 1; if record { self?.shownTimes.append(t) } } }
         }
         canvas.begin(into: drawable.texture, scale: scale, commandBuffer: cb)
         drawContents(in: canvas, showPermissionPill: !isRemote && InputEngine.shared.status == .needsPermission)
