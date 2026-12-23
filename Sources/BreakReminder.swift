@@ -345,7 +345,7 @@ final class BreakReminderCenter {
         return CGRect(x: CatPhysics.seatAnchor.x - w / 2, y: ClaudeAlertCenter.newestBubbleY, width: w, height: 21)
     }
 
-    func draw(in ctx: CGContext) {
+    func draw(in ctx: Canvas) {
         let now = Self.clock()
         if let bubble = currentBubble {
             drawReminder(bubble, in: ctx, now: now)
@@ -364,7 +364,7 @@ final class BreakReminderCenter {
     private static let otherFill = NSColor(calibratedWhite: 1, alpha: 0.16)
     private static let otherInk = NSColor(calibratedWhite: 0.95, alpha: 1)
 
-    private func drawReminder(_ bubble: Bubble, in ctx: CGContext, now: Double) {
+    private func drawReminder(_ bubble: Bubble, in ctx: Canvas, now: Double) {
         let l = layout(bubble)
         let r = l.rect
         let age = now - bubble.shownAt
@@ -399,7 +399,7 @@ final class BreakReminderCenter {
         ctx.restoreGState()
     }
 
-    private func drawPill(_ r: CGRect, text: String, alpha: CGFloat, pop: CGFloat, in ctx: CGContext) {
+    private func drawPill(_ r: CGRect, text: String, alpha: CGFloat, pop: CGFloat, in ctx: Canvas) {
         ctx.saveGState()
         ctx.setAlpha(alpha)
         ctx.translateBy(x: r.midX, y: r.midY)

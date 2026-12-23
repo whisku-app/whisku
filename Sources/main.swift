@@ -8,6 +8,7 @@ UserDefaults.standard.register(defaults: ["NSMenuEnableActionImages": false])
 // `Whisku --bench-render` and `--bench-present`: speed measurements with fixed settings that are never saved
 // (see RenderBenchmark.swift). They run before anything else reads the settings.
 if CommandLine.arguments.contains("--bench-render") { RenderBenchmark.runDrawing() }
+if CommandLine.arguments.contains("--gpu-compare") { GPUCompare.run() }
 if CommandLine.arguments.contains("--bench-present") { RenderBenchmark.runSending() }
 if CommandLine.arguments.contains("--frame-pace-selftest") { FrameScheduler.runSelfTest() }
 if CommandLine.arguments.contains("--placement-selftest") { ScreenPlacement.runSelfTest() }

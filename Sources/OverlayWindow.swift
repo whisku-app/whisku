@@ -36,7 +36,7 @@ final class CatCanvasView: NSView {
     }
 
     /// Everything the window shows. `--bench-render` draws through here too.
-    func drawContents(in ctx: CGContext, showPermissionPill showPill: Bool) {
+    func drawContents(in ctx: Canvas, showPermissionPill showPill: Bool) {
         ctx.clear(bounds)
 
         let scaleX = bounds.width / CatPhysics.canvasSize.width
@@ -62,7 +62,7 @@ final class CatCanvasView: NSView {
     private static let nameLabelInk = NSColor.white
     private static let dimmedNameLabelInk = NSColor.white.withAlphaComponent(0.7)
 
-    private func drawNameLabel(_ label: String, in ctx: CGContext) {
+    private func drawNameLabel(_ label: String, in ctx: Canvas) {
         let text = CatRenderer.TextLine.cached(label, font: Self.nameLabelFont,
                                                color: nameLabelDimmed ? Self.dimmedNameLabelInk : Self.nameLabelInk)
         let size = text.size

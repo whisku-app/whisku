@@ -139,6 +139,9 @@ SWIFT_SOURCES=(
     "$ROOT/Sources/LookPaint.swift"
     "$ROOT/Sources/LookPreview.swift"
     "$ROOT/Sources/LookLibrary.swift"
+    "$ROOT/Sources/Canvas.swift"
+    "$ROOT/Sources/GPUCanvas.swift"
+    "$ROOT/Sources/GPUCompare.swift"
     "$ROOT/Sources/main.swift"
 )
 
@@ -149,6 +152,7 @@ COMMON_FLAGS=(
     -framework SwiftUI
     -framework CoreGraphics
     -framework QuartzCore
+    -framework Metal
     -framework IOKit
     -framework CoreAudio
     -framework CryptoKit

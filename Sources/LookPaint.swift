@@ -221,7 +221,7 @@ final class LookPaint {
     // MARK: Drawing
 
     /// Belly, back or an ear: the prepared paths under one transform (rest cat units → canvas).
-    func drawRigid(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform) {
+    func drawRigid(_ part: LookPart, in ctx: Canvas, transform: CGAffineTransform) {
         guard let list = pieces[part] else { return }
         ctx.saveGState()
         ctx.concatenate(transform)
@@ -229,7 +229,7 @@ final class LookPaint {
         ctx.restoreGState()
     }
 
-    private func paint(_ piece: Piece, path: CGPath, in ctx: CGContext) {
+    private func paint(_ piece: Piece, path: CGPath, in ctx: Canvas) {
         ctx.addPath(path)
         if piece.isStroke {
             ctx.setStrokeColor(piece.color)
@@ -246,7 +246,7 @@ final class LookPaint {
     /// The belly under one transform, like drawRigid, with every point first moved sideways by `shift` times its
     /// `weight(y)` (rest units), so its lines keep drawRigid's widths. Edges are cut where the weight changes along them,
     /// so a long edge bends with the move (see turnCut); the cut points and their weights are worked out once.
-    func drawShifted(_ part: LookPart, in ctx: CGContext, transform: CGAffineTransform, shift: CGFloat,
+    func drawShifted(_ part: LookPart, in ctx: Canvas, transform: CGAffineTransform, shift: CGFloat,
                      weight: (CGFloat) -> CGFloat) {
         guard let list = pieces[part] else { return }
         if turned[part] == nil { turned[part] = LookPaint.turnCut(list, weight: weight) }
@@ -297,19 +297,19 @@ final class LookPaint {
     }
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.
-    func drawBending(_ part: LookPart, in ctx: CGContext, grid: LimbGrid) {
+    func drawBending(_ part: LookPart, in ctx: Canvas, grid: LimbGrid) {
         drawMapped(part, in: ctx) { grid.map($0) }
     }
 
     /// The belly's paint on the tucked hind paws (the caller has moved to body-local space and clipped to the paws).
-    func drawPawPaint(in ctx: CGContext) {
+    func drawPawPaint(in ctx: Canvas) {
         for piece in pawPieces { if let path = piece.path { paint(piece, path: path, in: ctx) } }
     }
 
     /// The head paint on the head ball, turned as the head is this frame (yaw and pitch as for the eyes), tilted and
     /// moved to the head center. Paint turned behind the ball is cut off along its edge.
     /// `cover`: the head's cover (headCover) if the caller has built it this frame already.
-    func drawHead(in ctx: CGContext, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat, cover: CGPath? = nil) {
+    func drawHead(in ctx: Canvas, center: CGPoint, yaw: CGFloat, pitch: CGFloat, tilt: CGFloat, cover: CGPath? = nil) {
         guard let list = pieces[.head] else { return }
         let view = HeadBall.View(yaw: yaw, pitch: pitch)
         let c = cos(tilt), s = sin(tilt)
@@ -378,7 +378,7 @@ final class LookPaint {
     }
 
     /// A leg or the tail: every grid point moved by `map` (canvas points), this frame.
-    func drawMapped(_ part: LookPart, in ctx: CGContext, map: (CGPoint) -> CGPoint) {
+    func drawMapped(_ part: LookPart, in ctx: Canvas, map: (CGPoint) -> CGPoint) {
         guard let list = pieces[part] else { return }
         for piece in list {
             if piece.whole { ctx.setFillColor(piece.color); ctx.fill(ctx.boundingBoxOfClipPath); continue }   // inside the caller's clip

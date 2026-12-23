@@ -38,12 +38,15 @@ for name,source in [('LegacyRenderer',subprocess.check_output(['git','-C',str(ro
          '    private static func clipToLimb(_ ctx: CGContext, outline: CGPath, paw: CGRect) {}\n')
   source=source[:at]+stubs+legs+source[end:]
   source=source.replace('y: seatY - 30)','y: seatY - 33.5)')
+ # The drawing functions take a Canvas (Core Graphics or the GPU) since the GPU renderer; the legacy copy too, so
+ # the current code put into it above fits. A CGContext is a Canvas, so the legacy drawing is unchanged.
+ if name=='LegacyRenderer':source=re.sub(r'\b(in|_) ctx: CGContext\b',r'\1 ctx: Canvas',source).replace('NSGraphicsContext(cgContext: ctx,','NSGraphicsContext(cgContext: ctx.cgContext!,')
  (out/(name+'.swift')).write_text(source)
 # The legacy renderer's own coat artwork (today the Shorthair and Orange & white are looks).
 (out/'CoatPatterns.swift').write_text(subprocess.check_output(['git','-C',str(root),'show','be51bdcd8fd43fb5ac07ab330a5ac98241fad3ef:Sources/CoatPatterns.swift'],text=True))
 PY
 swiftc -module-cache-path "$CHECK_DIR/cache" \
- "$ROOT/Sources/Localization.swift" "$ROOT/Sources/Strings.swift" "$ROOT/Sources/KeyMap.swift" "$ROOT/Sources/InputEngine.swift" "$CHECK_DIR/CoatPatterns.swift" "$ROOT/Sources/LookFile.swift" "$ROOT/Sources/BuiltinLooks.swift" "$ROOT/Sources/LookPaint.swift" \
+ "$ROOT/Sources/Localization.swift" "$ROOT/Sources/Strings.swift" "$ROOT/Sources/KeyMap.swift" "$ROOT/Sources/InputEngine.swift" "$CHECK_DIR/CoatPatterns.swift" "$ROOT/Sources/LookFile.swift" "$ROOT/Sources/BuiltinLooks.swift" "$ROOT/Sources/LookPaint.swift" "$ROOT/Sources/Canvas.swift" \
  "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/LegacyRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
  "$ROOT/tests/skins/main.swift" -o "$CHECK_DIR/check" \
  -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework ApplicationServices

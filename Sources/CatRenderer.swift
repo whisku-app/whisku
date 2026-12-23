@@ -26,7 +26,7 @@ enum CatRenderer {
     /// A look's outline: a line round the head and body, the ears, the tail and the tucked hind paws (the legs have
     /// their own lines), as wide as the Siamese's line round its body, which the outline replaces on a Siamese.
     private static let edgeWidth: CGFloat = 1.5
-    private static func strokeEdge(_ color: NSColor, _ path: CGPath, in ctx: CGContext) {
+    private static func strokeEdge(_ color: NSColor, _ path: CGPath, in ctx: Canvas) {
         ctx.saveGState()
         ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(edgeWidth)
         ctx.addPath(path); ctx.strokePath()
@@ -136,7 +136,7 @@ enum CatRenderer {
     }
 
     /// Main 60fps draw routine in flipped 360x320 logical coordinate space.
-    static func draw(in ctx: CGContext, physics: CatPhysics, showPermissionPill: Bool) {
+    static func draw(in ctx: Canvas, physics: CatPhysics, showPermissionPill: Bool) {
         ctx.saveGState()
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
@@ -237,7 +237,7 @@ enum CatRenderer {
 
     // MARK: - Mini White Mouse
 
-    private static func drawMouse(in ctx: CGContext, physics: CatPhysics, theme: KeyboardTheme) {
+    private static func drawMouse(in ctx: Canvas, physics: CatPhysics, theme: KeyboardTheme) {
         let center = CGPoint(
             x: CatPhysics.mouseBaseCenter.x + physics.mouseOffset.point.x,
             y: CatPhysics.mouseBaseCenter.y + physics.mouseOffset.point.y
@@ -337,7 +337,7 @@ enum CatRenderer {
     // MARK: - Mini Angled 65% Mechanical Keyboard (facing the cat!)
 
     private static func drawKeyboard(
-        in ctx: CGContext,
+        in ctx: Canvas,
         physics: CatPhysics,
         theme: KeyboardTheme,
         eyeTheme: EyeColorTheme,
@@ -439,15 +439,16 @@ enum CatRenderer {
         let bitsPerComponent: Int
 
         /// Nil when the drawing is rotated or skewed (then nothing is saved).
-        init?(of ctx: CGContext) {
+        init?(of ctx: Canvas) {
             toDevice = ctx.userSpaceToDeviceSpaceTransform
             guard toDevice.b == 0, toDevice.c == 0, toDevice.a != 0, toDevice.d != 0 else { return nil }
-            // Drawn into a window (no color space here), pictures are sRGB; into a bitmap, exactly its format.
-            let isBitmap = ctx.colorSpace != nil && ctx.bitmapInfo.rawValue != 0
-            space = ctx.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-            bitmapInfo = isBitmap ? ctx.bitmapInfo.rawValue
+            // Drawn into a window or the GPU (no color space here), pictures are sRGB; into a bitmap, exactly its format.
+            let cg = ctx.cgContext
+            let isBitmap = cg?.colorSpace != nil && (cg?.bitmapInfo.rawValue ?? 0) != 0
+            space = cg?.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+            bitmapInfo = isBitmap ? cg!.bitmapInfo.rawValue
                                   : CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            bitsPerComponent = isBitmap ? ctx.bitsPerComponent : 8
+            bitsPerComponent = isBitmap ? cg!.bitsPerComponent : 8
         }
     }
 
@@ -536,8 +537,8 @@ enum CatRenderer {
     }
 
     /// Pastes a picture pixel for pixel at `deviceRect`; `clip` may limit it (in device pixels).
-    private static func paste(_ image: CGImage, at deviceRect: CGRect, in ctx: CGContext, toDevice: CGAffineTransform,
-                              clip: (CGContext) -> Void) {
+    private static func paste(_ image: CGImage, at deviceRect: CGRect, in ctx: Canvas, toDevice: CGAffineTransform,
+                              clip: (Canvas) -> Void) {
         ctx.saveGState()
         ctx.concatenate(toDevice.inverted())   // device pixels
         clip(ctx)
@@ -591,7 +592,11 @@ enum CatRenderer {
         }
 
         /// Draws the line with its top-left corner at `origin`, in a context whose y axis points down.
-        func draw(at origin: CGPoint, in ctx: CGContext) {
+        func draw(at origin: CGPoint, in canvas: Canvas) {
+            guard let ctx = canvas.cgContext else {
+                canvas.drawPicture(of: self, size: size, at: origin) { self.draw(at: .zero, in: $0) }
+                return
+            }
             if hasColorGlyphs {
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
@@ -625,7 +630,7 @@ enum CatRenderer {
     /// Draws the whole keyboard, with `keyGlow` lighting (and pressing down) keys. With `onlyNear` (device pixels,
     /// clipped by the caller), keys that can't reach those areas are left out.
     private static func drawKeyboardLive(
-        in ctx: CGContext,
+        in ctx: Canvas,
         keyGlow: [PhysicalKey: CGFloat],
         theme: KeyboardTheme,
         eyeTheme: EyeColorTheme,
@@ -764,7 +769,7 @@ enum CatRenderer {
     }
 
     /// Signature soft chartreuse backlit glow halos on active keys!
-    private static func drawKeyHalos(in ctx: CGContext, keyGlow: [PhysicalKey: CGFloat], color glowBaseColor: NSColor) {
+    private static func drawKeyHalos(in ctx: Canvas, keyGlow: [PhysicalKey: CGFloat], color glowBaseColor: NSColor) {
         for (key, glow) in keyGlow where glow > 0.05 {
             let center = KeyboardLayout.canvasPoint(for: key)
             drawRadialGlow(
@@ -818,7 +823,7 @@ enum CatRenderer {
         return (c.root, p01, p012, lerp(p012, p123))
     }
 
-    private static func drawTail(in ctx: CGContext, seatX: CGFloat, seatY: CGFloat, physics: CatPhysics, coat: CatCoatTheme) {
+    private static func drawTail(in ctx: Canvas, seatX: CGFloat, seatY: CGFloat, physics: CatPhysics, coat: CatCoatTheme) {
         // Grumpy: the tail slides back behind the body (out of sight at tuck 1).
         let shown = 1 - physics.tailTuck * 0.97
         guard shown > 0.05 else { return }
@@ -875,7 +880,7 @@ enum CatRenderer {
     // MARK: - Unified C1-Continuous Cat Silhouette (Crown -> Cheeks -> Plush Neck -> Pear Hips)
 
     private static func drawUnifiedSilhouette(
-        in ctx: CGContext,
+        in ctx: Canvas,
         seatX: CGFloat,
         seatY: CGFloat,
         headCenter: CGPoint,
@@ -1088,7 +1093,7 @@ enum CatRenderer {
     /// A look's belly and head paint (the caller has clipped to the silhouette). The belly moves with the body, its chest
     /// turns a little with the head (chestTurn), and it goes round the head; the head paint lies on the head ball (HeadBall), which turns with the head like the eyes,
     /// and tilts with it.
-    private static func drawLookBody(_ look: LookPaint, in ctx: CGContext, seatX: CGFloat, seatY: CGFloat,
+    private static func drawLookBody(_ look: LookPaint, in ctx: Canvas, seatX: CGFloat, seatY: CGFloat,
                                      head: CGPoint, physics: CatPhysics) {
         let yaw = physics.headYaw.value * 0.50, pitch = physics.headPitch.value * 0.36, tilt = physics.headTilt.value
         // Where head paint shows, built once this frame: belly paint goes round it, and a whole-head fill is cut to it.
@@ -1116,7 +1121,7 @@ enum CatRenderer {
 
     /// A clip for paint on a leg: the leg and its paw together. The paw ellipse is added turning the same way as the
     /// leg's outline, so the two add up instead of cancelling where they overlap.
-    private static func clipToLimb(_ ctx: CGContext, outline: CGPath, paw: CGRect) {
+    private static func clipToLimb(_ ctx: Canvas, outline: CGPath, paw: CGRect) {
         var area: CGFloat = 0, first: CGPoint?, last: CGPoint?
         outline.applyWithBlock { element in
             let e = element.pointee
@@ -1148,7 +1153,7 @@ enum CatRenderer {
 
     // MARK: - 3rd Key Hind Foot Easter Egg
 
-    private static func drawHindFoot(in ctx: CGContext, seatX: CGFloat, seatY: CGFloat, physics: CatPhysics, coat: CatCoatTheme) {
+    private static func drawHindFoot(in ctx: Canvas, seatX: CGFloat, seatY: CGFloat, physics: CatPhysics, coat: CatCoatTheme) {
         let hip = CGPoint(x: seatX + 26, y: seatY + 2)
         let target = physics.hindFoot.point
         let mid = CGPoint(
@@ -1196,7 +1201,7 @@ enum CatRenderer {
     // MARK: - 2.5D Ears Layer (drawn behind unified silhouette so Siamese seal-point ears emerge organically!)
 
     private static func drawEarsLayer(
-        in ctx: CGContext,
+        in ctx: Canvas,
         center: CGPoint,
         physics: CatPhysics,
         coat: CatCoatTheme
@@ -1220,7 +1225,7 @@ enum CatRenderer {
     // MARK: - 2.5D Head Features (Luminous Eyes & Whiskers)
 
     private static func drawHeadFeatures(
-        in ctx: CGContext,
+        in ctx: Canvas,
         center: CGPoint,
         physics: CatPhysics,
         eyeTheme: EyeColorTheme,
@@ -1258,7 +1263,7 @@ enum CatRenderer {
 
     /// A small nose on the face below the eyes, and an "ω" mouth under it (hidden while yawning; it fades out as the
     /// cat gets grumpy, `anger` 0–1). Head-local.
-    private static func drawLookNoseAndMouth(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat, yawning: Bool, anger: CGFloat) {
+    private static func drawLookNoseAndMouth(in ctx: Canvas, yawRad: CGFloat, pitchRad: CGFloat, yawning: Bool, anger: CGFloat) {
         func at(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> CGPoint { projectHead3D(x: x, y: y, z: z, yawRad: yawRad, pitchRad: pitchRad).pt }
         ctx.saveGState()
         if let nose = lookColor(.nose) {
@@ -1305,7 +1310,7 @@ enum CatRenderer {
     }
 
     private static func drawEar3D(
-        in ctx: CGContext,
+        in ctx: Canvas,
         isLeft: Bool,
         yawRad: CGFloat,
         pitchRad: CGFloat,
@@ -1354,7 +1359,7 @@ enum CatRenderer {
     }
 
     private static func drawEye3D(
-        in ctx: CGContext,
+        in ctx: Canvas,
         isLeft: Bool,
         yawRad: CGFloat,
         pitchRad: CGFloat,
@@ -1525,7 +1530,7 @@ enum CatRenderer {
     }
 
     private static func drawWhiskers3D(
-        in ctx: CGContext,
+        in ctx: Canvas,
         yawRad: CGFloat,
         pitchRad: CGFloat,
         physics: CatPhysics,
@@ -1562,7 +1567,7 @@ enum CatRenderer {
     // MARK: - Front Paws (Idle Sitting & Dynamic Reaching with Signature Outlines / Siamese Socks)
 
     private static func drawFrontPaws(
-        in ctx: CGContext,
+        in ctx: Canvas,
         seatX: CGFloat,
         seatY: CGFloat,
         breath: CGFloat,
@@ -1712,7 +1717,7 @@ enum CatRenderer {
         return (m, CGPoint(x: m.x + nx * len, y: m.y + ny * len))
     }
     /// A sitting leg's line from p0 to p2 (control p1), its first `trim` units left out: the rest is the same curve.
-    private static func addTrimmedQuad(_ ctx: CGContext, _ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, trim: CGFloat) {
+    private static func addTrimmedQuad(_ ctx: Canvas, _ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, trim: CGFloat) {
         var t0: CGFloat = 0, len: CGFloat = 0, prev = p0
         for i in 1...128 {
             let t = CGFloat(i) / 128, q = quadPoint(p0, p1, p2, t: t)
@@ -1769,7 +1774,7 @@ enum CatRenderer {
         if coat == .siamese { return lookColor(.fur).map { blendColor($0, siameseMocha, t: 0.2) } ?? siameseLatte }
         return bodyColor(coat)
     }
-    private static func drawArmGradient(_ gradient: CGGradient?, in ctx: CGContext, from: CGPoint, to: CGPoint) {
+    private static func drawArmGradient(_ gradient: CGGradient?, in ctx: Canvas, from: CGPoint, to: CGPoint) {
         guard let gradient else { return }
         ctx.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     }
@@ -1783,7 +1788,7 @@ enum CatRenderer {
         }
     }
     /// An arm's colors (the caller has clipped to the arm), fading from `from` to `to`.
-    private static func fillArm(in ctx: CGContext, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint) {
+    private static func fillArm(in ctx: Canvas, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint) {
         // A plain cat (not the Siamese, opaque fur, no paint on its belly): the chest layer is the fur over the same fur,
         // so a plain fill draws the same picture without a gradient.
         let chest = chestColor(coat)
@@ -1800,7 +1805,7 @@ enum CatRenderer {
     /// transparency layer, then faded in from the chest together (destination-in) and laid on, so the paint fades in
     /// like the arm: the chest fade; the Siamese its mocha fade, over its latte chest drawn first. `box`: the arm and its
     /// paw (the layer is only that big); `clip` clips to the arm. End it with endArmLayer.
-    private static func beginArmLayer(in ctx: CGContext, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint,
+    private static func beginArmLayer(in ctx: Canvas, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint,
                                       box: CGRect, clip: () -> Void) {
         if coat == .siamese {
             ctx.saveGState(); clip()
@@ -1812,7 +1817,7 @@ enum CatRenderer {
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
     }
     private static let armMaskColor = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
-    private static func endArmLayer(in ctx: CGContext, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint) {
+    private static func endArmLayer(in ctx: Canvas, coat: CatCoatTheme, fades: ArmFades, from: CGPoint, to: CGPoint) {
         let mask: CGGradient?
         if coat == .siamese {
             mask = armGradient(ArmGradientKey(space: -3, components: [], start: fades.siamese.start, end: fades.siamese.end, soft: false)) {
@@ -1833,7 +1838,7 @@ enum CatRenderer {
     }
 
     /// Signature tucked sitting front legs (black with mint lines OR Siamese cream-to-chocolate socks!)
-    private static func drawIdleFrontLeg(in ctx: CGContext, top: CGPoint, bottom: CGPoint, isLeft: Bool, coat: CatCoatTheme) {
+    private static func drawIdleFrontLeg(in ctx: Canvas, top: CGPoint, bottom: CGPoint, isLeft: Bool, coat: CatCoatTheme) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
         // The leg's own colors and a look's paint lie between its two lines (drawn last), running on down into the paw.
         let edges = idleLegEdges(top: top, bottom: bottom, sign: sign), inner = edges.inner, outer = edges.outer
@@ -1911,7 +1916,7 @@ enum CatRenderer {
     /// Smooth tapered limb + plump rounded paw (matte black OR Siamese cream-to-espresso chocolate socks!)
     /// `frontArm`: a front arm (fillArm's two layers, the sitting legs' lines); otherwise the hind leg, as it was.
     private static func drawLimb(
-        in ctx: CGContext,
+        in ctx: Canvas,
         start: CGPoint,
         control: CGPoint,
         end: CGPoint,
@@ -2148,7 +2153,7 @@ enum CatRenderer {
 
     /// The paw's outline, only the half toward the toes (`angle` turns local "up" to where the paw points), so no
     /// line crosses the wrist.
-    private static func strokeToeEnd(in ctx: CGContext, pawRect: CGRect, end: CGPoint, angle: CGFloat, pawR: CGFloat) {
+    private static func strokeToeEnd(in ctx: Canvas, pawRect: CGRect, end: CGPoint, angle: CGFloat, pawR: CGFloat) {
         ctx.saveGState()
         ctx.translateBy(x: end.x, y: end.y); ctx.rotate(by: angle)
         ctx.clip(to: CGRect(x: -3 * pawR, y: -3 * pawR, width: 6 * pawR, height: 3.1 * pawR))
@@ -2161,7 +2166,7 @@ enum CatRenderer {
 
     /// Each bud is drawn twice at the same spot: once behind the head silhouette and once in front.
     /// The front copy fades out as an in-ear bud turns to the far side, so it slips behind the head smoothly.
-    private static func drawEarbuds(in ctx: CGContext, physics: CatPhysics, pose: CatPhysics.EarbudPose, behindHead: Bool) {
+    private static func drawEarbuds(in ctx: Canvas, physics: CatPhysics, pose: CatPhysics.EarbudPose, behindHead: Bool) {
         for isLeft in [true, false] {
             let sign: CGFloat = isLeft ? -1 : 1
             let (ear, z) = physics.earbudAnchor3D(isLeft: isLeft)
@@ -2184,7 +2189,7 @@ enum CatRenderer {
     /// One white AirPod seen from outside, as it looks when worn: the silicone tip hidden in the ear
     /// (only a sliver peeks out toward the ear), a rounded shell flowing into the stem, the black oval
     /// mesh where shell meets stem, and a silver cap at the stem's end. Local +y runs down the stem.
-    private static func drawAirPod(in ctx: CGContext, at p: CGPoint, isLeft: Bool, rotation: CGFloat, scale: CGFloat, alpha: CGFloat) {
+    private static func drawAirPod(in ctx: Canvas, at p: CGPoint, isLeft: Bool, rotation: CGFloat, scale: CGFloat, alpha: CGFloat) {
         guard alpha > 0.01, scale > 0.01 else { return }
         let sign: CGFloat = isLeft ? -1 : 1
         let white = rgb(0xF9F9F7), shade = rgb(0xDCDEE1), edge = rgb(0x7E8187)
@@ -2246,7 +2251,7 @@ enum CatRenderer {
     private static let badgeFace = NSColor(calibratedRed: 0.975, green: 0.972, blue: 0.952, alpha: 1.0).cgColor
     private static let badgeOutline = NSColor(calibratedRed: 0.16, green: 0.16, blue: 0.18, alpha: 1.0).cgColor
 
-    private static func drawFloatingKeycaps(in ctx: CGContext, physics: CatPhysics) {
+    private static func drawFloatingKeycaps(in ctx: Canvas, physics: CatPhysics) {
         for badge in physics.floatingKeycaps {
             let progress = badge.age / badge.lifetime
             // Spring pop-in scale (starts crisp and readable immediately!)
@@ -2305,7 +2310,7 @@ enum CatRenderer {
     /// A cartoon mosquito (side view, facing right): round grey body with stripes, a big head with one
     /// white eye, a long nose, two chunky wings that flap, and three bent legs. Bold dark outlines keep it
     /// readable on any background, including a black coat.
-    static func drawMosquito(in ctx: CGContext, mosquito m: CatPhysics.Mosquito, time: CGFloat) {
+    static func drawMosquito(in ctx: Canvas, mosquito m: CatPhysics.Mosquito, time: CGFloat) {
         ctx.saveGState()
         ctx.translateBy(x: m.position.x, y: m.position.y)
         if m.facingLeft { ctx.scaleBy(x: -1, y: 1) }
@@ -2393,7 +2398,7 @@ enum CatRenderer {
     }
 
     /// The open mouth of a yawn: a rounded dark-rose opening with a pink tongue and two little fangs.
-    private static func drawYawnMouth(in ctx: CGContext, yawRad: CGFloat, pitchRad: CGFloat, open: CGFloat) {
+    private static func drawYawnMouth(in ctx: Canvas, yawRad: CGFloat, pitchRad: CGFloat, open: CGFloat) {
         let top = projectHead3D(x: 0, y: 13, z: 29, yawRad: yawRad, pitchRad: pitchRad).pt
         let foreshortenX = max(0.7, cos(yawRad))
         let w = (8 + 9 * open) * foreshortenX
@@ -2419,7 +2424,7 @@ enum CatRenderer {
     }
 
     /// A ball of rose yarn: wound strands that turn as it rolls, a loose end on the desk, a soft shadow.
-    static func drawYarnBall(in ctx: CGContext, center c: CGPoint, spin: CGFloat) {
+    static func drawYarnBall(in ctx: Canvas, center c: CGPoint, spin: CGFloat) {
         let r = CatPhysics.yarnRadius
         ctx.saveGState()
         ctx.setFillColor(NSColor(white: 0, alpha: 0.13).cgColor)
@@ -2467,7 +2472,7 @@ enum CatRenderer {
     }
 
     /// The 💢 anger mark, drawn as four small red curved strokes (no emoji font needed).
-    static func drawAngerMark(in ctx: CGContext, at center: CGPoint, size: CGFloat, alpha: CGFloat) {
+    static func drawAngerMark(in ctx: Canvas, at center: CGPoint, size: CGFloat, alpha: CGFloat) {
         ctx.saveGState()
         ctx.setStrokeColor(NSColor(calibratedRed: 0.89, green: 0.17, blue: 0.16, alpha: alpha).cgColor)
         ctx.setLineWidth(size * 0.17)
@@ -2482,30 +2487,35 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
-    private static func drawSparkles(in ctx: CGContext, physics: CatPhysics, eyeTheme: EyeColorTheme) {
+    /// A floating music note or sleep "z", its font `size` points tall.
+    private static func drawSparkleText(_ text: String, size: CGFloat, base: CGFloat, color: NSColor, at p: CGPoint, in ctx: Canvas) {
+        if let cg = ctx.cgContext {
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: color]
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
+            NSAttributedString(string: text, attributes: attrs).draw(at: p)
+            NSGraphicsContext.restoreGraphicsState()
+        } else {
+            // The GPU: one picture of the text at its base size, scaled as it grows while floating up.
+            let line = TextLine.cached(text, font: NSFont.systemFont(ofSize: base, weight: .bold), color: color)
+            ctx.saveGState()
+            ctx.translateBy(x: p.x, y: p.y)
+            ctx.scaleBy(x: size / base, y: size / base)
+            line.draw(at: .zero, in: ctx)
+            ctx.restoreGState()
+        }
+    }
+
+    private static func drawSparkles(in ctx: Canvas, physics: CatPhysics, eyeTheme: EyeColorTheme) {
         for sp in physics.sparkles {
             let p = sp.age / sp.lifetime
             let alpha = sin(min(1.0, p) * .pi)
             ctx.saveGState()
             ctx.setAlpha(alpha * 0.85)
             if let note = sp.note {
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 12 + p * 2, weight: .bold),
-                    .foregroundColor: (drawingEyes ?? eyeTheme.primaryColor)
-                ]
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-                NSAttributedString(string: note, attributes: attrs).draw(at: sp.position)
-                NSGraphicsContext.restoreGraphicsState()
+                drawSparkleText(note, size: 12 + p * 2, base: 12, color: drawingEyes ?? eyeTheme.primaryColor, at: sp.position, in: ctx)
             } else if sp.isSleepZ {
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 11 + p * 3, weight: .bold),
-                    .foregroundColor: (drawingEyes ?? eyeTheme.primaryColor)
-                ]
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-                NSAttributedString(string: "z", attributes: attrs).draw(at: sp.position)
-                NSGraphicsContext.restoreGraphicsState()
+                drawSparkleText("z", size: 11 + p * 3, base: 11, color: drawingEyes ?? eyeTheme.primaryColor, at: sp.position, in: ctx)
             } else {
                 // Tiny glowing chartreuse 4-point star
                 let r: CGFloat = 3.5 + p * 1.5
@@ -2530,7 +2540,7 @@ enum CatRenderer {
     private static let pillFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
     private static let pillInk = NSColor(calibratedRed: 0.95, green: 0.97, blue: 0.90, alpha: 1.0)
 
-    private static func drawPermissionPill(in ctx: CGContext) {
+    private static func drawPermissionPill(in ctx: Canvas) {
         let r = permissionPillRect
         let path = CGPath(roundedRect: r, cornerWidth: 11, cornerHeight: 11, transform: nil)
 
@@ -2614,7 +2624,7 @@ enum CatRenderer {
         )
     }
 
-    private static func drawRadialGlow(in ctx: CGContext, center: CGPoint, radius: CGFloat, color: NSColor) {
+    private static func drawRadialGlow(in ctx: Canvas, center: CGPoint, radius: CGFloat, color: NSColor) {
         let cs = CGColorSpaceCreateDeviceRGB()
         let colors = [color.cgColor, color.withAlphaComponent(0.0).cgColor] as CFArray
         let locs: [CGFloat] = [0.0, 1.0]

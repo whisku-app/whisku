@@ -1,0 +1,817 @@
+import Foundation
+import AppKit
+import Metal
+import QuartzCore
+import simd
+
+/// Draws the cat with the GPU (Metal), taking the same calls as a Core Graphics context (Canvas).
+///
+/// How shapes are filled: each path is flattened into polygons on the CPU (in device pixels) and drawn twice. First
+/// as a fan of triangles that only counts, in the stencil buffer, how often each sample is wound round (or flips one
+/// bit, for even-odd). Then one rectangle over the path's box paints every sample the count says is inside, and sets
+/// the count back to 0. Edges are smoothed by 4× multisampling. Strokes are turned into their outline by Core Graphics
+/// and filled the same way.
+///
+/// Clips: the stencil's top bit says "inside the clip". When the clip changes, it's set everywhere and then cut by
+/// each clip path in turn (the same counting, then clearing it where the count is 0).
+///
+/// Transparency layers draw into a second picture, laid on when the layer ends.
+final class GPUCanvas: Canvas {
+    // MARK: Shared GPU objects
+
+    final class GPU {
+        static let shared: GPU? = GPU()
+
+        let device: MTLDevice
+        let queue: MTLCommandQueue
+        let samples: Int
+        let library: MTLLibrary
+        let stencilOnly: MTLRenderPipelineState
+        let color: [Blend: MTLRenderPipelineState]
+        let linear: [Blend: MTLRenderPipelineState]
+        let radial: [Blend: MTLRenderPipelineState]
+        let image: [Blend: MTLRenderPipelineState]
+        let windNonZero: MTLDepthStencilState, windEvenOdd: MTLDepthStencilState
+        let cover: MTLDepthStencilState, inClip: MTLDepthStencilState
+        let clipSetAll: MTLDepthStencilState, clipCut: MTLDepthStencilState, clearCount: MTLDepthStencilState
+        let nearest: MTLSamplerState, smooth: MTLSamplerState
+
+        enum Blend: Hashable { case normal, destinationIn, copy }
+
+        static let source = """
+        #include <metal_stdlib>
+        using namespace metal;
+        struct VOut { float4 pos [[position]]; float2 dev; float2 uv; };
+        vertex VOut vPos(uint vid [[vertex_id]], const device float2 *v [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
+            float2 p = v[vid];
+            VOut o; o.pos = float4(p.x / size.x * 2 - 1, 1 - p.y / size.y * 2, 0, 1); o.dev = p; o.uv = 0; return o;
+        }
+        vertex VOut vPosUV(uint vid [[vertex_id]], const device float4 *v [[buffer(0)]], constant float2 &size [[buffer(1)]]) {
+            float4 q = v[vid];
+            VOut o; o.pos = float4(q.x / size.x * 2 - 1, 1 - q.y / size.y * 2, 0, 1); o.dev = q.xy; o.uv = q.zw; return o;
+        }
+        fragment float4 fColor(constant float4 &c [[buffer(0)]]) { return c; }
+        struct Grad { float4 inv0; float4 inv1; float4 a; float4 b; };   // inv: device → user (a b tx / c d ty);
+        // linear: a.xy start, a.zw end; radial: a.xy center, a.z r0, a.w r1. b: x before, y after, z alpha
+        fragment float4 fLinear(VOut in [[stage_in]], constant Grad &g [[buffer(0)]], texture2d<float> lut [[texture(0)]]) {
+            float2 u = float2(dot(g.inv0.xyz, float3(in.dev, 1)), dot(g.inv1.xyz, float3(in.dev, 1)));
+            float2 d = g.a.zw - g.a.xy;
+            float t = dot(u - g.a.xy, d) / max(dot(d, d), 1e-12);
+            if ((t < 0 && g.b.x == 0) || (t > 1 && g.b.y == 0)) discard_fragment();
+            constexpr sampler s(filter::linear, address::clamp_to_edge);
+            return lut.sample(s, float2((clamp(t, 0.0, 1.0) * 255 + 0.5) / 256, 0.5)) * g.b.z;
+        }
+        fragment float4 fRadial(VOut in [[stage_in]], constant Grad &g [[buffer(0)]], texture2d<float> lut [[texture(0)]]) {
+            float2 u = float2(dot(g.inv0.xyz, float3(in.dev, 1)), dot(g.inv1.xyz, float3(in.dev, 1)));
+            float t = (length(u - g.a.xy) - g.a.z) / max(g.a.w - g.a.z, 1e-6);
+            if ((t < 0 && g.b.x == 0) || (t > 1 && g.b.y == 0)) discard_fragment();
+            constexpr sampler s(filter::linear, address::clamp_to_edge);
+            return lut.sample(s, float2((clamp(t, 0.0, 1.0) * 255 + 0.5) / 256, 0.5)) * g.b.z;
+        }
+        fragment float4 fImage(VOut in [[stage_in]], constant float &alpha [[buffer(0)]], texture2d<float> t [[texture(0)]],
+                               sampler s [[sampler(0)]]) {
+            return t.sample(s, in.uv) * alpha;
+        }
+        """
+
+        init?() {
+            guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+                  let library = try? device.makeLibrary(source: GPU.source, options: nil) else { return nil }
+            self.device = device; self.queue = queue; self.library = library
+            let sampleCount = device.supportsTextureSampleCount(4) ? 4 : 1
+            samples = sampleCount
+            func pipe(_ v: String, _ f: String, blend: Blend?, writes: Bool = true) -> MTLRenderPipelineState? {
+                let d = MTLRenderPipelineDescriptor()
+                d.vertexFunction = library.makeFunction(name: v)
+                d.fragmentFunction = library.makeFunction(name: f)
+                d.rasterSampleCount = sampleCount
+                d.stencilAttachmentPixelFormat = .stencil8
+                let a = d.colorAttachments[0]!
+                a.pixelFormat = .bgra8Unorm
+                a.writeMask = writes ? .all : []
+                if let blend {
+                    a.isBlendingEnabled = true
+                    switch blend {
+                    case .normal:
+                        a.sourceRGBBlendFactor = .one; a.sourceAlphaBlendFactor = .one
+                        a.destinationRGBBlendFactor = .oneMinusSourceAlpha; a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                    case .destinationIn:
+                        a.sourceRGBBlendFactor = .zero; a.sourceAlphaBlendFactor = .zero
+                        a.destinationRGBBlendFactor = .sourceAlpha; a.destinationAlphaBlendFactor = .sourceAlpha
+                    case .copy:
+                        a.sourceRGBBlendFactor = .one; a.sourceAlphaBlendFactor = .one
+                        a.destinationRGBBlendFactor = .zero; a.destinationAlphaBlendFactor = .zero
+                    }
+                }
+                return try? device.makeRenderPipelineState(descriptor: d)
+            }
+            let blends: [Blend] = [.normal, .destinationIn, .copy]
+            func table(_ v: String, _ f: String) -> [Blend: MTLRenderPipelineState]? {
+                var t: [Blend: MTLRenderPipelineState] = [:]
+                for b in blends { guard let p = pipe(v, f, blend: b) else { return nil }; t[b] = p }
+                return t
+            }
+            guard let stencilOnly = pipe("vPos", "fColor", blend: nil, writes: false),
+                  let color = table("vPos", "fColor"), let linear = table("vPos", "fLinear"),
+                  let radial = table("vPos", "fRadial"), let image = table("vPosUV", "fImage") else { return nil }
+            self.stencilOnly = stencilOnly; self.color = color; self.linear = linear; self.radial = radial; self.image = image
+
+            func ds(front: MTLStencilDescriptor, back: MTLStencilDescriptor? = nil) -> MTLDepthStencilState {
+                let d = MTLDepthStencilDescriptor()
+                d.frontFaceStencil = front; d.backFaceStencil = back ?? front
+                return device.makeDepthStencilState(descriptor: d)!
+            }
+            func st(_ compare: MTLCompareFunction, read: UInt32, write: UInt32, pass: MTLStencilOperation,
+                    fail: MTLStencilOperation = .keep) -> MTLStencilDescriptor {
+                let s = MTLStencilDescriptor()
+                s.stencilCompareFunction = compare; s.readMask = read; s.writeMask = write
+                s.depthStencilPassOperation = pass; s.stencilFailureOperation = fail
+                return s
+            }
+            // Counting (only samples inside the clip): +1 front, −1 back, in the low 7 bits; even-odd flips bit 0.
+            windNonZero = ds(front: st(.equal, read: 0x80, write: 0x7F, pass: .incrementWrap),
+                             back: st(.equal, read: 0x80, write: 0x7F, pass: .decrementWrap))
+            windEvenOdd = ds(front: st(.equal, read: 0x80, write: 0x01, pass: .invert))
+            // Painting where the count isn't 0, and setting it back to 0 there.
+            cover = ds(front: st(.notEqual, read: 0x7F, write: 0x7F, pass: .zero))
+            inClip = ds(front: st(.equal, read: 0x80, write: 0, pass: .keep))
+            clipSetAll = ds(front: st(.always, read: 0, write: 0x80, pass: .replace))
+            clipCut = ds(front: st(.equal, read: 0x7F, write: 0x80, pass: .zero))
+            clearCount = ds(front: st(.always, read: 0, write: 0x7F, pass: .zero))
+            let sd = MTLSamplerDescriptor()
+            sd.minFilter = .nearest; sd.magFilter = .nearest; sd.sAddressMode = .clampToEdge; sd.tAddressMode = .clampToEdge
+            nearest = device.makeSamplerState(descriptor: sd)!
+            sd.minFilter = .linear; sd.magFilter = .linear; sd.mipFilter = .linear
+            smooth = device.makeSamplerState(descriptor: sd)!
+        }
+    }
+
+    // MARK: Graphics state
+
+    struct ClipEntry { let path: CGPath; let rule: CGPathFillRule; let bounds: CGRect }
+
+    struct GState {
+        var ctm: CGAffineTransform
+        var fill = SIMD4<Float>(0, 0, 0, 1)
+        var stroke = SIMD4<Float>(0, 0, 0, 1)
+        var lineWidth: CGFloat = 1
+        var cap: CGLineCap = .butt
+        var join: CGLineJoin = .miter
+        var alpha: Float = 1
+        var blend: GPU.Blend = .normal
+        var clips: [ClipEntry] = []
+        var clipID = 0
+        var interpolation: CGInterpolationQuality = .default
+    }
+
+    /// One place drawing goes: the frame, or a transparency layer.
+    final class Target {
+        let msaa: MTLTexture, stencil: MTLTexture, resolve: MTLTexture
+        var encoder: MTLRenderCommandEncoder?
+        var appliedClip = -1
+        var started = false
+        // The layer's own state to lay it on with.
+        var alpha: Float = 1
+        var blend: GPU.Blend = .normal
+        var clipIDAtStart = 0
+        init(msaa: MTLTexture, stencil: MTLTexture, resolve: MTLTexture) { self.msaa = msaa; self.stencil = stencil; self.resolve = resolve }
+    }
+
+    let gpu: GPU
+    private(set) var width = 0, height = 0
+    private var states: [GState] = []
+    private var gs: GState
+    private var currentPath = CGMutablePath()
+    private var targets: [Target] = []
+    private var commandBuffer: MTLCommandBuffer?
+    private var nextClipID = 1
+    private var size = SIMD2<Float>(1, 1)
+
+    // Per-frame vertex memory
+    private var arenas: [MTLBuffer] = []
+    private var arena: MTLBuffer?
+    private var arenaOffset = 0
+    private var frameArenas: [[MTLBuffer]] = [[], [], []]
+    private var frameSlot = 0
+    let inFlight = DispatchSemaphore(value: 3)
+
+    // Pools
+    private var framePool: (msaa: MTLTexture, stencil: MTLTexture)?
+    private var layerPool: [Target] = []
+    private var layerFree: [Target] = []
+
+    /// Counts for the bench: draws and vertices this frame.
+    private(set) var drawCalls = 0, vertexCount = 0
+
+    init?() {
+        guard let gpu = GPU.shared else { return nil }
+        self.gpu = gpu
+        gs = GState(ctm: .identity)
+    }
+
+    var cgContext: CGContext? { nil }
+
+    // MARK: Frames
+
+    /// Starts a frame drawn into `target` (bgra8Unorm, its size in pixels); user space starts as device pixels
+    /// scaled by `scale`, y down.
+    func begin(into target: MTLTexture, scale: CGFloat, commandBuffer cb: MTLCommandBuffer) {
+        width = target.width; height = target.height
+        size = SIMD2(Float(width), Float(height))
+        commandBuffer = cb
+        drawCalls = 0; vertexCount = 0
+        if framePool == nil || framePool!.msaa.width != width || framePool!.msaa.height != height {
+            framePool = (makeTexture(.bgra8Unorm, msaa: true), makeTexture(.stencil8, msaa: true))
+            layerPool = []; layerFree = []
+        }
+        let t = Target(msaa: framePool!.msaa, stencil: framePool!.stencil, resolve: target)
+        targets = [t]
+        gs = GState(ctm: CGAffineTransform(scaleX: scale, y: scale))
+        states = []
+        currentPath = CGMutablePath()
+        frameSlot = (frameSlot + 1) % 3
+        arenas.append(contentsOf: frameArenas[frameSlot])
+        frameArenas[frameSlot] = []
+        arena = nil; arenaOffset = 0
+        startEncoder(t, clear: true)
+    }
+
+    /// Ends the frame: everything is resolved into the target. The caller commits (and presents).
+    func end() {
+        while targets.count > 1 { endTransparencyLayer() }
+        guard let t = targets.first, let enc = t.encoder else { return }
+        enc.setColorStoreAction(gpu.samples > 1 ? .multisampleResolve : .store, index: 0)
+        enc.setStencilStoreAction(.dontCare)
+        enc.endEncoding()
+        t.encoder = nil
+        if let a = arena { frameArenas[frameSlot].append(a); arena = nil }
+        commandBuffer = nil
+    }
+
+    private func makeTexture(_ format: MTLPixelFormat, msaa: Bool) -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        d.storageMode = .private
+        d.usage = msaa ? [.renderTarget] : [.renderTarget, .shaderRead]
+        if msaa && gpu.samples > 1 { d.textureType = .type2DMultisample; d.sampleCount = gpu.samples }
+        return gpu.device.makeTexture(descriptor: d)!
+    }
+
+    private func startEncoder(_ t: Target, clear: Bool) {
+        let rp = MTLRenderPassDescriptor()
+        let c = rp.colorAttachments[0]!
+        if gpu.samples > 1 { c.texture = t.msaa; c.resolveTexture = t.resolve } else { c.texture = t.resolve }
+        c.loadAction = clear ? .clear : .load
+        c.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        c.storeAction = .unknown
+        rp.stencilAttachment.texture = t.stencil
+        rp.stencilAttachment.loadAction = clear ? .clear : .load
+        rp.stencilAttachment.clearStencil = 0
+        rp.stencilAttachment.storeAction = .unknown
+        let enc = commandBuffer!.makeRenderCommandEncoder(descriptor: rp)!
+        enc.setVertexBytes(&size, length: 8, index: 1)
+        t.encoder = enc
+        if clear { t.appliedClip = -1 }
+    }
+
+    private var target: Target { targets[targets.count - 1] }
+    private var enc: MTLRenderCommandEncoder { target.encoder! }
+
+    // MARK: Vertex memory
+
+    /// Room for `bytes` in this frame's vertex memory: the buffer and the offset to write at.
+    private func reserve(_ bytes: Int) -> (MTLBuffer, Int) {
+        let need = (bytes + 255) & ~255
+        if let a = arena, arenaOffset + need <= a.length {
+            let o = arenaOffset; arenaOffset += need; return (a, o)
+        }
+        if let a = arena { frameArenas[frameSlot].append(a) }
+        let length = max(4 << 20, need)
+        if let i = arenas.firstIndex(where: { $0.length >= length }) { arena = arenas.remove(at: i) }
+        else { arena = gpu.device.makeBuffer(length: length, options: .storageModeShared) }
+        arenaOffset = need
+        return (arena!, 0)
+    }
+
+    // MARK: State
+
+    func saveGState() { states.append(gs) }
+    func restoreGState() { if let s = states.popLast() { gs = s } }
+    func translateBy(x: CGFloat, y: CGFloat) { gs.ctm = CGAffineTransform(translationX: x, y: y).concatenating(gs.ctm) }
+    func scaleBy(x: CGFloat, y: CGFloat) { gs.ctm = CGAffineTransform(scaleX: x, y: y).concatenating(gs.ctm) }
+    func rotate(by angle: CGFloat) { gs.ctm = CGAffineTransform(rotationAngle: angle).concatenating(gs.ctm) }
+    func concatenate(_ transform: CGAffineTransform) { gs.ctm = transform.concatenating(gs.ctm) }
+    var userSpaceToDeviceSpaceTransform: CGAffineTransform { gs.ctm }
+    func setAlpha(_ alpha: CGFloat) { gs.alpha = Float(alpha) }
+    func setBlendMode(_ mode: CGBlendMode) {
+        switch mode {
+        case .destinationIn: gs.blend = .destinationIn
+        case .copy: gs.blend = .copy
+        default: gs.blend = .normal
+        }
+    }
+    func setShadow(offset: CGSize, blur: CGFloat, color: CGColor?) {}   // phase 2: bubbles
+    var interpolationQuality: CGInterpolationQuality {
+        get { gs.interpolation }
+        set { gs.interpolation = newValue }
+    }
+    func setShouldAntialias(_ shouldAntialias: Bool) {}
+    func setAllowsAntialiasing(_ allowsAntialiasing: Bool) {}
+
+    // MARK: Path
+
+    func beginPath() { currentPath = CGMutablePath() }
+    func move(to point: CGPoint) { currentPath.move(to: point, transform: gs.ctm) }
+    func addLine(to point: CGPoint) { currentPath.addLine(to: point, transform: gs.ctm) }
+    func addQuadCurve(to end: CGPoint, control: CGPoint) { currentPath.addQuadCurve(to: end, control: control, transform: gs.ctm) }
+    func addCurve(to end: CGPoint, control1: CGPoint, control2: CGPoint) {
+        currentPath.addCurve(to: end, control1: control1, control2: control2, transform: gs.ctm)
+    }
+    func addArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat, clockwise: Bool) {
+        currentPath.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: clockwise, transform: gs.ctm)
+    }
+    func addEllipse(in rect: CGRect) { currentPath.addEllipse(in: rect, transform: gs.ctm) }
+    func addRect(_ rect: CGRect) { currentPath.addRect(rect, transform: gs.ctm) }
+    func addPath(_ path: CGPath) { currentPath.addPath(path, transform: gs.ctm) }
+    func closePath() { currentPath.closeSubpath() }
+    var path: CGPath? {
+        guard !currentPath.isEmpty else { return nil }
+        var inv = gs.ctm.inverted()
+        return currentPath.copy(using: &inv)
+    }
+
+    private func takePath() -> CGPath { let p = currentPath; currentPath = CGMutablePath(); return p }
+
+    // MARK: Colors
+
+    private struct ColorKey: Hashable { let space: String; let c: [CGFloat] }
+    private static var colorCache: [ColorKey: SIMD4<Float>] = [:]
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    static func rgba(_ color: CGColor) -> SIMD4<Float> {
+        let comps = color.components ?? []
+        if let space = color.colorSpace, space.name == CGColorSpace.sRGB, comps.count == 4 {
+            return SIMD4(Float(comps[0]), Float(comps[1]), Float(comps[2]), Float(comps[3]))
+        }
+        let key = ColorKey(space: (color.colorSpace?.name as String?) ?? "?", c: comps)
+        if let v = colorCache[key] { return v }
+        var v = SIMD4<Float>(0, 0, 0, Float(color.alpha))
+        if let c = color.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components, c.count == 4 {
+            v = SIMD4(Float(c[0]), Float(c[1]), Float(c[2]), Float(c[3]))
+        }
+        if colorCache.count > 4096 { colorCache.removeAll() }
+        colorCache[key] = v
+        return v
+    }
+
+    func setFillColor(_ color: CGColor) { gs.fill = GPUCanvas.rgba(color) }
+    func setStrokeColor(_ color: CGColor) { gs.stroke = GPUCanvas.rgba(color) }
+    func setLineWidth(_ width: CGFloat) { gs.lineWidth = width }
+    func setLineCap(_ cap: CGLineCap) { gs.cap = cap }
+    func setLineJoin(_ join: CGLineJoin) { gs.join = join }
+
+    private func premultiplied(_ c: SIMD4<Float>) -> SIMD4<Float> {
+        let a = c.w * gs.alpha
+        return SIMD4(c.x * a, c.y * a, c.z * a, a)
+    }
+
+    // MARK: Flattening
+
+    /// The path (device pixels) as triangle fans, written into this frame's vertex memory, and its box.
+    private func fans(_ path: CGPath) -> (buffer: MTLBuffer, offset: Int, count: Int, box: CGRect)? {
+        var pts: [SIMD2<Float>] = []
+        pts.reserveCapacity(256)
+        var tri: [SIMD2<Float>] = []
+        tri.reserveCapacity(768)
+        var minX = CGFloat.infinity, minY = CGFloat.infinity, maxX = -CGFloat.infinity, maxY = -CGFloat.infinity
+        var cur = CGPoint.zero
+        func flush() {
+            if pts.count >= 3 {
+                let p0 = pts[0]
+                for i in 1..<(pts.count - 1) { tri.append(p0); tri.append(pts[i]); tri.append(pts[i + 1]) }
+            }
+            pts.removeAll(keepingCapacity: true)
+        }
+        func add(_ p: CGPoint) {
+            pts.append(SIMD2(Float(p.x), Float(p.y)))
+            if p.x < minX { minX = p.x }; if p.x > maxX { maxX = p.x }
+            if p.y < minY { minY = p.y }; if p.y > maxY { maxY = p.y }
+            cur = p
+        }
+        let tol: CGFloat = 0.2
+        func quadTo(_ c: CGPoint, _ p1: CGPoint) {
+            let p0 = cur
+            let ddx: CGFloat = p0.x - 2 * c.x + p1.x, ddy: CGFloat = p0.y - 2 * c.y + p1.y
+            let dd: CGFloat = (ddx * ddx + ddy * ddy).squareRoot()
+            let n = max(1, min(64, Int((dd / (4 * tol)).squareRoot().rounded(.up))))
+            for i in 1...n {
+                let t = CGFloat(i) / CGFloat(n), u: CGFloat = 1 - t
+                let a: CGFloat = u * u, b: CGFloat = 2 * u * t, d: CGFloat = t * t
+                add(CGPoint(x: a * p0.x + b * c.x + d * p1.x, y: a * p0.y + b * c.y + d * p1.y))
+            }
+        }
+        func cubicTo(_ c1: CGPoint, _ c2: CGPoint, _ p1: CGPoint) {
+            let p0 = cur
+            let ax: CGFloat = p0.x - 2 * c1.x + c2.x, ay: CGFloat = p0.y - 2 * c1.y + c2.y
+            let bx: CGFloat = c1.x - 2 * c2.x + p1.x, by: CGFloat = c1.y - 2 * c2.y + p1.y
+            let dd: CGFloat = max((ax * ax + ay * ay).squareRoot(), (bx * bx + by * by).squareRoot())
+            let n = max(1, min(96, Int((3 * dd / (4 * tol)).squareRoot().rounded(.up))))
+            for i in 1...n {
+                let t = CGFloat(i) / CGFloat(n), u: CGFloat = 1 - t
+                let a: CGFloat = u * u * u, b: CGFloat = 3 * u * u * t, c: CGFloat = 3 * u * t * t, d: CGFloat = t * t * t
+                let x: CGFloat = a * p0.x + b * c1.x + c * c2.x + d * p1.x
+                let y: CGFloat = a * p0.y + b * c1.y + c * c2.y + d * p1.y
+                add(CGPoint(x: x, y: y))
+            }
+        }
+        path.applyWithBlock { e in
+            let el = e.pointee
+            switch el.type {
+            case .moveToPoint: flush(); add(el.points[0])
+            case .addLineToPoint: add(el.points[0])
+            case .addQuadCurveToPoint: quadTo(el.points[0], el.points[1])
+            case .addCurveToPoint: cubicTo(el.points[0], el.points[1], el.points[2])
+            case .closeSubpath:
+                if let f = pts.first { cur = CGPoint(x: CGFloat(f.x), y: CGFloat(f.y)) }
+                flush()
+            @unknown default: break
+            }
+        }
+        flush()
+        guard !tri.isEmpty else { return nil }
+        let bytes = tri.count * 8
+        let (buf, off) = reserve(bytes)
+        tri.withUnsafeBytes { src in (buf.contents() + off).copyMemory(from: src.baseAddress!, byteCount: bytes) }
+        vertexCount += tri.count
+        return (buf, off, tri.count, CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY))
+    }
+
+    /// A rectangle (device pixels) as two triangles, clamped to the target.
+    private func quad(_ r: CGRect) -> (MTLBuffer, Int)? {
+        let c = r.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard !c.isNull, c.width > 0, c.height > 0 else { return nil }
+        let x0 = Float(c.minX), y0 = Float(c.minY), x1 = Float(c.maxX), y1 = Float(c.maxY)
+        let v: [SIMD2<Float>] = [[x0, y0], [x1, y0], [x0, y1], [x1, y0], [x1, y1], [x0, y1]]
+        let (buf, off) = reserve(48)
+        v.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: 48) }
+        return (buf, off)
+    }
+
+    // MARK: Clip in the stencil
+
+    private var clipBoundsDevice: CGRect {
+        var r = CGRect(x: 0, y: 0, width: width, height: height)
+        for c in gs.clips { r = r.intersection(c.bounds) }
+        return r.isNull ? .zero : r
+    }
+
+    /// Makes the stencil's clip bit match the current clip, if it doesn't yet.
+    private func applyClip() {
+        let t = target
+        guard t.appliedClip != gs.clipID else { return }
+        t.appliedClip = gs.clipID
+        let e = enc
+        let full = CGRect(x: 0, y: 0, width: width, height: height)
+        guard let all = quad(full) else { return }
+        e.setRenderPipelineState(gpu.stencilOnly)
+        e.setStencilReferenceValue(0x80)
+        e.setDepthStencilState(gpu.clipSetAll)
+        e.setVertexBuffer(all.0, offset: all.1, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        drawCalls += 1
+        for c in gs.clips {
+            e.setStencilReferenceValue(0x80)
+            if let f = fans(c.path) {
+                e.setDepthStencilState(c.rule == .evenOdd ? gpu.windEvenOdd : gpu.windNonZero)
+                e.setVertexBuffer(f.buffer, offset: f.offset, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: f.count)
+                drawCalls += 1
+            }
+            // Outside this path (count 0): out of the clip. Then every count back to 0.
+            e.setStencilReferenceValue(0)
+            e.setDepthStencilState(gpu.clipCut)
+            e.setVertexBuffer(all.0, offset: all.1, index: 0)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            e.setDepthStencilState(gpu.clearCount)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            drawCalls += 2
+        }
+    }
+
+    private func pushClip(_ path: CGPath, rule: CGPathFillRule) {
+        let box = path.boundingBoxOfPath
+        gs.clips.append(ClipEntry(path: path, rule: rule, bounds: box.isNull ? .zero : box))
+        gs.clipID = nextClipID; nextClipID += 1
+    }
+
+    func clip(using rule: CGPathFillRule) { pushClip(takePath(), rule: rule) }
+    func clip(to rect: CGRect) {
+        let p = CGMutablePath(); p.addRect(rect, transform: gs.ctm)
+        pushClip(p, rule: .winding)
+    }
+    func clip(to rects: [CGRect]) {
+        let p = CGMutablePath(); for r in rects { p.addRect(r, transform: gs.ctm) }
+        pushClip(p, rule: .winding)
+    }
+    func resetClip() { gs.clips = []; gs.clipID = 0 }
+    var boundingBoxOfClipPath: CGRect { clipBoundsDevice.applying(gs.ctm.inverted()) }
+
+    // MARK: Fills and strokes
+
+    private func fillDevicePath(_ path: CGPath, rule: CGPathFillRule, color: SIMD4<Float>) {
+        guard let f = fans(path) else { return }
+        applyClip()
+        let e = enc
+        e.setRenderPipelineState(gpu.stencilOnly)
+        e.setStencilReferenceValue(0x80)
+        e.setDepthStencilState(rule == .evenOdd ? gpu.windEvenOdd : gpu.windNonZero)
+        e.setVertexBuffer(f.buffer, offset: f.offset, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: f.count)
+        guard let q = quad(f.box.insetBy(dx: -1, dy: -1).intersection(clipBoundsDevice.insetBy(dx: -1, dy: -1))) else {
+            // Nothing to paint, but the counts must go back to 0.
+            if let q2 = quad(f.box.insetBy(dx: -1, dy: -1)) {
+                e.setDepthStencilState(gpu.clearCount)
+                e.setVertexBuffer(q2.0, offset: q2.1, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            }
+            drawCalls += 2
+            return
+        }
+        var c = premultiplied(color)
+        e.setRenderPipelineState(gpu.color[gs.blend]!)
+        e.setStencilReferenceValue(0)
+        e.setDepthStencilState(gpu.cover)
+        e.setFragmentBytes(&c, length: 16, index: 0)
+        e.setVertexBuffer(q.0, offset: q.1, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        drawCalls += 2
+    }
+
+    func fillPath(using rule: CGPathFillRule) { fillDevicePath(takePath(), rule: rule, color: gs.fill) }
+
+    private func strokeDevicePath(_ path: CGPath) {
+        guard !path.isEmpty else { return }
+        var inv = gs.ctm.inverted()
+        guard let user = path.copy(using: &inv) else { return }
+        let outline = user.copy(strokingWithWidth: max(gs.lineWidth, 0.01), lineCap: gs.cap, lineJoin: gs.join, miterLimit: 10,
+                                transform: gs.ctm)
+        fillDevicePath(outline, rule: .winding, color: gs.stroke)
+    }
+
+    func strokePath() { strokeDevicePath(takePath()) }
+
+    func drawPath(using mode: CGPathDrawingMode) {
+        let p = takePath()
+        switch mode {
+        case .fill: fillDevicePath(p, rule: .winding, color: gs.fill)
+        case .eoFill: fillDevicePath(p, rule: .evenOdd, color: gs.fill)
+        case .stroke: strokeDevicePath(p)
+        case .fillStroke: fillDevicePath(p, rule: .winding, color: gs.fill); strokeDevicePath(p)
+        case .eoFillStroke: fillDevicePath(p, rule: .evenOdd, color: gs.fill); strokeDevicePath(p)
+        @unknown default: fillDevicePath(p, rule: .winding, color: gs.fill)
+        }
+    }
+
+    func fill(_ rect: CGRect) {
+        let p = CGMutablePath(); p.addRect(rect, transform: gs.ctm)
+        currentPath = CGMutablePath()
+        fillDevicePath(p, rule: .winding, color: gs.fill)
+    }
+    func fillEllipse(in rect: CGRect) {
+        let p = CGMutablePath(); p.addEllipse(in: rect, transform: gs.ctm)
+        currentPath = CGMutablePath()
+        fillDevicePath(p, rule: .winding, color: gs.fill)
+    }
+    func strokeEllipse(in rect: CGRect) {
+        let p = CGMutablePath(); p.addEllipse(in: rect, transform: gs.ctm)
+        currentPath = CGMutablePath()
+        strokeDevicePath(p)
+    }
+    func clear(_ rect: CGRect) {
+        let r = rect.applying(gs.ctm).intersection(clipBoundsDevice)
+        guard let q = quad(r) else { return }
+        applyClip()
+        var c = SIMD4<Float>(0, 0, 0, 0)
+        let e = enc
+        e.setRenderPipelineState(gpu.color[.copy]!)
+        e.setStencilReferenceValue(0x80)
+        e.setDepthStencilState(gpu.inClip)
+        e.setFragmentBytes(&c, length: 16, index: 0)
+        e.setVertexBuffer(q.0, offset: q.1, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        drawCalls += 1
+    }
+
+    // MARK: Gradients
+
+    private final class GradientEntry { let gradient: CGGradient; let lut: MTLTexture; init(_ g: CGGradient, _ t: MTLTexture) { gradient = g; lut = t } }
+    private var gradients: [ObjectIdentifier: GradientEntry] = [:]
+    private var gradientOrder: [ObjectIdentifier] = []
+
+    /// The gradient's colors from 0 to 1 in 256 steps, drawn by Core Graphics (it has no other way to read them).
+    private func lut(_ g: CGGradient) -> MTLTexture? {
+        let id = ObjectIdentifier(g)
+        if let e = gradients[id], e.gradient === g { return e.lut }
+        guard let ctx = CGContext(data: nil, width: 256, height: 1, bitsPerComponent: 8, bytesPerRow: 1024, space: GPUCanvas.sRGB,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.drawLinearGradient(g, start: CGPoint(x: 0.5, y: 0), end: CGPoint(x: 255.5, y: 0),
+                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 256, height: 1, mipmapped: false)
+        d.usage = [.shaderRead]
+        guard let tex = gpu.device.makeTexture(descriptor: d) else { return nil }
+        tex.replace(region: MTLRegionMake2D(0, 0, 256, 1), mipmapLevel: 0, withBytes: ctx.data!, bytesPerRow: 1024)
+        gradients[id] = GradientEntry(g, tex)
+        gradientOrder.append(id)
+        if gradientOrder.count > 64 { gradients[gradientOrder.removeFirst()] = nil }
+        return tex
+    }
+
+    private struct Grad { var inv0: SIMD4<Float>; var inv1: SIMD4<Float>; var a: SIMD4<Float>; var b: SIMD4<Float> }
+
+    private func drawGradient(_ g: CGGradient, radial: Bool, a: SIMD4<Float>, options: CGGradientDrawingOptions) {
+        guard let tex = lut(g), let q = quad(clipBoundsDevice) else { return }
+        applyClip()
+        let inv = gs.ctm.inverted()
+        var u = Grad(inv0: [Float(inv.a), Float(inv.c), Float(inv.tx), 0], inv1: [Float(inv.b), Float(inv.d), Float(inv.ty), 0], a: a,
+                     b: [options.contains(.drawsBeforeStartLocation) ? 1 : 0, options.contains(.drawsAfterEndLocation) ? 1 : 0, gs.alpha, 0])
+        let e = enc
+        e.setRenderPipelineState((radial ? gpu.radial : gpu.linear)[gs.blend]!)
+        e.setStencilReferenceValue(0x80)
+        e.setDepthStencilState(gpu.inClip)
+        e.setFragmentBytes(&u, length: MemoryLayout<Grad>.stride, index: 0)
+        e.setFragmentTexture(tex, index: 0)
+        e.setVertexBuffer(q.0, offset: q.1, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        drawCalls += 1
+    }
+
+    func drawLinearGradient(_ gradient: CGGradient, start: CGPoint, end: CGPoint, options: CGGradientDrawingOptions) {
+        drawGradient(gradient, radial: false, a: [Float(start.x), Float(start.y), Float(end.x), Float(end.y)], options: options)
+    }
+
+    func drawRadialGradient(_ gradient: CGGradient, startCenter: CGPoint, startRadius: CGFloat, endCenter: CGPoint,
+                            endRadius: CGFloat, options: CGGradientDrawingOptions) {
+        // Whisku's radial gradients share one center.
+        drawGradient(gradient, radial: true, a: [Float(endCenter.x), Float(endCenter.y), Float(startRadius), Float(endRadius)], options: options)
+    }
+
+    // MARK: Pictures
+
+    private final class ImageEntry { let image: CGImage; let tex: MTLTexture; init(_ i: CGImage, _ t: MTLTexture) { image = i; tex = t } }
+    private var images: [ObjectIdentifier: ImageEntry] = [:]
+    private var imageOrder: [ObjectIdentifier] = []
+
+    func texture(for image: CGImage) -> MTLTexture? {
+        let id = ObjectIdentifier(image)
+        if let e = images[id], e.image === image { return e.tex }
+        let w = image.width, h = image.height
+        guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: GPUCanvas.sRGB,
+                                               bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.setBlendMode(.copy)
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        d.usage = [.shaderRead]
+        guard let tex = gpu.device.makeTexture(descriptor: d) else { return nil }
+        tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: ctx.data!, bytesPerRow: w * 4)
+        images[id] = ImageEntry(image, tex)
+        imageOrder.append(id)
+        if imageOrder.count > 24 { images[imageOrder.removeFirst()] = nil }
+        return tex
+    }
+
+    /// Lays a texture on the quad with corners `p` (device pixels: top-left, top-right, bottom-left, bottom-right of
+    /// the texture), inside the clip.
+    func drawTexture(_ tex: MTLTexture, corners p: [CGPoint], smooth: Bool, alpha: Float? = nil) {
+        applyClip()
+        let uv: [SIMD2<Float>] = [[0, 0], [1, 0], [0, 1], [1, 1]]
+        func v(_ i: Int) -> SIMD4<Float> { SIMD4(Float(p[i].x), Float(p[i].y), uv[i].x, uv[i].y) }
+        let verts = [v(0), v(1), v(2), v(1), v(3), v(2)]
+        let (buf, off) = reserve(96)
+        verts.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: 96) }
+        var a = alpha ?? gs.alpha
+        let e = enc
+        e.setRenderPipelineState(gpu.image[gs.blend]!)
+        e.setStencilReferenceValue(0x80)
+        e.setDepthStencilState(gpu.inClip)
+        e.setFragmentBytes(&a, length: 4, index: 0)
+        e.setFragmentTexture(tex, index: 0)
+        e.setFragmentSamplerState(smooth ? gpu.smooth : gpu.nearest, index: 0)
+        e.setVertexBuffer(buf, offset: off, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        drawCalls += 1
+    }
+
+    /// A textured triangle mesh: `verts` are (device x, device y, u, v) in threes, inside the clip.
+    func drawMesh(_ tex: MTLTexture, verts: [SIMD4<Float>], smooth: Bool = true) {
+        guard !verts.isEmpty else { return }
+        applyClip()
+        let bytes = verts.count * 16
+        let (buf, off) = reserve(bytes)
+        verts.withUnsafeBytes { (buf.contents() + off).copyMemory(from: $0.baseAddress!, byteCount: bytes) }
+        var a = gs.alpha
+        let e = enc
+        e.setRenderPipelineState(gpu.image[gs.blend]!)
+        e.setStencilReferenceValue(0x80)
+        e.setDepthStencilState(gpu.inClip)
+        e.setFragmentBytes(&a, length: 4, index: 0)
+        e.setFragmentTexture(tex, index: 0)
+        e.setFragmentSamplerState(smooth ? gpu.smooth : gpu.nearest, index: 0)
+        e.setVertexBuffer(buf, offset: off, index: 0)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: verts.count)
+        drawCalls += 1
+        vertexCount += verts.count
+    }
+
+    func draw(_ image: CGImage, in rect: CGRect, byTiling: Bool) {
+        guard let tex = texture(for: image) else { return }
+        // As Core Graphics: the picture's first row at the rectangle's largest y.
+        let m = gs.ctm
+        drawTexture(tex, corners: [CGPoint(x: rect.minX, y: rect.maxY).applying(m), CGPoint(x: rect.maxX, y: rect.maxY).applying(m),
+                                   CGPoint(x: rect.minX, y: rect.minY).applying(m), CGPoint(x: rect.maxX, y: rect.minY).applying(m)],
+                    smooth: gs.interpolation != .none)
+    }
+
+    // MARK: Text (from pictures)
+
+    private final class PictureEntry { weak var key: AnyObject?; let tex: MTLTexture; let pad: CGFloat
+        init(_ k: AnyObject, _ t: MTLTexture, _ p: CGFloat) { key = k; tex = t; pad = p } }
+    private var pictures: [String: PictureEntry] = [:]
+
+    /// Something only Core Graphics can draw (text): drawn once into a picture at this scale, then laid on.
+    func drawPicture(of key: AnyObject, size: CGSize, at origin: CGPoint, draw: (CGContext) -> Void) {
+        let m = gs.ctm
+        let s = max(0.25, (m.a * m.a + m.b * m.b).squareRoot())
+        let name = "\(ObjectIdentifier(key).hashValue)@\(Int((s * 100).rounded()))"
+        var entry = pictures[name]
+        if entry == nil || entry!.key !== key {
+            let pad: CGFloat = 2
+            let w = Int((size.width * s).rounded(.up) + 2 * pad), h = Int((size.height * s).rounded(.up) + 2 * pad)
+            guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                                   space: GPUCanvas.sRGB,
+                                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            else { return }
+            ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)   // y down
+            ctx.translateBy(x: pad, y: pad); ctx.scaleBy(x: s, y: s)
+            draw(ctx)
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+            d.usage = [.shaderRead]
+            guard let tex = gpu.device.makeTexture(descriptor: d) else { return }
+            tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: ctx.data!, bytesPerRow: w * 4)
+            if pictures.count > 256 { pictures.removeAll() }
+            entry = PictureEntry(key, tex, pad)
+            pictures[name] = entry
+        }
+        guard let e = entry else { return }
+        let pw = CGFloat(e.tex.width) / s, ph = CGFloat(e.tex.height) / s, p = e.pad / s
+        let r = CGRect(x: origin.x - p, y: origin.y - p, width: pw, height: ph)
+        // The picture's first row is its top (smallest y, as y points down).
+        drawTexture(e.tex, corners: [CGPoint(x: r.minX, y: r.minY).applying(m), CGPoint(x: r.maxX, y: r.minY).applying(m),
+                                     CGPoint(x: r.minX, y: r.maxY).applying(m), CGPoint(x: r.maxX, y: r.maxY).applying(m)], smooth: true)
+    }
+
+    // MARK: Transparency layers
+
+    func beginTransparencyLayer(auxiliaryInfo: CFDictionary?) {
+        let outer = target
+        if let e = outer.encoder {
+            e.setColorStoreAction(.store, index: 0)
+            e.setStencilStoreAction(.store)
+            e.endEncoding()
+            outer.encoder = nil
+        }
+        let layer: Target
+        if let l = layerFree.popLast() { layer = l } else {
+            layer = Target(msaa: makeTexture(.bgra8Unorm, msaa: true), stencil: makeTexture(.stencil8, msaa: true),
+                           resolve: makeTexture(.bgra8Unorm, msaa: false))
+            layerPool.append(layer)
+        }
+        layer.alpha = gs.alpha; layer.blend = gs.blend; layer.clipIDAtStart = gs.clipID
+        targets.append(layer)
+        startEncoder(layer, clear: true)
+        // Inside a layer: full alpha, normal blending (as Core Graphics); the layer is laid on with them at the end.
+        saveGState()
+        gs.alpha = 1; gs.blend = .normal
+    }
+
+    func endTransparencyLayer() {
+        guard targets.count > 1 else { return }
+        restoreGState()
+        let layer = targets.removeLast()
+        if let e = layer.encoder {
+            e.setColorStoreAction(gpu.samples > 1 ? .multisampleResolve : .store, index: 0)
+            e.setStencilStoreAction(.dontCare)
+            e.endEncoding()
+            layer.encoder = nil
+        }
+        layerFree.append(layer)
+        let outer = target
+        startEncoder(outer, clear: false)
+        // Lay the layer on, inside the clip as it was when it began.
+        let saved = gs.blend
+        gs.blend = layer.blend
+        let full: [CGPoint] = [.zero, CGPoint(x: width, y: 0), CGPoint(x: 0, y: height), CGPoint(x: width, y: height)]
+        drawTexture(layer.resolve, corners: full, smooth: false, alpha: layer.alpha)
+        gs.blend = saved
+    }
+}

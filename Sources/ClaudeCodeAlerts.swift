@@ -473,7 +473,7 @@ final class ClaudeAlertCenter {
         CatRenderer.TextLine.cached(alert.text, font: font, color: alert.kind == .needsYou ? needsYouInk : doneInk)
     }
 
-    func draw(in ctx: CGContext, now: CFTimeInterval) {
+    func draw(in ctx: Canvas, now: CFTimeInterval) {
         let items = layout(now: now)
         for (i, item) in items.enumerated() {
             let r = item.rect
