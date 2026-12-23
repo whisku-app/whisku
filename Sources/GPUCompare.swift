@@ -6,6 +6,74 @@ import Metal
 /// with Core Graphics and with the GPU, frame by frame, times both, and saves one frame of each scene both ways plus
 /// their differences (PNG). For checking the GPU drawing; saves nothing else.
 enum GPUCompare {
+    /// `--gpu-check <look|none>…`: every look-preview pose drawn both ways; fails if a GPU frame is blank, or if more
+    /// than 1.5% of its pixels differ from Core Graphics by over 32 of 255 (edge smoothing and head lines that behave
+    /// like paint on the head differ a little; a missing or misplaced part differs a lot).
+    static func runCheck() -> Never {
+        RenderBenchmark.useFixedSettings()
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--gpu-check"), i + 1 < args.count else { print("usage: --gpu-check <look|none>…"); exit(2) }
+        guard let canvas = GPUCanvas() else { print("SKIP: no Metal here"); exit(0) }
+        let scale: CGFloat = 2
+        let w = Int(CatPhysics.canvasSize.width * scale), h = Int(CatPhysics.canvasSize.height * scale)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info)
+        else { exit(1) }
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: scale, y: -scale)
+        let graphics = NSGraphicsContext(cgContext: ctx, flipped: true)
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        td.usage = [.renderTarget, .shaderRead]; td.storageMode = .shared
+        let target = canvas.gpu.device.makeTexture(descriptor: td)!
+        var failures = 0, frames = 0, worst = 0.0
+        for path in args[(i + 1)...] {
+            var paint: LookPaint?
+            if path != "none" {
+                let (look, problems) = LookCheck.read(path: path)
+                guard let look else { LookCheck.printProblems(problems); failures += 1; continue }
+                paint = LookPaint(look)
+            }
+            CatRenderer.activeLook = paint
+            CatRenderer.pictureThemes = paint.map { (keyboard: .classicMilk, eye: $0.baseCoat.defaultEye) }
+            for pose in LookPreview.poses {
+                let physics = CatPhysics()
+                pose.set(physics)
+                ctx.clear(CGRect(x: 0, y: 0, width: 360, height: 320))
+                NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = graphics
+                CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: false)
+                NSGraphicsContext.restoreGraphicsState()
+                let cb = canvas.gpu.queue.makeCommandBuffer()!
+                canvas.begin(into: target, scale: scale, commandBuffer: cb)
+                NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = nil
+                CatRenderer.draw(in: canvas, physics: physics, showPermissionPill: false)
+                NSGraphicsContext.restoreGraphicsState()
+                canvas.end(); cb.commit(); cb.waitUntilCompleted()
+                var gpuBytes = [UInt8](repeating: 0, count: w * h * 4)
+                target.getBytes(&gpuBytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+                let cg = ctx.data!.bindMemory(to: UInt8.self, capacity: ctx.bytesPerRow * h)
+                var over32 = 0, painted = 0
+                for y in 0..<h { for x in 0..<w {
+                    let g = (y * w + x) * 4, c = y * ctx.bytesPerRow + x * 4
+                    if gpuBytes[g + 3] > 0 { painted += 1 }
+                    var m = 0
+                    for k in 0..<4 { m = max(m, abs(Int(gpuBytes[g + k]) - Int(cg[c + k]))) }
+                    if m > 32 { over32 += 1 }
+                } }
+                frames += 1
+                let share = Double(over32) / Double(w * h) * 100
+                worst = max(worst, share)
+                if painted < w * h / 50 || share > 1.5 {
+                    failures += 1
+                    print(String(format: "FAIL: %@, %@: %.2f%% of pixels differ by over 32%@", ((path as NSString).lastPathComponent) as NSString,
+                                 pose.name as NSString, share, painted < w * h / 50 ? " (GPU frame almost blank)" : ""))
+                }
+            }
+        }
+        print(failures == 0 ? String(format: "PASS: %d frames, the GPU matches Core Graphics (at most %.2f%% of pixels differ by over 32)", frames, worst)
+                            : "\(failures) FAILED of \(frames) frames")
+        exit(failures == 0 ? 0 : 1)
+    }
+
     /// `--gpu-poses <look> <folder>`: the look-preview poses drawn both ways (720×640 each), with their differences.
     static func runPoses() -> Never {
         RenderBenchmark.useFixedSettings()
