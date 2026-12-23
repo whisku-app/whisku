@@ -655,6 +655,7 @@ float4 psHead(VOut i) : SV_Target {
     /// A union of triangles (user units, in threes) sent in batches: beginUnion, then addUnion for each batch, then
     /// endUnion lays `color` once over everything any triangle covers. Overlaps count once, even across batches, and
     /// there's no winding count to overflow.
+    /// The clip mustn't change between beginUnion and endUnion (each batch and the cover use the clip as it is then).
     void beginUnion() { unionAny_ = false; unionBox_[0] = unionBox_[1] = 1e30f; unionBox_[2] = unionBox_[3] = -1e30f; }
     void addUnion(const std::vector<Gdiplus::PointF>& tris) {
         if (tris.size() < 3) return;

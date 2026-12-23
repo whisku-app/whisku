@@ -9,6 +9,7 @@
 #define _UNICODE
 #endif
 #include <windows.h>
+#include <psapi.h>
 #include <shellapi.h>
 #include <commdlg.h>
 #include <commctrl.h>
@@ -3585,11 +3586,13 @@ int runGpuCheck() {
     std::string report;
     int failures = 0, frames = 0;
     double worst = 0;
-    if (!GpuGraphics::available()) {
+    // `--cpu-pictures`: GDI+ with look paint from CPU pictures is checked against GDI+ (no GPU needed).
+    const bool cpuMode = commandLineHasFlag(L"--cpu-pictures");
+    if (!cpuMode && !GpuGraphics::available()) {
         report = "SKIP: Direct3D 11 can't start here: " + GpuGraphics::Device::shared().problem + "\n";
     } else {
-        report = "Adapter: " + GpuGraphics::Device::shared().adapter + "\n";
-        auto gpu = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
+        report = cpuMode ? std::string("Checking GDI+ with CPU pictures against GDI+\n") : "Adapter: " + GpuGraphics::Device::shared().adapter + "\n";
+        auto gpu = cpuMode ? nullptr : std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
         const int W = 720, H = 640;
         std::vector<BYTE> a((size_t)W * H * 4), b((size_t)W * H * 4), a0(a.size()), b0(b.size());
         CLSID png;
@@ -3607,6 +3610,16 @@ int runGpuCheck() {
                 CatRenderer::draw(g, p, st, paint);
             }
             std::fill(gb.begin(), gb.end(), 0);
+            if (cpuMode) {   // the same GDI+, with paint from CPU pictures
+                look::cpu::forced() = true;
+                Gdiplus::Bitmap bmp(W, H, W * 4, PixelFormat32bppPARGB, gb.data());
+                Gdiplus::Graphics g(&bmp);
+                g.Clear(Gdiplus::Color(0, 0, 0, 0));
+                g.ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
+                CatRenderer::draw(g, p, st, paint);
+                look::cpu::forced() = false;
+                return true;
+            }
             if (!gpu->begin(W, H)) return false;
             gpu->ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
             CatRenderer::draw(*gpu, p, st, paint);
@@ -3724,7 +3737,7 @@ int runGpuCheck() {
                             three.Save(out.c_str(), &png, nullptr);
                             // The same GPU frame again, saving the pictures its non-solid brushes were painted into.
                             int k = 0;
-                            gpu->onBrushPicture = [&](Gdiplus::Bitmap& bmp, float x0, float y0) {
+                            if (gpu) gpu->onBrushPicture = [&](Gdiplus::Bitmap& bmp, float x0, float y0) {
                                 const std::wstring f = folder + L"\\part-" + std::to_wstring(frames) + L"-brush-" + std::to_wstring(++k) + L".png";
                                 bmp.Save(f.c_str(), &png, nullptr);
                                 char at[160];
@@ -3735,7 +3748,7 @@ int runGpuCheck() {
                             poses[i].set(again);
                             std::vector<BYTE> scratch(a.size()), scratchB(b.size());
                             drawBoth(again, plain, &paint, scratch, scratchB);
-                            gpu->onBrushPicture = nullptr;
+                            if (gpu) gpu->onBrushPicture = nullptr;
                             // That second GPU frame had the look's pictures made already (the first made them mid-frame).
                             Gdiplus::Bitmap second(W, H, W * 4, PixelFormat32bppPARGB, scratchB.data());
                             const std::wstring f2 = folder + L"\\part-" + std::to_wstring(frames) + L"-again.png";
@@ -3918,10 +3931,12 @@ double lastFrameWaitMs = 0;
 /// `--vs-gdiplus`: "before" draws with GDI+ and "now" with the GPU (benchWay says which this frame).
 bool gpuVsGdiplus = false;
 int benchWay = 0;
+/// `--three-ways`: GDI+ (0), GDI+ with look paint from CPU pictures (1) and the GPU (2) take turns.
+bool threeWays = false;
 std::unique_ptr<GpuGraphics> benchGpu;   // freed before GDI+ shuts down
 GpuGraphics* benchCanvas() {
     if (!gpuVsGdiplus) return gpuCanvas();
-    if (benchWay == 0 || !GpuGraphics::available()) return nullptr;
+    if (benchWay != (threeWays ? 2 : 1) || !GpuGraphics::available()) return nullptr;
     if (!benchGpu) benchGpu = std::make_unique<GpuGraphics>(GpuGraphics::Device::shared());
     return benchGpu.get();
 }
@@ -3929,6 +3944,7 @@ GpuGraphics* benchCanvas() {
 /// Draws one frame exactly as tickAndRender / renderFriendCat do.
 void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings& st, const Scene& scene,
                const claude::Center& bubbles) {
+    look::cpu::forced() = threeWays && benchWay == 1;
     GpuGraphics* gpu = benchCanvas();
     if (gpu && gpu->begin(w, h)) {   // WHISKU_GPU=1: the GPU, read back into the buffer (as the window does)
         gpu->ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
@@ -3988,7 +4004,13 @@ int runRender() {
     auto ms = [&](LARGE_INTEGER a, LARGE_INTEGER b) { return (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)freq.QuadPart; };
 
     std::string log = line("Whisku render benchmark: Windows, %dx%d px (%dx), %d frames per scene each way, paced at 60 fps", w, h, scale, frames);
-    gpuVsGdiplus = commandLineHasFlag(L"--vs-gdiplus");
+    threeWays = commandLineHasFlag(L"--three-ways");
+    gpuVsGdiplus = threeWays || commandLineHasFlag(L"--vs-gdiplus");
+    const int ways = threeWays ? 3 : 2;
+    auto wayName = [&](int way) -> const char* {
+        static const char* three[] = { "GDI+", "pictures", "GPU" };
+        return threeWays ? three[way] : gpuVsGdiplus ? (way == 0 ? "GDI+" : "GPU") : (way == 0 ? "before" : "now");
+    };
     if (gpuVsGdiplus) {
         if (!GpuGraphics::available()) {
             writeLog(L"whisku-bench-render.txt", log + "The GPU can't start: " + GpuGraphics::Device::shared().problem + "\n");
@@ -4004,14 +4026,15 @@ int runRender() {
         look::Result r = readLookFile(*lookFile);
         if (!r.look) { writeLog(L"whisku-bench-render.txt", log + "The look can't be used:\n" + look::problemLines(r.problems)); return 1; }
         lookPaint = std::make_unique<look::Paint>(*r.look);
-        if (gpuVsGdiplus) log += "before = GDI+, now = the GPU, both wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+        if (threeWays) log += "GDI+ = vectors as today, pictures = GDI+ with paint from CPU pictures, GPU = Direct3D; all wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+        else if (gpuVsGdiplus) log += "before = GDI+, now = the GPU, both wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
         else log += "before = this build, no look; now = wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
     } else if (gpuVsGdiplus) {
-        log += "before = GDI+, now = the GPU, no look\n";
+        log += threeWays ? "GDI+, pictures (CPU pictures for paint) and GPU, no look\n" : "before = GDI+, now = the GPU, no look\n";
     } else {
         log += "before = keyboard drawn in full, text set up every frame (as v1.5.0); now = this build\n";
     }
-    log += line("%-16s%-8s%-16s%-8s%-8s%-9s%-15s%-13s%s", "scene", "way", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached",
+    log += line("%-16s%-9s%-16s%-8s%-8s%-9s%-15s%-13s%s", "scene", "way", "draw ms median", "p95", "mean", "step ms", "CPU at 60 fps", "fps reached",
                 "of which waiting for the GPU, median");
     {
         Buffer buf(w, h);
@@ -4021,14 +4044,14 @@ int runRender() {
             const CatSettings st = fixedSettings();
             const Scene& scene = scenes[0];
             claude::Center none;
-            for (int way = 0; way < 2; ++way) {
+            for (int way = 0; way < ways; ++way) {
                 benchWay = way;
                 benchLook = lookPaint.get();
                 LARGE_INTEGER t0, t1;
                 QueryPerformanceCounter(&t0);
                 drawFrame(buf, w, h, p, st, scene, none);
                 QueryPerformanceCounter(&t1);
-                log += line("first frame wearing the look: %s %.1f ms%s", way == 0 ? "GDI+" : "GPU", ms(t0, t1),
+                log += line("first frame wearing the look: %s %.1f ms%s", wayName(way), ms(t0, t1),
                             way == 0 ? "" : " (includes making its pictures)");
             }
             benchWay = 0;
@@ -4063,13 +4086,13 @@ int runRender() {
             while (nowSeconds() < scene.realTimeUntil) { prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); Sleep(16); ++s.frame; }
             next = nowSeconds();
             for (int i = 0; i < 120; ++i, ++s.frame) {
-                if (gpuVsGdiplus) { benchWay = (i / 30) % 2; benchLook = lookPaint.get(); }
+                if (gpuVsGdiplus) { benchWay = (i / 30) % ways; benchLook = lookPaint.get(); }
                 prepare(); p.step(1.0f / 60.0f, rect, s.eng, st); drawFrame(buf, w, h, p, st, scene, bubbles); pace();
             }
-            std::vector<double> draw[2], step[2], waits[2];
-            double seconds[2] = { 0.0, 0.0 };
-            for (int i = 0; i < frames * 2; ++i, ++s.frame) {
-                const int way = (i / 60) % 2;   // 0 = before, 1 = now
+            std::vector<double> draw[3], step[3], waits[3];
+            double seconds[3] = { 0.0, 0.0, 0.0 };
+            for (int i = 0; i < frames * ways; ++i, ++s.frame) {
+                const int way = (i / 60) % ways;   // before / now, or the three ways
                 CatRenderer::useSavedKeyboard = lookPaint || gpuVsGdiplus || way == 1;
                 textcache::useCache = lookPaint || gpuVsGdiplus || way == 1;
                 benchLook = way == 1 || gpuVsGdiplus ? lookPaint.get() : nullptr;
@@ -4091,7 +4114,7 @@ int runRender() {
             CatRenderer::useSavedKeyboard = true;
             textcache::useCache = true;
             benchLook = nullptr;
-            for (int way = 0; way < 2; ++way) {
+            for (int way = 0; way < ways; ++way) {
                 auto mean = [](const std::vector<double>& v) { double t = 0; for (double x : v) t += x; return v.empty() ? 0.0 : t / v.size(); };
                 std::vector<double>& d = draw[way];
                 const double drawMean = mean(d), stepMean = mean(step[way]);
@@ -4105,13 +4128,20 @@ int runRender() {
                 const double waitMedian = wv.empty() ? 0.0 : wv[wv.size() / 2];
                 char fps[16];
                 snprintf(fps, sizeof fps, "%.0f", seconds[way] > 0 ? d.size() / seconds[way] : 0.0);
-                log += line("%-16s%-8s%-16.2f%-8.2f%-8.2f%-9.2f%-15s%-13s%.2f", scene.name, way == 0 ? "before" : "now",
+                log += line("%-16s%-9s%-16.2f%-8.2f%-8.2f%-9.2f%-15s%-13s%.2f", scene.name, wayName(way),
                             pct(0.5), pct(0.95), drawMean, stepMean, cpu, fps, waitMedian);
             }
         }
     }
     if (gpuVsGdiplus && !GpuGraphics::available())
         log += "WARNING: the GPU stopped during the run (" + GpuGraphics::Device::shared().problem + "); \"now\" frames after that were GDI+\n";
+    {
+        PROCESS_MEMORY_COUNTERS mem = {};
+        mem.cb = sizeof mem;
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(), &mem, sizeof mem))
+            log += line("Memory: peak working set %.0f MB, peak private %.0f MB (the whole run)", mem.PeakWorkingSetSize / 1048576.0,
+                        mem.PeakPagefileUsage / 1048576.0);
+    }
     log += "CPU at 60 fps = measured time per frame (moving + drawing) x 60, as a share of one core.\n";
     log += "Sending frames to the screen is extra: see --bench-present.\n";
     writeLog(L"whisku-bench-render.txt", log);
@@ -4119,6 +4149,8 @@ int runRender() {
     benchLook = nullptr;
     benchWay = 0;
     gpuVsGdiplus = false;
+    threeWays = false;
+    look::cpu::forced() = false;
     lookPaint.reset();   // its GDI+ objects can't outlive GDI+
     benchGpu.reset();
     textcache::shutdownGdiplus(token);

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "GpuGraphics.hpp"
+#include "CpuPictures.hpp"
 #include <type_traits>
 #include "LookFile.hpp"
 
@@ -554,6 +555,7 @@ public:
         auto it = pieces_.find(part);
         if (it == pieces_.end()) return;
         if constexpr (std::is_same_v<G, GpuGraphics>) { gpuRigid(g, part, &m); return; }
+        else if (cpu::enabled()) { cpuRigid(g, part, &m); return; }
         Gdiplus::GraphicsState st = g.Save();
         g.MultiplyTransform(&m, Gdiplus::MatrixOrderPrepend);
         for (const auto& piece : it->second) {
@@ -588,6 +590,21 @@ public:
             g.MultiplyTransform(&m, Gdiplus::MatrixOrderPrepend);
             g.drawMesh(pic->tex.srv, v);
             g.Restore(st);
+            return;
+        } else if (cpu::enabled()) {
+            const CpuPic* pic = cpuPicture(part);
+            if (!pic) return;
+            const Gdiplus::RectF r = pic->rect;
+            const int rows = std::max(2, (int)std::ceil(r.Height / 3));
+            std::vector<float> v;
+            auto vert = [&](float x, float y, float uu, float vv) { v.insert(v.end(), { x + shift * weight(y), y, uu, vv }); };
+            for (int k = 0; k < rows; ++k) {
+                const float y0 = r.Y + r.Height * k / rows, y1 = r.Y + r.Height * (k + 1) / rows;
+                const float v0 = (float)k / rows, v1 = (float)(k + 1) / rows;
+                vert(r.X, y0, 0, v0); vert(r.GetRight(), y0, 1, v0); vert(r.X, y1, 0, v1);
+                vert(r.GetRight(), y0, 1, v0); vert(r.GetRight(), y1, 1, v1); vert(r.X, y1, 0, v1);
+            }
+            cpuMesh(g, *pic, v, &m);
             return;
         }
         auto cached = turned_.find(part);
@@ -649,6 +666,35 @@ public:
     }
 
     /// A leg or the tail: every point moved onto the bent shape. The caller clips when `needsClip` says so.
+    /// A bending part's picture as a mesh: columns where the limb's samples are (straight between them, with a few more),
+    /// rows across, every corner moved by the grid exactly as drawMapped moves points (x, y canvas; u, v 0…1).
+    static std::vector<float> limbMesh(Part part, const LimbGrid& grid, Gdiplus::RectF r) {
+        const RestSize rs = restSize(part);
+        const float su = rs.u / 100.0f, sv = rs.v / 100.0f;
+        std::vector<float> us = { -50 };
+        for (float u : grid.columns()) if (u > -50 && u < 150 && u - us.back() > 0.5f) us.push_back(u);
+        std::vector<float> dense;
+        for (size_t i = 0; i < us.size(); ++i) {
+            const float next = i + 1 < us.size() ? us[i + 1] : 150.0f;
+            const int n = std::max(1, (int)std::ceil((next - us[i]) / 4));
+            for (int k = 0; k < n; ++k) dense.push_back(us[i] + (next - us[i]) * k / n);
+        }
+        dense.push_back(150);
+        const float vs[] = { -50, -15, 0, 25, 50, 75, 100, 115, 150 };
+        auto corner = [&](float u, float vv, std::vector<float>& out) {
+            Gdiplus::PointF p = grid.map(u, vv);
+            out.insert(out.end(), { p.X, p.Y, (u * su - r.X) / r.Width, (vv * sv - r.Y) / r.Height });
+        };
+        std::vector<float> v;
+        for (size_t i = 1; i < dense.size(); ++i) {
+            for (size_t j = 1; j < sizeof vs / sizeof vs[0]; ++j) {
+                corner(dense[i - 1], vs[j - 1], v); corner(dense[i], vs[j - 1], v); corner(dense[i - 1], vs[j], v);
+                corner(dense[i], vs[j - 1], v); corner(dense[i], vs[j], v); corner(dense[i - 1], vs[j], v);
+            }
+        }
+        return v;
+    }
+
     template <class G> void drawBending(G& g, Part part, const LimbGrid& grid) const {
         if constexpr (std::is_same_v<G, GpuGraphics>) {
             // The picture on a mesh: columns where the limb's samples are (straight between them, with a few more),
@@ -680,6 +726,11 @@ public:
                 }
             }
             g.drawMesh(pic->tex.srv, v);
+            return;
+        } else if (cpu::enabled()) {
+            const CpuPic* pic = cpuPicture(part);
+            if (!pic) return;
+            cpuMesh(g, *pic, limbMesh(part, grid, pic->rect), nullptr);
             return;
         }
         drawMapped(g, part, [&](float u, float v) { return grid.map(u, v); });
@@ -723,6 +774,9 @@ public:
             g.SetClip(cover ? cover : &own, Gdiplus::CombineModeIntersect);
             g.drawHeadBall(pic->tex.srv, rows, center, tilt);
             g.Restore(st);
+            return;
+        } else if (cpu::enabled()) {
+            cpuHead(g, center, yaw, pitch, tilt, cover);
             return;
         }
         const HeadBall::View view(yaw, pitch);
@@ -817,6 +871,7 @@ public:
         auto it = pieces_.find(Part::Belly);
         if (it == pieces_.end()) return;
         if constexpr (std::is_same_v<G, GpuGraphics>) { gpuRigid(g, Part::Belly, nullptr); return; }   // body-local, inside the paws' clip
+        else if (cpu::enabled()) { cpuRigid(g, Part::Belly, nullptr); return; }
         for (size_t i : pawPieces_) {
             const Piece& piece = it->second[i];
             if (!piece.path) piece.path = makePath(piece, piece.rings);
@@ -827,6 +882,7 @@ public:
     // MARK: Paint as pictures for the GPU (as the Mac's LookPictures)
 
     struct Pic { GpuGraphics::Tex tex; Gdiplus::RectF rect; };
+    struct CpuPic { cpu::Raster raster; Gdiplus::RectF rect; };
 
     /// What comes from the shapes alone, shared by a look and its recolored copies.
     struct Shaped {
@@ -836,6 +892,8 @@ public:
         std::map<Part, std::vector<std::vector<std::vector<float>>>> turned;   // drawShifted's cut belly, made once
         std::map<Part, Pic> pictures;
         bool picturesMade = false;
+        std::map<Part, CpuPic> cpuPictures;   // WHISKU_CPU_PICTURES=1: GDI+ lays these on
+        bool cpuMade = false;
         ~Shaped() { for (auto& kv : pictures) kv.second.tex.release(); }
     };
 
@@ -863,6 +921,209 @@ private:
         if (!picturesMade_) { picturesMade_ = true; makePictures(g); }
         auto it = pictures_.find(part);
         return it == pictures_.end() || !it->second.tex.srv ? nullptr : &it->second;
+    }
+
+    // MARK: Paint as pictures laid on by the CPU (WHISKU_CPU_PICTURES=1; the Mac's LookFallback)
+
+    /// A part's CPU picture (all made the first time GDI+ draws this look with them), 2 pixels a cat unit.
+    const CpuPic* cpuPicture(Part part) const {
+        if (!shaped_->cpuMade) { shaped_->cpuMade = true; makeCpuPictures(); }
+        auto it = shaped_->cpuPictures.find(part);
+        return it == shaped_->cpuPictures.end() ? nullptr : &it->second;
+    }
+
+    void makeCpuPictures() const {
+        for (const auto& [part, list] : pieces_) {
+            const Gdiplus::RectF r = pictureRect(part);
+            const RestSize rs = restSize(part);
+            const float k = 2;
+            const int w = std::max(1, (int)std::ceil(part == Part::Head ? rs.u * k : r.Width * k));
+            const int h = std::max(1, (int)std::ceil(part == Part::Head ? rs.v * k : r.Height * k));
+            const float kx = w / r.Width, ky = h / r.Height;
+            const bool bending = kind(part) == Kind::Bending;
+            const float su = rs.u / 100.0f, sv = rs.v / 100.0f;
+            auto toPx = [&](Gdiplus::PointF p) { return Gdiplus::PointF((p.X - r.X) * kx, (p.Y - r.Y) * ky); };
+            CpuPic pic;
+            pic.rect = r;
+            pic.raster = cpu::Raster(w, h);
+            for (const Piece& piece : list) {
+                const uint32_t color = cpu::premultiplied(piece.color);
+                if (piece.whole) {
+                    cpu::fill({ { { 0, 0 }, { (float)w, 0 }, { (float)w, (float)h }, { 0, (float)h } } }, false, color, pic.raster);
+                    continue;
+                }
+                std::vector<std::vector<Gdiplus::PointF>> rings;
+                if (part == Part::Head && piece.stroke) {
+                    if (!piece.rings.empty()) for (auto& run : HeadBall::cutToMap(piece.rings[0])) rings.push_back(std::move(run.points));
+                } else if (bending) {
+                    for (const auto& ring : piece.rings) {
+                        std::vector<Gdiplus::PointF> pts;
+                        for (const auto& q : ring) pts.emplace_back(q.X * su, q.Y * sv);
+                        rings.push_back(std::move(pts));
+                    }
+                } else {
+                    rings = piece.rings;
+                }
+                if (!piece.stroke) {
+                    for (auto& ring : rings) for (auto& q : ring) q = toPx(q);
+                    cpu::fill(rings, true, color, pic.raster);
+                    continue;
+                }
+                cpu::UnionMask mask(w, h);
+                auto send = [&](const std::vector<Gdiplus::PointF>& tris) {
+                    std::vector<Gdiplus::PointF> px;
+                    px.reserve(tris.size());
+                    for (const auto& q : tris) px.push_back(toPx(q));
+                    mask.add(px);
+                    return true;
+                };
+                for (const auto& line : rings)
+                    lineTriangles(line, piece.width / 2, kx, ky, part == Part::Head, [](float u, float v) { return headScales(u, v); }, send);
+                mask.lay(color, pic.raster);
+            }
+            shaped_->cpuPictures[part] = std::move(pic);
+        }
+    }
+
+    /// Lays a small device-pixel picture over the box x0..x1, y0..y1 (made by `fill(out, left, top)`), inside the
+    /// current clip.
+    template <class G, class Fill> static void pasteDevice(G& g, float x0, float y0, float x1, float y1, Fill fill) {
+        Gdiplus::RectF clip;
+        g.GetClipBounds(&clip);
+        Gdiplus::Matrix m;
+        g.GetTransform(&m);
+        Gdiplus::PointF c[4] = { { clip.X, clip.Y }, { clip.GetRight(), clip.Y }, { clip.X, clip.GetBottom() }, { clip.GetRight(), clip.GetBottom() } };
+        m.TransformPoints(c, 4);
+        float cx0 = c[0].X, cy0 = c[0].Y, cx1 = c[0].X, cy1 = c[0].Y;
+        for (const auto& q : c) { cx0 = std::min(cx0, q.X); cy0 = std::min(cy0, q.Y); cx1 = std::max(cx1, q.X); cy1 = std::max(cy1, q.Y); }
+        const int bx0 = (int)std::floor(std::max(x0, cx0)), by0 = (int)std::floor(std::max(y0, cy0));
+        const int bx1 = (int)std::ceil(std::min(x1, cx1)), by1 = (int)std::ceil(std::min(y1, cy1));
+        if (bx1 <= bx0 || by1 <= by0 || (long long)(bx1 - bx0) * (by1 - by0) > 4096LL * 4096LL) return;
+        cpu::Raster out(bx1 - bx0, by1 - by0);
+        fill(out, (float)bx0, (float)by0);
+        Gdiplus::Bitmap bmp(out.w, out.h, out.w * 4, PixelFormat32bppPARGB, (BYTE*)out.px.data());
+        const Gdiplus::GraphicsState st = g.Save();
+        g.ResetTransform();
+        g.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        g.DrawImage(&bmp, (Gdiplus::REAL)bx0, (Gdiplus::REAL)by0, (Gdiplus::REAL)out.w, (Gdiplus::REAL)out.h);
+        g.Restore(st);
+    }
+
+    /// A picture on a mesh (x, y in user space, then `m` if given; u, v 0…1), through a device-pixel picture.
+    template <class G> void cpuMesh(G& g, const CpuPic& pic, std::vector<float> v, const Gdiplus::Matrix* m) const {
+        if (v.size() < 12) return;
+        Gdiplus::Matrix world;
+        g.GetTransform(&world);
+        if (m) world.Multiply(m, Gdiplus::MatrixOrderPrepend);
+        Gdiplus::REAL e[6];
+        world.GetElements(e);
+        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+        for (size_t i = 0; i + 3 < v.size(); i += 4) {
+            const float x = v[i], y = v[i + 1];
+            v[i] = e[0] * x + e[2] * y + e[4]; v[i + 1] = e[1] * x + e[3] * y + e[5];
+            x0 = std::min(x0, v[i]); y0 = std::min(y0, v[i + 1]); x1 = std::max(x1, v[i]); y1 = std::max(y1, v[i + 1]);
+        }
+        pasteDevice(g, x0, y0, x1, y1, [&](cpu::Raster& out, float left, float top) {
+            for (size_t i = 0; i + 3 < v.size(); i += 4) { v[i] -= left; v[i + 1] -= top; }
+            out.drawTriangles(v, pic.raster);
+        });
+    }
+
+    template <class G> void cpuRigid(G& g, Part part, const Gdiplus::Matrix* m) const {
+        const CpuPic* pic = cpuPicture(part);
+        if (!pic) return;
+        const Gdiplus::RectF r = pic->rect;
+        cpuMesh(g, *pic, { r.X, r.Y, 0, 0, r.GetRight(), r.Y, 1, 0, r.X, r.GetBottom(), 0, 1,
+                           r.GetRight(), r.Y, 1, 0, r.GetRight(), r.GetBottom(), 1, 1, r.X, r.GetBottom(), 0, 1 }, m);
+    }
+
+    /// The head: each pixel's spot on the head ball (as the GPU's shader), worked out on a 4-pixel grid and filled in
+    /// between, cut to the cover.
+    template <class G> void cpuHead(G& g, Gdiplus::PointF center, float yaw, float pitch, float tilt, const Gdiplus::GraphicsPath* cover) const {
+        const CpuPic* pic = cpuPicture(Part::Head);
+        if (!pic) return;
+        const HeadBall::View view(yaw, pitch);
+        const float c = std::cos(tilt), s = std::sin(tilt);
+        Gdiplus::Matrix world;
+        g.GetTransform(&world);
+        Gdiplus::PointF corners[4] = { { -52, -52 }, { 52, -52 }, { -52, 52 }, { 52, 52 } };
+        for (auto& q : corners) q = Gdiplus::PointF(center.X + q.X * c - q.Y * s, center.Y + q.X * s + q.Y * c);
+        world.TransformPoints(corners, 4);
+        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+        for (const auto& q : corners) { x0 = std::min(x0, q.X); y0 = std::min(y0, q.Y); x1 = std::max(x1, q.X); y1 = std::max(y1, q.Y); }
+        Gdiplus::Matrix inv;
+        g.GetTransform(&inv);
+        inv.Invert();
+        Gdiplus::REAL ie[6];
+        inv.GetElements(ie);
+        auto local = [&](float dx, float dy, float& lx, float& ly) {   // device pixel → head-local, before the tilt
+            const float px = ie[0] * dx + ie[2] * dy + ie[4] - center.X, py = ie[1] * dx + ie[3] * dy + ie[5] - center.Y;
+            lx = px * c + py * s; ly = -px * s + py * c;
+        };
+        auto mapUV = [&](float lx, float ly, float& u, float& v) {
+            const float a0 = view.r0[0] * lx + view.r1[0] * ly, a1 = view.r0[1] * lx + view.r1[1] * ly, a2 = view.r0[2] * lx + view.r1[2] * ly;
+            const float c0 = view.r2[0], c1 = view.r2[1], c2 = view.r2[2];
+            bool found = false;
+            float bestZ = -1e9f, p0 = 0, p1 = 0, p2 = 0, bestB = HeadBall::up;
+            for (float b : { HeadBall::up, HeadBall::down }) {
+                const float d0 = 1 / (HeadBall::side * HeadBall::side), d1 = 1 / (b * b), d2 = 1 / (HeadBall::deep * HeadBall::deep);
+                const float A = c0 * c0 * d0 + c1 * c1 * d1 + c2 * c2 * d2, B = 2 * (a0 * c0 * d0 + a1 * c1 * d1 + a2 * c2 * d2);
+                const float C = a0 * a0 * d0 + a1 * a1 * d1 + a2 * a2 * d2 - 1, disc = B * B - 4 * A * C;
+                if (disc < 0) continue;
+                const float z = (-B + std::sqrt(disc)) / (2 * A);
+                const float q0 = a0 + z * c0, q1 = a1 + z * c1, q2 = a2 + z * c2;
+                const bool own = b == HeadBall::up ? q1 <= 0 : q1 >= 0;
+                if (own && z > bestZ) { bestZ = z; p0 = q0; p1 = q1; p2 = q2; bestB = b; found = true; }
+            }
+            if (!found) return false;
+            const float th = std::atan2(p0 / HeadBall::side, p2 / HeadBall::deep);
+            const float ph = std::asin(std::min(1.0f, std::max(-1.0f, p1 / bestB))) * 180 / HeadBall::pi;
+            u = th / (2 * HeadBall::round * HeadBall::pi / 180) + 0.5f;
+            v = (ph - HeadBall::top) / (HeadBall::bottom - HeadBall::top);
+            return u >= 0 && u <= 1 && v >= 0 && v <= 1;
+        };
+        const Gdiplus::GraphicsState st = g.Save();
+        Gdiplus::GraphicsPath own;
+        if (!cover) headCover(own, center, yaw, pitch, tilt);
+        g.SetClip(cover ? cover : &own, Gdiplus::CombineModeIntersect);
+        const cpu::Raster& tex = pic->raster;
+        pasteDevice(g, x0, y0, x1, y1, [&](cpu::Raster& out, float left, float top) {
+            const int step = 4, gw = out.w / step + 2, gh = out.h / step + 2;
+            std::vector<float> gu((size_t)gw * gh), gv((size_t)gw * gh);
+            std::vector<char> ok((size_t)gw * gh);
+            for (int gy = 0; gy < gh; ++gy) for (int gx = 0; gx < gw; ++gx) {
+                float lx, ly;
+                local(left + gx * step + 0.5f, top + gy * step + 0.5f, lx, ly);
+                const size_t i = (size_t)gy * gw + gx;
+                ok[i] = mapUV(lx, ly, gu[i], gv[i]);
+            }
+            auto texel = [&](float u, float v) {
+                return tex.px[(size_t)std::min(tex.h - 1, std::max(0, (int)(v * tex.h))) * tex.w + std::min(tex.w - 1, std::max(0, (int)(u * tex.w)))];
+            };
+            for (int y = 0; y < out.h; ++y) {
+                const int gy = y / step;
+                const float fy = (float)(y % step) / step;
+                for (int x = 0; x < out.w; ++x) {
+                    const int gx = x / step;
+                    const float fx = (float)(x % step) / step;
+                    const size_t a = (size_t)gy * gw + gx, b = a + 1, c2 = a + gw, d = c2 + 1;
+                    uint32_t sample;
+                    if (ok[a] && ok[b] && ok[c2] && ok[d]) {
+                        const float u = (gu[a] * (1 - fx) + gu[b] * fx) * (1 - fy) + (gu[c2] * (1 - fx) + gu[d] * fx) * fy;
+                        const float v = (gv[a] * (1 - fx) + gv[b] * fx) * (1 - fy) + (gv[c2] * (1 - fx) + gv[d] * fx) * fy;
+                        sample = texel(u, v);
+                    } else {   // near the ball's edge: the pixel worked out on its own
+                        float lx, ly, u, v;
+                        local(left + x + 0.5f, top + y + 0.5f, lx, ly);
+                        if (!mapUV(lx, ly, u, v)) continue;
+                        sample = texel(u, v);
+                    }
+                    if (sample >> 24) out.px[(size_t)y * out.w + x] = sample;
+                }
+            }
+        });
+        g.Restore(st);
     }
 
     template <class G> void gpuRigid(G& g, Part part, const Gdiplus::Matrix* m) const {

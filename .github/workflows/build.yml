@@ -85,6 +85,8 @@ jobs:
           cd windows
           start "" /wait Whisku.exe --gpu-check gpu-check ..\tests\looks\ok-everything.whiskulook ..\tests\looks-bench\max-fill-black.whiskulook ..\shared\looks\shorthair.whiskulook ..\shared\looks\orangeWhite.whiskulook
           if exist gpu-check\gpu-check.txt type gpu-check\gpu-check.txt
+          start "" /wait Whisku.exe --gpu-check gpu-check-cpu --cpu-pictures ..\tests\looks\ok-everything.whiskulook ..\tests\looks-bench\max-fill-black.whiskulook ..\shared\looks\shorthair.whiskulook ..\shared\looks\orangeWhite.whiskulook
+          if exist gpu-check-cpu\gpu-check.txt type gpu-check-cpu\gpu-check.txt
 
       # GDI+ and the GPU taking turns on the same frames (two runs, about a minute each, estimated from the frame counts).
       # On the runner the "GPU" is the software
@@ -95,9 +97,9 @@ jobs:
         shell: cmd
         run: |
           cd windows
-          start "" /wait Whisku.exe --bench-render --vs-gdiplus --scale 1 --frames 300
+          start "" /wait Whisku.exe --bench-render --three-ways --scale 1 --frames 300
           if exist whisku-bench-render.txt move /y whisku-bench-render.txt whisku-bench-gpu-no-look.txt
-          start "" /wait Whisku.exe --bench-render --vs-gdiplus --scale 1 --frames 300 --look ..\tests\looks-bench\max-fill-black.whiskulook
+          start "" /wait Whisku.exe --bench-render --three-ways --scale 1 --frames 300 --look ..\tests\looks-bench\max-fill-black.whiskulook
           if exist whisku-bench-render.txt move /y whisku-bench-render.txt whisku-bench-gpu-max-fill.txt
           for %%f in (whisku-bench-gpu-*.txt) do type %%f
 
@@ -113,6 +115,7 @@ jobs:
             windows/preview.png
             windows/look-preview-*.png
             windows/gpu-check/*
+            windows/gpu-check-cpu/*
 
   build-macos:
     runs-on: macos-latest
