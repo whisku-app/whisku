@@ -294,10 +294,10 @@ float4 psHead(VOut i) : SV_Target {
         }
     };
 
-    explicit GpuGraphics(Device& d) : d_(d) { layerPool_.reserve(32); }
+    explicit GpuGraphics(Device& d) : d_(d) { layerPool_.reserve(32); }   // the pool never moves while layers point into it
 
     /// For the checks: called with each picture a non-solid brush is painted into (frame pixels from x0, y0).
-    std::function<void(Gdiplus::Bitmap&, float, float)> onBrushPicture;   // never moves while layers point into it
+    std::function<void(Gdiplus::Bitmap&, float, float)> onBrushPicture;
 
     /// Stops the GPU for good (this frame and every later one are drawn by GDI+): a resource couldn't be made, or the
     /// device was lost (driver update, sleep, a graphics card removed).
