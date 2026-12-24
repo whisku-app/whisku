@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 #include <atomic>
+#include <cstdlib>
 #include <thread>
 #include <cmath>
 #include <cwchar>
@@ -2092,24 +2093,30 @@ inline void waitIdle(int ms) {
 }
 
 /// Makes `l` ready on a thread of its own, then posts it to `hwnd`. No GDI+ object is made there: the Paint makes its
-/// brushes and paths when it's first drawn, on the UI thread.
-inline void prepare(HWND hwnd, const look::Look& l) {
+/// brushes and paths when it's first drawn, on the UI thread. False if no thread could be started.
+inline bool prepare(HWND hwnd, const look::Look& l) {
     const int request = ++latest;
     ++running;
-    std::thread([hwnd, l, request] {
-        struct Done { ~Done() { --running; } } done;
-        std::unique_ptr<look::Paint> paint;
-        try {
-            if (!isLatest(request)) return;   // already replaced: don't even start
-            paint = std::make_unique<look::Paint>(l);
-            if (look::cpu::enabled() && !paint->prepareCpuPictures([request] { return !isLatest(request); })) return;
-        } catch (...) {   // out of memory, say: the cat keeps what it wears
-            paint.reset();
-        }
-        if (!isLatest(request)) return;
-        auto* ready = new Ready{ request, std::move(paint) };
-        if (!PostMessageW(hwnd, WM_LOOK_READY, 0, reinterpret_cast<LPARAM>(ready))) delete ready;
-    }).detach();
+    try {
+        std::thread([hwnd, l, request] {
+            struct Done { ~Done() { --running; } } done;
+            std::unique_ptr<look::Paint> paint;
+            try {
+                if (!isLatest(request)) return;   // already replaced: don't even start
+                paint = std::make_unique<look::Paint>(l);
+                if (look::cpu::enabled() && !paint->prepareCpuPictures([request] { return !isLatest(request); })) return;
+            } catch (...) {   // out of memory, say: the cat keeps what it wears
+                paint.reset();
+            }
+            if (!isLatest(request)) return;
+            auto* ready = new Ready{ request, std::move(paint) };
+            if (!PostMessageW(hwnd, WM_LOOK_READY, 0, reinterpret_cast<LPARAM>(ready))) delete ready;
+        }).detach();
+    } catch (...) {   // out of threads, say
+        --running;
+        return false;
+    }
+    return true;
 }
 
 }  // namespace lookLoader
@@ -2142,14 +2149,13 @@ void wear(AppState& app, const look::Look& l) {
     }
     // Already being got ready: these colors go on when it's ready.
     if (app.wearing && look::sameShapes(*app.wearing, l)) { app.wearing = l; return; }
-    if (!app.hwnd) {   // no window to post to yet (at launch, in self-tests): made here, its pictures when first drawn
+    app.wearing = l;
+    // No window to post to yet (at launch, in self-tests), or no thread to be had: made here, its pictures when first drawn.
+    if (!app.hwnd || !lookLoader::prepare(app.hwnd, l)) {
         lookLoader::cancel();
         app.wearing.reset();
         app.lookPaint = std::make_unique<look::Paint>(l);
-        return;
     }
-    app.wearing = l;
-    lookLoader::prepare(app.hwnd, l);
 }
 
 /// The look with the colors picked but not saved yet on it.
@@ -2173,7 +2179,10 @@ void lookReady(AppState& app, std::unique_ptr<look::Paint> paint) {
     if (!app.wearing) return;
     const look::Look wanted = *app.wearing;
     app.wearing.reset();
-    if (!paint) return;
+    if (!paint) {   // the coat and eye settings go back to the look the cat keeps wearing
+        if (app.lookPaint) wearSettings(app, app.lookPaint->look());
+        return;
+    }
     const look::Look& made = paint->look();
     // Its colors changed while it was being got ready (a save): laid on the same pieces and pictures.
     if (made.name != wanted.name || made.colors != wanted.colors) paint = paint->recolored(wanted);
@@ -7147,5 +7156,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.lookPaint.reset();   // its GDI+ objects can't outlive GDI+
     textcache::shutdownGdiplus(gdipToken);
     if (hMutex) CloseHandle(hMutex);
+    // A loader thread still cutting a huge look (it can't stop in the middle of a shape) mustn't meet the built-in
+    // looks it reads being torn down: end without static destructors then.
+    if (lookLoader::running.load() > 0) std::_Exit(exitCode);
     return exitCode;
 }

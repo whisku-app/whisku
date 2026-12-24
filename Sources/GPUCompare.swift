@@ -268,10 +268,10 @@ enum GPUCompare {
                 // "Keeps drawing" means at least 10 frames a second: a slow machine (GitHub's Mac, a virtual machine,
                 // ticks about 24 a second) passes, a window that froze doesn't.
                 let cgAfterNeeded = Int(10 * (now - start - max(stoppedAt, 0)))
-                // Frames handed to the screen. GitHub's Mac gives every one back without a presented time, so there
-                // "shown" can't be told apart from "dropped"; on a real screen most must be shown.
+                // Frames handed to the screen. GitHub's Mac (a virtual machine) gives every one back without a presented
+                // time, so there "shown" can't be told apart from "dropped"; anywhere else most must be shown.
                 let sent = view.gpuFramesShown + view.gpuFramesNotShown
-                let untimed = view.gpuFramesShown == 0 && sent > 0
+                let untimed = view.gpuFramesShown == 0 && sent > 0 && ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
                 let mostShown = untimed || view.gpuFramesShown * 2 >= sent
                 switch mode {
                 case "startup":
@@ -287,7 +287,7 @@ enum GPUCompare {
                 default:
                     expect(!view.gpuStopped && sent >= 30 && mostShown, "no failures: the GPU draws (\(sent) frames sent, \(view.gpuFramesShown) shown)")
                 }
-                if untimed { print("NOTE  this Mac gives frames back without a presented time (a virtual machine?): \"shown\" isn't checked") }
+                if untimed { print("NOTE  GitHub's Mac gives frames back without a presented time: \"shown\" isn't checked there") }
                 expect(longest < 100, String(format: "the main thread never stalls long (longest %.0f ms, at %.2f s; GPU given up at %.2f s)",
                                              longest, longestAt, stoppedAt))
                 print(String(format: "      GPU ticks %d: shown %d, not shown %d, no drawable %d, longest wait for a drawable %.0f ms",
