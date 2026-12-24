@@ -13,6 +13,8 @@ like. Run it after changing a rule:  python3 tests/looks-bench/make-bench-looks.
 - many-*: as many tiny shapes as the old points allowed; *-alpha: see-through colors (they load with a see-through
   warning and are drawn solid)
 - head-comb-black: one head fill shaped like a comb (120 thin teeth), its outline as long as HEAD_PIECES allowed
+- head-rim-black: head lines at and past the face map's rim (not for speed: the GPU checks draw it, so the pictures'
+  rim rule is checked on Mac and Windows)
 """
 import json
 import math
@@ -364,3 +366,14 @@ write("head25-alpha-black.whiskulook", many_shapes("25 see-through head lines", 
 write("max-stroke-alpha-black.whiskulook", make("Max strokes, see-through", {p: see_through(strokes(p)) for p in ALL}))
 write("head6-alpha-black.whiskulook", make("6 see-through head lines", {"head": see_through(strokes("head"))}))
 write("head-comb-black.whiskulook", make("Head comb", {"head": head_comb()}))
+
+
+def head_rim():
+    """Head lines where the face map stops: a short line in the map's corner (past every turn's reach, pulled onto the
+    rim) and a thick ring 55 units from the middle, just past the rim (the review agent's face-map cases)."""
+    ring = [[round(50 + 55 * math.cos(math.pi * k / 18), 2), round(50 + 55 * math.sin(math.pi * k / 18), 2)] for k in range(37)]
+    return [{"stroke": "#E04020", "width": 4, "smooth": True, "points": [[90, 92], [96, 96], [92, 99]]},
+            {"stroke": "#E04020", "width": 12, "smooth": False, "points": ring}]
+
+
+write("head-rim-black.whiskulook", make("Head lines at the rim", {"head": head_rim()}))

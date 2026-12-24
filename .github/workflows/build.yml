@@ -75,7 +75,18 @@ jobs:
           start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-colors-shorthair-fur.whiskulook look-preview-shorthair-fur.png
           dir look-preview-*.png
 
-      # The GPU drawing (Direct3D 11) against GDI+ in the 8 preview poses; report only for now (the GPU is opt-in).
+      # Look paint from CPU pictures (Windows' way since 12-24) against paint as GDI+ vectors, in the 8 preview poses
+      # (head lines past the face map's rim included): must pass.
+      - name: Check the look pictures against GDI+ vectors
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: cmd
+        run: |
+          cd windows
+          start "" /wait Whisku.exe --gpu-check gpu-check-cpu --cpu-pictures ..\tests\looks\ok-everything.whiskulook ..\tests\looks-bench\max-fill-black.whiskulook ..\shared\looks\shorthair.whiskulook ..\shared\looks\orangeWhite.whiskulook ..\tests\looks-bench\head6-alpha-black.whiskulook ..\tests\looks-bench\head-rim-black.whiskulook
+          if exist gpu-check-cpu\gpu-check.txt type gpu-check-cpu\gpu-check.txt
+          findstr /B /C:"PASS" gpu-check-cpu\gpu-check.txt >nul || exit /b 1
+
+      # The GPU drawing (Direct3D 11) against GDI+ in the same poses; report only (the GPU is opt-in, WHISKU_GPU=1).
       # GitHub's Windows runners have no GPU, so Direct3D runs on Microsoft's software renderer: right for how frames
       # look, not for speed.
       - name: Check the GPU drawing against GDI+ (report only)
@@ -83,10 +94,8 @@ jobs:
         shell: cmd
         run: |
           cd windows
-          start "" /wait Whisku.exe --gpu-check gpu-check ..\tests\looks\ok-everything.whiskulook ..\tests\looks-bench\max-fill-black.whiskulook ..\shared\looks\shorthair.whiskulook ..\shared\looks\orangeWhite.whiskulook
+          start "" /wait Whisku.exe --gpu-check gpu-check ..\tests\looks\ok-everything.whiskulook ..\tests\looks-bench\max-fill-black.whiskulook ..\shared\looks\shorthair.whiskulook ..\shared\looks\orangeWhite.whiskulook ..\tests\looks-bench\head6-alpha-black.whiskulook ..\tests\looks-bench\head-rim-black.whiskulook
           if exist gpu-check\gpu-check.txt type gpu-check\gpu-check.txt
-          start "" /wait Whisku.exe --gpu-check gpu-check-cpu --cpu-pictures ..\tests\looks\ok-everything.whiskulook ..\tests\looks-bench\max-fill-black.whiskulook ..\shared\looks\shorthair.whiskulook ..\shared\looks\orangeWhite.whiskulook
-          if exist gpu-check-cpu\gpu-check.txt type gpu-check-cpu\gpu-check.txt
 
       # GDI+ and the GPU taking turns on the same frames (two runs, about a minute each, estimated from the frame counts).
       # On the runner the "GPU" is the software

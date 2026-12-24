@@ -285,18 +285,21 @@ struct Stretch {
 
 /// How the face map stretches near grid point (x, y), from head ball points a short step away: half a grid unit, or
 /// less near the map's rim so the steps stay inside it (past the rim the map holds still, and its stretch would read
-/// as nothing: a pen there would grow without end). a and c are kept above 0.05 just in case. The Mac's
-/// LookPictures.headStretch.
+/// as nothing: a pen there would grow without end). a and c are kept above 0.05 just in case. In double precision (the
+/// steps near the rim are tiny), as the Mac's LookPictures.headStretch and the website: the same numbers.
 inline Stretch headStretch(float x, float y) {
-    const float r = std::sqrt((x - 50) * (x - 50) + (y - 50) * (y - 50));
-    const float h = std::max(1e-3f, std::min(0.5f, (HeadBall::rim - r) / 2));
-    auto step = [h](HeadBall::Point q, HeadBall::Point o) { return HeadBall::Point{ (q.x - o.x) / (2 * h), (q.y - o.y) / (2 * h), (q.z - o.z) / (2 * h) }; };
-    const HeadBall::Point ju = step(HeadBall::point(x + h, y), HeadBall::point(x - h, y));
-    const HeadBall::Point jv = step(HeadBall::point(x, y + h), HeadBall::point(x, y - h));
-    const float g11 = ju.x * ju.x + ju.y * ju.y + ju.z * ju.z, g12 = ju.x * jv.x + ju.y * jv.y + ju.z * jv.z;
-    const float g22 = jv.x * jv.x + jv.y * jv.y + jv.z * jv.z;
-    const float a = std::max(0.05f, std::sqrt(g11)), b = g12 / a, c = std::max(0.05f, std::sqrt(std::max(0.0f, g22 - b * b)));
-    return { a, b, c };
+    const double r = std::sqrt((x - 50.0) * (x - 50.0) + (y - 50.0) * (y - 50.0));
+    const double rim = 50.0 * 1.72 / 1.7;   // HeadBall::rim
+    const double h = std::max(1e-3, std::min(0.5, (rim - r) / 2));
+    double p[3], q[3], ju[3], jv[3];
+    headBallPoint(x + h, y, p); headBallPoint(x - h, y, q);
+    for (int k = 0; k < 3; ++k) ju[k] = (p[k] - q[k]) / (2 * h);
+    headBallPoint(x, y + h, p); headBallPoint(x, y - h, q);
+    for (int k = 0; k < 3; ++k) jv[k] = (p[k] - q[k]) / (2 * h);
+    const double g11 = ju[0] * ju[0] + ju[1] * ju[1] + ju[2] * ju[2], g12 = ju[0] * jv[0] + ju[1] * jv[1] + ju[2] * jv[2];
+    const double g22 = jv[0] * jv[0] + jv[1] * jv[1] + jv[2] * jv[2];
+    const double a = std::max(0.05, std::sqrt(g11)), b = g12 / a, c = std::max(0.05, std::sqrt(std::max(0.0, g22 - b * b)));
+    return { (float)a, (float)b, (float)c };
 }
 
 /// A line with round ends and joins as triangles (picture units, in threes), handed to `send` in batches of about

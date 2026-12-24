@@ -13,7 +13,8 @@ swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" -module-cache-p
 cd "$ROOT"
 "$CHECK_DIR/whisku-gpu-check" --gpu-check none shared/looks/shorthair.whiskulook shared/looks/orangeWhite.whiskulook \
   tests/looks-bench/max-fill-black.whiskulook tests/looks-bench/head6-alpha-black.whiskulook \
-  tests/looks-bench/comb-all-black.whiskulook tests/looks/ok-everything.whiskulook | tee "$CHECK_DIR/gpu-check.txt"
+  tests/looks-bench/comb-all-black.whiskulook tests/looks-bench/head-rim-black.whiskulook tests/looks/ok-everything.whiskulook \
+  | tee "$CHECK_DIR/gpu-check.txt"
 grep -q "^SKIP" "$CHECK_DIR/gpu-check.txt" && exit 0
 # When the GPU fails: each failure simulated in a real cat window (3 seconds each). The GPU must be given up only where
 # it keeps failing, Core Graphics must keep drawing, the look must keep its paint, the main thread mustn't stall.
