@@ -151,7 +151,7 @@ final class LookPictures {
 
     /// A line with round ends and joins, as triangles (device pixels), handed to `send` in batches of about `batch`
     /// points; `send` returns false to stop, and then so does this. The work grows with the line's points, not its
-    /// length: a quad per piece, a fan over only the outside of each turn (none where the gap wouldn't show), and a disc
+    /// length: a quad per piece, a fan over only the outside of each turn (one triangle for a tiny one), and a disc
     /// at each end. `scales`: cat units per picture unit across x and y at a point. The head's map is stretched, so a line
     /// there is as wide as it is on the head ball, and its pieces are cut every 5 cat units on the ball (as the Core
     /// Graphics drawing cuts them) so the width follows the stretch. Nil: 1, 1.
@@ -201,11 +201,13 @@ final class LookPictures {
             let d = CGVector(dx: dx / len, dy: dy / len)
             if let d0 = prevDir {
                 // The turn at prev. The normal n is the direction turned +90 degrees: turning toward +n leaves the gap
-                // on the -n side, and the other way round. Only the gap gets a fan, and only if it would show.
+                // on the -n side, and the other way round. Only the gap gets a fan, even a tiny one (one triangle): on a
+                // stretched map a straight line turns a little at every joint, and an unfilled sliver opens multisamples
+                // as a faint seam across a thick line (found by the feature agent on the website).
                 let turn = atan2(d0.dx * d.dy - d0.dy * d.dx, d0.dx * d.dx + d0.dy * d.dy)
-                if half * abs(turn) * max(pxX / sPrev.0, pxY / sPrev.1) > 0.2 {
+                if abs(turn) > 1e-6 {
                     let n0 = atan2(d0.dx, -d0.dy)
-                    let steps = Int((abs(turn) / (2 * .pi) * CGFloat(sides(sPrev))).rounded(.up))
+                    let steps = max(1, Int((abs(turn) / (2 * .pi) * CGFloat(sides(sPrev))).rounded(.up)))
                     fan(prev, sPrev, from: turn > 0 ? n0 + .pi : n0, sweep: turn, steps: steps)
                 }
             }

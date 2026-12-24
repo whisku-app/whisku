@@ -263,8 +263,8 @@ private:
 
 /// A line with round ends and joins as triangles (picture units, in threes), handed to `send` in batches of about
 /// `batch` points; `send` returns false to stop, and then so does this (the Mac's LookPictures.lineTriangles). The work
-/// grows with the line's points, not its length: a quad per piece, a fan over only the outside of each turn (none where
-/// the gap wouldn't show), a disc at each end. `pxX`, `pxY`: picture pixels per unit. `stretched`: the head's map, where
+/// grows with the line's points, not its length: a quad per piece, a fan over only the outside of each turn (one triangle
+/// for a tiny one), a disc at each end. `pxX`, `pxY`: picture pixels per unit. `stretched`: the head's map, where
 /// `scales(x, y)` gives cat units per unit across x and y, so the line is as wide as on the head ball, and pieces are cut
 /// every 5 cat units on the ball; otherwise straight stretches are drawn as one piece.
 template <class Scales, class Send>
@@ -314,10 +314,11 @@ inline bool lineTriangles(const std::vector<Gdiplus::PointF>& line, float half, 
         const float ex = dx / len, ey = dy / len;
         if (haveDir) {
             // Turning toward +n (the direction turned +90 degrees) leaves the gap on the -n side, and the other way round.
+            // Every gap gets a fan, even a tiny one (one triangle): an unfilled sliver shows as a faint seam.
             const float turn = std::atan2(d0x * ey - d0y * ex, d0x * ex + d0y * ey);
-            if (half * std::fabs(turn) * std::max(pxX / sPrev.first, pxY / sPrev.second) > 0.2f) {
+            if (std::fabs(turn) > 1e-6f) {
                 const float n0 = std::atan2(d0x, -d0y);
-                const int steps = (int)std::ceil(std::fabs(turn) / twoPi * sides(sPrev));
+                const int steps = std::max(1, (int)std::ceil(std::fabs(turn) / twoPi * sides(sPrev)));
                 fan(prev, sPrev, turn > 0 ? n0 + twoPi / 2 : n0, turn, steps);
             }
         }
