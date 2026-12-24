@@ -19,6 +19,7 @@
 #include <wtsapi32.h>
 #include <string>
 #include <vector>
+#include <atomic>
 #include <thread>
 #include <cmath>
 #include <cwchar>
@@ -95,6 +96,7 @@ constexpr UINT WM_WAKE_EXISTING = WM_APP + 2;
 constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 3;
 constexpr UINT WM_UPDATE_DOWNLOAD_DONE = WM_APP + 4;
 constexpr UINT WM_REQUEST_QUIT = WM_APP + 5; // posted by a newer / elevated instance that is taking over
+constexpr UINT WM_LOOK_READY = WM_APP + 6;   // the look loader: a look got ready off the UI thread (lookLoader::Ready)
 constexpr UINT_PTR TIMER_RENDER = 1;
 constexpr UINT_PTR TIMER_OFFER_HOOKS = 2;   // once, a few seconds after launch
 constexpr int HOTKEY_CLICKTHROUGH_ID = 101;
@@ -182,6 +184,9 @@ struct AppState {
     InputEngine input;
     CatPhysics physics;
     std::unique_ptr<look::Paint> lookPaint;   // the look the cat wears (nil: none to wear, the coat setting's cat)
+    /// The look being got ready off the UI thread (lookLoader), as its file is, without colors picked but not saved;
+    /// none when the cat already wears what was last asked for.
+    std::optional<look::Look> wearing;
     /// Settings > Cat's color row: colors picked but not saved yet (none: taken off), for the look in `draftFile`. The
     /// cat shows them; Save writes them into the file, Reset throws them away (ColorDraft on the Mac).
     std::wstring draftFile;
@@ -2061,42 +2066,92 @@ inline void remove(const std::wstring& file) {
 
 }  // namespace looks
 
-/// The look ready to draw: the same look with other colors reuses what's drawn now (its pieces and pictures).
-std::unique_ptr<look::Paint> paintFor(const look::Look& l, const std::unique_ptr<look::Paint>& current) {
-    if (current && look::sameShapes(current->look(), l)) return current->recolored(l);
-    return std::make_unique<look::Paint>(l);
+/// Gets a look ready off the UI thread: cut into pieces and made into pictures (GDI+ lays those on). A huge look
+/// takes a while; the cat keeps what it wears until the new one is ready, and a newer request replaces an older one
+/// (its work stops part way and its result is dropped). The Mac's LookLoader.
+namespace lookLoader {
+
+/// What a request posts back to the window with WM_LOOK_READY (paint null: it couldn't be made).
+struct Ready {
+    int request;
+    std::unique_ptr<look::Paint> paint;
+};
+
+inline std::atomic<int> latest{0};
+inline std::atomic<int> running{0};   // threads still at work
+
+/// Drops whatever is being got ready (its result won't be worn).
+inline void cancel() { ++latest; }
+
+inline bool isLatest(int request) { return request == latest.load(); }
+
+/// At quit, after cancel(): waits (up to `ms`) for the threads to stop, so none is still reading the built-in looks
+/// while the app shuts down. A cancelled one stops at its next shape or batch.
+inline void waitIdle(int ms) {
+    for (int waited = 0; running.load() > 0 && waited < ms; waited += 5) Sleep(5);
 }
 
-/// Wears a look: the coat setting becomes its base cat, and the eye color setting the closest of the six to its eye
-/// color (what Cat Link sends). `notifyFriend`: save and tell Cat Link if either changed.
-void wear(AppState& app, const look::Look& l, bool notifyFriend) {
-    app.lookPaint = paintFor(l, app.lookPaint);
-    const CatCoatTheme coat = app.lookPaint->baseCoat;   // the Shorthair, not the black cat its look is drawn on
+/// Makes `l` ready on a thread of its own, then posts it to `hwnd`. No GDI+ object is made there: the Paint makes its
+/// brushes and paths when it's first drawn, on the UI thread.
+inline void prepare(HWND hwnd, const look::Look& l) {
+    const int request = ++latest;
+    ++running;
+    std::thread([hwnd, l, request] {
+        struct Done { ~Done() { --running; } } done;
+        std::unique_ptr<look::Paint> paint;
+        try {
+            if (!isLatest(request)) return;   // already replaced: don't even start
+            paint = std::make_unique<look::Paint>(l);
+            if (look::cpu::enabled() && !paint->prepareCpuPictures([request] { return !isLatest(request); })) return;
+        } catch (...) {   // out of memory, say: the cat keeps what it wears
+            paint.reset();
+        }
+        if (!isLatest(request)) return;
+        auto* ready = new Ready{ request, std::move(paint) };
+        if (!PostMessageW(hwnd, WM_LOOK_READY, 0, reinterpret_cast<LPARAM>(ready))) delete ready;
+    }).detach();
+}
+
+}  // namespace lookLoader
+
+/// The coat setting becomes the look's base cat, and the eye color setting the closest of the six to its eye color
+/// (what Cat Link sends). Saved and sent to Cat Link if either changed (at launch Cat Link isn't set up yet: it sends
+/// them when it starts).
+void wearSettings(AppState& app, const look::Look& l) {
+    const CatCoatTheme coat = look::Paint::baseCoatOf(l.base);   // the Shorthair, not the black cat its look is drawn on
     EyeColorTheme eye = defaultEyeFor(coat);
-    if (auto e = app.lookPaint->color(look::ColorKey::Eyes)) eye = nearestEye({ e->GetR(), e->GetG(), e->GetB(), 255 });
+    const auto colors = look::Paint::colorsOf(l);
+    if (auto e = colors.find(look::ColorKey::Eyes); e != colors.end()) eye = nearestEye({ e->second.r, e->second.g, e->second.b, 255 });
     if (app.settings.coatTheme == coat && app.settings.eyeTheme == eye) return;
     app.settings.coatTheme = coat;
     app.settings.eyeTheme = eye;
-    if (notifyFriend) {
-        app.settings.saveToRegistry();
-        app.link.profileChanged();
+    app.settings.saveToRegistry();
+    app.link.profileChanged();
+}
+
+/// Wears a look (as its file is, without colors picked but not saved): its settings at once (wearSettings), and its
+/// paint at once if only colors change, else when the look loader has it ready.
+void wear(AppState& app, const look::Look& l) {
+    wearSettings(app, l);
+    // The same shapes as on the cat: only colors change, so the pieces and pictures are shared (recolored).
+    if (app.lookPaint && look::sameShapes(app.lookPaint->look(), l)) {
+        lookLoader::cancel();   // a look still being got ready mustn't land on top of this
+        app.wearing.reset();
+        app.lookPaint = app.lookPaint->recolored(l);
+        return;
     }
+    // Already being got ready: these colors go on when it's ready.
+    if (app.wearing && look::sameShapes(*app.wearing, l)) { app.wearing = l; return; }
+    if (!app.hwnd) {   // no window to post to yet (at launch, in self-tests): made here, its pictures when first drawn
+        lookLoader::cancel();
+        app.wearing.reset();
+        app.lookPaint = std::make_unique<look::Paint>(l);
+        return;
+    }
+    app.wearing = l;
+    lookLoader::prepare(app.hwnd, l);
 }
 
-/// Every cat is a look file (the four built-in cats too). Puts on the look in `file`.
-void setLook(AppState& app, const std::wstring& file) {
-    const look::Look* l = looks::find(file);
-    if (!l) return;
-    looks::setSelected(file);
-    wear(app, *l, true);
-}
-
-/// At launch, and each time Settings opens: read the folder again, then wear the chosen look as its file is now (an AI
-/// agent may have changed it), or another if it's gone or no longer valid (looks::preferred). The four built-in cats are
-/// saved as looks at the first start (an update from 1.5 keeps the cat and eye color worn so far), and again whenever
-/// the folder has no looks.
-/// `notifyFriend`: save and tell Cat Link if the base cat or eye color changed (from Settings; at launch Cat Link isn't
-/// set up yet and sends the profile when it starts).
 /// The look with the colors picked but not saved yet on it.
 look::Look drafted(const AppState& app, const look::Look& l) {
     look::Look out = l;
@@ -2106,6 +2161,40 @@ look::Look drafted(const AppState& app, const look::Look& l) {
     return out;
 }
 
+/// Lays the colors picked but not saved on the cat, if they're for its look and it's on the cat (a look still being got
+/// ready gets them when it's ready: lookReady).
+void layDraft(AppState& app) {
+    if (app.wearing || !app.lookPaint || app.draft.empty() || app.draftFile != looks::selected()) return;
+    app.lookPaint = app.lookPaint->recolored(drafted(app, app.lookPaint->look()));
+}
+
+/// WM_LOOK_READY: the look last asked for is ready (null: it couldn't be made, and the cat keeps what it wears).
+void lookReady(AppState& app, std::unique_ptr<look::Paint> paint) {
+    if (!app.wearing) return;
+    const look::Look wanted = *app.wearing;
+    app.wearing.reset();
+    if (!paint) return;
+    const look::Look& made = paint->look();
+    // Its colors changed while it was being got ready (a save): laid on the same pieces and pictures.
+    if (made.name != wanted.name || made.colors != wanted.colors) paint = paint->recolored(wanted);
+    app.lookPaint = std::move(paint);
+    layDraft(app);
+}
+
+/// Every cat is a look file (the four built-in cats too). Puts on the look in `file`.
+void setLook(AppState& app, const std::wstring& file) {
+    const look::Look* l = looks::find(file);
+    if (!l) return;
+    looks::setSelected(file);
+    wear(app, *l);
+}
+
+/// At launch, and each time Settings opens: read the folder again, then wear the chosen look as its file is now (an AI
+/// agent may have changed it), or another if it's gone or no longer valid (looks::preferred). The four built-in cats are
+/// saved as looks at the first start (an update from 1.5 keeps the cat and eye color worn so far), and again whenever
+/// the folder has no looks.
+/// A changed base cat or eye color is saved and sent to Cat Link (wearSettings); `notifyFriend` false (at launch, Reset)
+/// also saves the settings when nothing changed.
 void applySelectedLook(AppState& app, bool notifyFriend = false) {
     looks::reload();
     const bool worn = looks::find(looks::selected()) != nullptr;
@@ -2118,13 +2207,15 @@ void applySelectedLook(AppState& app, bool notifyFriend = false) {
     looks::findBuiltinLooks();
     if (!looks::find(looks::selected())) looks::setSelected(looks::preferred(app.settings.coatTheme));
     if (const look::Look* l = looks::find(looks::selected())) {
-        wear(app, *l, notifyFriend);
+        wear(app, *l);
         if (!notifyFriend) app.settings.saveToRegistry();
         // Colors picked but not saved stay on the cat (only for this look).
-        if (app.draftFile == looks::selected()) app.lookPaint = paintFor(drafted(app, *l), app.lookPaint);
+        if (app.draftFile == looks::selected()) layDraft(app);
         else { app.draftFile.clear(); app.draft.clear(); }
     } else {   // nothing to wear (the folder can't be written): the coat setting's cat
         looks::setSelected(L"");
+        lookLoader::cancel();   // a look still being got ready mustn't land on top of this
+        app.wearing.reset();
         app.lookPaint.reset();
     }
 }
@@ -2141,7 +2232,10 @@ void draftColor(AppState& app, look::ColorKey key, const std::optional<look::Col
     if (looks::sameColor(looks::ownColor(*l, key), color)) app.draft.erase(key);   // its own color again: no change
     else app.draft[key] = color;
     if (app.draft.empty()) app.draftFile.clear();
-    app.lookPaint = paintFor(drafted(app, *l), app.lookPaint);
+    // Only the cat's colors change: its pieces and pictures stay (if its look isn't on the cat yet, it's put on first).
+    if (app.wearing || !app.lookPaint || !look::sameShapes(app.lookPaint->look(), *l)) wear(app, *l);
+    else app.lookPaint = app.lookPaint->recolored(*l);
+    layDraft(app);
 }
 
 bool hasUnsavedColors(const AppState& app) { return !app.draft.empty(); }
@@ -2873,6 +2967,15 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (app) quitApp(*app);
             return 0;
 
+        case WM_LOOK_READY: {   // from the look loader's thread
+            std::unique_ptr<lookLoader::Ready> ready(reinterpret_cast<lookLoader::Ready*>(lParam));
+            if (app && ready && lookLoader::isLatest(ready->request)) {
+                lookReady(*app, std::move(ready->paint));
+                app->frames.wake(nowSeconds());   // shown at once, even by a sleeping cat
+            }
+            return 0;
+        }
+
         case WM_COPYDATA: {   // from `Whisku.exe --claude-hook` (a Claude Code hook)
             const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
             if (!app || !cds || cds->dwData != claude::COPYDATA_ID || !cds->lpData || cds->cbData < sizeof(wchar_t) || cds->cbData > 8192) return FALSE;
@@ -3603,6 +3706,7 @@ int runGpuCheck() {
         auto drawBoth = [&](const CatPhysics& p, const CatSettings& st, const look::Paint* paint, std::vector<BYTE>& ga, std::vector<BYTE>& gb) {
             std::fill(ga.begin(), ga.end(), 0);
             {
+                look::cpu::forced() = false;   // GDI+ with paint as vectors: what the other way is checked against
                 Gdiplus::Bitmap bmp(W, H, W * 4, PixelFormat32bppPARGB, ga.data());
                 Gdiplus::Graphics g(&bmp);
                 g.Clear(Gdiplus::Color(0, 0, 0, 0));
@@ -3617,7 +3721,7 @@ int runGpuCheck() {
                 g.Clear(Gdiplus::Color(0, 0, 0, 0));
                 g.ScaleTransform((float)W / CatPhysics::CanvasWidth, (float)H / CatPhysics::CanvasHeight);
                 CatRenderer::draw(g, p, st, paint);
-                look::cpu::forced() = false;
+                look::cpu::forced().reset();
                 return true;
             }
             if (!gpu->begin(W, H)) return false;
@@ -3817,6 +3921,7 @@ int runGpuCheck() {
         snprintf(sum, sizeof sum, "%s: %d frames, at most %.2f%% of pixels differ by over 32\n", failures ? "FAILED" : "PASS", frames, worst);
         report = sum + report;
         gpu.reset();
+        look::cpu::forced().reset();
     }
     textcache::shutdownGdiplus(token);
     writeLog(reportPath.c_str(), report);
@@ -3944,7 +4049,7 @@ GpuGraphics* benchCanvas() {
 /// Draws one frame exactly as tickAndRender / renderFriendCat do.
 void drawFrame(Buffer& buf, int w, int h, const CatPhysics& p, const CatSettings& st, const Scene& scene,
                const claude::Center& bubbles) {
-    look::cpu::forced() = threeWays && benchWay == 1;
+    if (threeWays) look::cpu::forced() = benchWay == 1;   // GDI+ (0) with paint as vectors, (1) from CPU pictures
     GpuGraphics* gpu = benchCanvas();
     if (gpu && gpu->begin(w, h)) {   // WHISKU_GPU=1: the GPU, read back into the buffer (as the window does)
         gpu->ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
@@ -4026,7 +4131,7 @@ int runRender() {
         look::Result r = readLookFile(*lookFile);
         if (!r.look) { writeLog(L"whisku-bench-render.txt", log + "The look can't be used:\n" + look::problemLines(r.problems)); return 1; }
         lookPaint = std::make_unique<look::Paint>(*r.look);
-        if (threeWays) log += "GDI+ = vectors as today, pictures = GDI+ with paint from CPU pictures, GPU = Direct3D; all wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
+        if (threeWays) log += "GDI+ = paint as vectors (the old way), pictures = GDI+ with paint from CPU pictures (the default), GPU = Direct3D; all wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
         else if (gpuVsGdiplus) log += "before = GDI+, now = the GPU, both wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
         else log += "before = this build, no look; now = wearing the look \"" + r.look->name + "\" (base " + look::baseName(r.look->base) + ")\n";
     } else if (gpuVsGdiplus) {
@@ -4158,7 +4263,7 @@ int runRender() {
     benchWay = 0;
     gpuVsGdiplus = false;
     threeWays = false;
-    look::cpu::forced() = false;
+    look::cpu::forced().reset();
     lookPaint.reset();   // its GDI+ objects can't outlive GDI+
     benchGpu.reset();
     textcache::shutdownGdiplus(token);
@@ -4173,7 +4278,7 @@ int runPresent() {
     Gdiplus::GdiplusStartupInput in;
     ULONG_PTR token = 0;
     Gdiplus::GdiplusStartup(&token, &in, nullptr);
-    // `--look <file>`: the cat wears it (the drawing way comes from WHISKU_GPU / WHISKU_CPU_PICTURES, as in the app).
+    // `--look <file>`: the cat wears it (the drawing way comes from WHISKU_GPU / WHISKU_CPU_PICTURES=0, as in the app).
     std::unique_ptr<look::Paint> lookPaint;
     if (auto lookFile = stringArgument(L"--look")) {
         look::Result r = readLookFile(*lookFile);
@@ -4546,6 +4651,89 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
     return log;
 }
 
+/// Collects what the look loader posts (lookLoaderSelfTest).
+LRESULT CALLBACK lookLoaderTestProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_LOOK_READY) {
+        auto* landed = reinterpret_cast<std::vector<std::unique_ptr<lookLoader::Ready>>*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        std::unique_ptr<lookLoader::Ready> ready(reinterpret_cast<lookLoader::Ready*>(lParam));
+        if (landed) landed->push_back(std::move(ready));
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+/// The look loader (a look got ready off the UI thread) and its pictures, which can stop part way. Adds to `failures`.
+std::string lookLoaderSelfTest(const std::wstring& fixtures, int& failures) {
+    std::string log;
+    auto expect = [&](bool ok, const std::string& what) {
+        log += (ok ? "PASS  " : "FAIL  ") + what + "\n";
+        if (!ok) ++failures;
+    };
+    const look::Result small = readLookFile(fixtures + L"\\ok-everything.whiskulook");
+    const look::Result big = readLookFile(fixtures + L"\\ok-at-limits.whiskulook");
+    if (!small.look || !big.look) {
+        expect(false, "look loader: its test looks can be read");
+        return log;
+    }
+    auto madeAlready = [](const look::Paint& p) { return p.prepareCpuPictures([] { return true; }); };   // true only if made
+    {
+        look::Paint paint(*big.look);
+        const bool stopped = !paint.prepareCpuPictures([] { return true; });
+        const bool notKept = !madeAlready(paint);
+        const bool made = paint.prepareCpuPictures(nullptr) && madeAlready(paint);
+        expect(stopped && notKept && made, "look pictures: stopped part way, nothing is kept; made in full later");
+    }
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = lookLoaderTestProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"WhiskuLookLoaderTest";
+    RegisterClassW(&wc);
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    std::vector<std::unique_ptr<lookLoader::Ready>> landed;
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&landed));
+    auto pump = [&](int ms, const std::function<bool()>& done) {
+        const ULONGLONG end = GetTickCount64() + ms;
+        MSG msg;
+        while (GetTickCount64() < end && !(done && done())) {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+            Sleep(5);
+        }
+    };
+    auto latestLanded = [&] {
+        int n = 0;
+        for (const auto& r : landed) if (lookLoader::isLatest(r->request)) ++n;
+        return n;
+    };
+    if (!hwnd) {
+        expect(false, "look loader: a window for its test");
+    } else {
+        lookLoader::prepare(hwnd, *small.look);
+        pump(30000, [&] { return !landed.empty(); });
+        expect(landed.size() == 1 && lookLoader::isLatest(landed[0]->request) && landed[0]->paint
+                   && landed[0]->paint->look().name == small.look->name && madeAlready(*landed[0]->paint),
+               "look loader: a look lands ready, its pictures made");
+        landed.clear();
+        lookLoader::prepare(hwnd, *big.look);
+        lookLoader::prepare(hwnd, *small.look);
+        pump(30000, [&] { return latestLanded() > 0; });
+        pump(300, nullptr);   // anything else still on its way
+        bool newer = latestLanded() == 1;
+        for (const auto& r : landed) if (lookLoader::isLatest(r->request)) newer = newer && r->paint && r->paint->look().name == small.look->name;
+        expect(newer, "look loader: a newer request replaces an older one (only the newer is worn)");
+        landed.clear();
+        lookLoader::prepare(hwnd, *big.look);
+        lookLoader::cancel();
+        pump(2000, nullptr);
+        expect(latestLanded() == 0, "look loader: a cancelled look isn't worn");
+        lookLoader::waitIdle(10000);
+        expect(lookLoader::running.load() == 0, "look loader: its threads stop once cancelled");
+        landed.clear();
+        DestroyWindow(hwnd);
+    }
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    return log;
+}
+
 /// `Whisku.exe --look-selftest <folder>`: the shared look test files (tests/looks), the same ones the Mac app
 /// checks. Writes whisku-look-selftest.txt.
 int runLookSelfTest() {
@@ -4575,6 +4763,7 @@ int runLookSelfTest() {
         return readLookFile(dir + L"\\" + utf8ToWide(file));
     }, files, failures, [&](int& f) { return lookLibrarySelfTest(dir, f); },
        [](const look::Look& l, look::Part part) { return look::Paint(l).drawnPoints(part); });
+    log += lookLoaderSelfTest(dir, failures);
     bench::writeLog(L"whisku-look-selftest.txt", log);
     return failures == 0 ? 0 : 1;
 }
@@ -6879,6 +7068,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     );
     if (!app.hwnd) {
         if (app.menuOwnerHwnd) DestroyWindow(app.menuOwnerHwnd);
+        lookLoader::cancel();
+        lookLoader::waitIdle(2000);
         app.lookPaint.reset();   // its GDI+ objects can't outlive GDI+
         textcache::shutdownGdiplus(gdipToken);
         if (hMutex) CloseHandle(hMutex);
@@ -6951,6 +7142,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     g_app = nullptr;
+    lookLoader::cancel();    // a look being got ready is dropped (it holds no GDI+ objects)
+    lookLoader::waitIdle(2000);
     app.lookPaint.reset();   // its GDI+ objects can't outlive GDI+
     textcache::shutdownGdiplus(gdipToken);
     if (hMutex) CloseHandle(hMutex);

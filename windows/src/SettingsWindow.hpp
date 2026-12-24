@@ -94,12 +94,19 @@ inline std::vector<look::Color> palette(look::ColorKey key) {
              { 0x7A, 0x5A, 0x50, 255 }, { 0x4A, 0x33, 0x2C, 255 }, { 0x2A, 0x25, 0x22, 255 } };
 }
 
-/// What the cat shows for `key`: the worn look's color (over its base's own), or for the eyes its base cat's own eye
-/// color. None: no color.
+/// What the cat shows for `key` (or will, once the look being got ready is on it): the worn look's color (over its
+/// base's own), or for the eyes its base cat's own eye color. None: no color.
 inline std::optional<look::Color> shownColor(AppState& app, look::ColorKey key) {
-    if (!app.lookPaint) return key == look::ColorKey::Eyes ? std::optional<look::Color>(eyeLookColor(app.settings.eyeTheme)) : std::nullopt;
-    if (auto c = app.lookPaint->color(key)) return look::Color{ c->GetR(), c->GetG(), c->GetB(), c->GetA() };
-    if (key == look::ColorKey::Eyes) return eyeLookColor(defaultEyeFor(app.lookPaint->baseCoat));
+    const look::Look* worn = app.wearing ? &*app.wearing : app.lookPaint ? &app.lookPaint->look() : nullptr;
+    if (!worn) return key == look::ColorKey::Eyes ? std::optional<look::Color>(eyeLookColor(app.settings.eyeTheme)) : std::nullopt;
+    look::Look colorsOnly;   // its base and colors, not its paint
+    colorsOnly.base = worn->base;
+    colorsOnly.colors = worn->colors;
+    // A worn look has the colors picked but not saved on it already; one being got ready gets them when it's ready.
+    if (app.wearing && app.draftFile == looks::selected()) colorsOnly = drafted(app, colorsOnly);
+    const auto colors = look::Paint::colorsOf(colorsOnly);
+    if (auto it = colors.find(key); it != colors.end()) return it->second;
+    if (key == look::ColorKey::Eyes) return eyeLookColor(defaultEyeFor(look::Paint::baseCoatOf(worn->base)));
     return std::nullopt;
 }
 

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace look {
@@ -190,16 +191,19 @@ inline uint32_t premultiplied(Gdiplus::Color c) {
     return ch(c.GetB()) | ch(c.GetG()) << 8 | ch(c.GetR()) << 16 | a << 24;
 }
 
-/// Set by the bench (--three-ways) for the frames it draws with CPU pictures.
-inline bool& forced() { static bool f = false; return f; }
+/// Set by the bench (--three-ways) and the check for the frames they draw one way or the other (true: pictures,
+/// false: vectors); unset, the app's own way.
+inline std::optional<bool>& forced() { static std::optional<bool> f; return f; }
 
-/// Whether GDI+ draws look paint from CPU pictures (WHISKU_CPU_PICTURES=1, for the comparison with vectors and the GPU).
+/// Whether GDI+ draws look paint from CPU pictures: yes, unless WHISKU_CPU_PICTURES=0 (paint as vectors every frame,
+/// the old way, kept for comparisons).
 inline bool enabled() {
+    if (forced()) return *forced();
     static const bool on = [] {
         wchar_t v[8] = {};
-        return GetEnvironmentVariableW(L"WHISKU_CPU_PICTURES", v, 8) && v[0] == L'1';
+        return !(GetEnvironmentVariableW(L"WHISKU_CPU_PICTURES", v, 8) && v[0] == L'0');
     }();
-    return on || forced();
+    return on;
 }
 
 }  // namespace cpu

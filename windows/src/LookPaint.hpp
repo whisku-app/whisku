@@ -6,6 +6,7 @@
 
 #include "GpuGraphics.hpp"
 #include "CpuPictures.hpp"
+#include <functional>
 #include <type_traits>
 #include "LookFile.hpp"
 
@@ -388,6 +389,27 @@ public:
     }
 
     explicit Paint(const Look& look) : Paint(look, baseCoatOf(look.base)) {}
+
+    /// Makes the CPU pictures now, unless they're made already (the look loader calls it off the UI thread, before
+    /// the look is drawn). False if `isCancelled` stopped it part way: then nothing is kept.
+    bool prepareCpuPictures(const std::function<bool()>& isCancelled) const {
+        if (shaped_->cpuMade) return true;
+        std::map<Part, CpuPic> made;
+        if (!makeCpuPictures(made, isCancelled)) return false;
+        shaped_->cpuPictures = std::move(made);
+        shaped_->cpuMade = true;
+        return true;
+    }
+
+    /// A look's own colors with its base's under them (what setColors uses), without cutting its shapes.
+    static std::map<ColorKey, look::Color> colorsOf(const Look& look) {
+        const Look* builtinBase = look.base == Base::Black ? nullptr : builtinLook(look.base);
+        std::map<ColorKey, look::Color> all;
+        if (builtinBase) all = builtinBase->colors;
+        for (const auto& [key, c] : baseColors(look.base)) all[key] = c;
+        for (const auto& [key, c] : look.colors) all[key] = c;
+        return all;
+    }
 
     /// The same look with other colors (the color row's picks): the pieces and pictures, which come from the shapes
     /// alone, are shared, so nothing is cut or made again. Only for a look with the same base and shapes (sameShapes).
@@ -893,7 +915,7 @@ public:
         std::map<Part, std::vector<std::vector<std::vector<float>>>> turned;   // drawShifted's cut belly, made once
         std::map<Part, Pic> pictures;
         bool picturesMade = false;
-        std::map<Part, CpuPic> cpuPictures;   // WHISKU_CPU_PICTURES=1: GDI+ lays these on
+        std::map<Part, CpuPic> cpuPictures;   // GDI+ lays these on (unless WHISKU_CPU_PICTURES=0)
         bool cpuMade = false;
         ~Shaped() { for (auto& kv : pictures) kv.second.tex.release(); }
     };
@@ -924,16 +946,20 @@ private:
         return it == pictures_.end() || !it->second.tex.srv ? nullptr : &it->second;
     }
 
-    // MARK: Paint as pictures laid on by the CPU (WHISKU_CPU_PICTURES=1; the Mac's LookFallback)
+    // MARK: Paint as pictures laid on by the CPU (Windows' way unless WHISKU_CPU_PICTURES=0; the Mac's LookFallback)
 
-    /// A part's CPU picture (all made the first time GDI+ draws this look with them), 2 pixels a cat unit.
+    /// A part's CPU picture, 2 pixels a cat unit. Made off the UI thread for a look being put on (the look loader in
+    /// main.cpp: prepareCpuPictures); otherwise all made the first time GDI+ draws this look with them.
     const CpuPic* cpuPicture(Part part) const {
-        if (!shaped_->cpuMade) { shaped_->cpuMade = true; makeCpuPictures(); }
+        if (!shaped_->cpuMade) { shaped_->cpuMade = true; makeCpuPictures(shaped_->cpuPictures, nullptr); }
         auto it = shaped_->cpuPictures.find(part);
         return it == shaped_->cpuPictures.end() ? nullptr : &it->second;
     }
 
-    void makeCpuPictures() const {
+    /// Makes every part's picture into `out`. Stops part way (and returns false) once `isCancelled` says so: checked
+    /// between shapes and between batches of a line.
+    bool makeCpuPictures(std::map<Part, CpuPic>& out, const std::function<bool()>& isCancelled) const {
+        auto cancelled = [&] { return isCancelled && isCancelled(); };
         for (const auto& [part, list] : pieces_) {
             const Gdiplus::RectF r = pictureRect(part);
             const RestSize rs = restSize(part);
@@ -948,6 +974,7 @@ private:
             pic.rect = r;
             pic.raster = cpu::Raster(w, h);
             for (const Piece& piece : list) {
+                if (cancelled()) return false;
                 const uint32_t color = cpu::premultiplied(piece.color);
                 if (piece.whole) {
                     cpu::fill({ { { 0, 0 }, { (float)w, 0 }, { (float)w, (float)h }, { 0, (float)h } } }, false, color, pic.raster);
@@ -976,14 +1003,16 @@ private:
                     px.reserve(tris.size());
                     for (const auto& q : tris) px.push_back(toPx(q));
                     mask.add(px);
-                    return true;
+                    return !cancelled();
                 };
                 for (const auto& line : rings)
-                    lineTriangles(line, piece.width / 2, kx, ky, part == Part::Head, [](float u, float v) { return headScales(u, v); }, send);
+                    if (!lineTriangles(line, piece.width / 2, kx, ky, part == Part::Head, [](float u, float v) { return headScales(u, v); }, send))
+                        return false;
                 mask.lay(color, pic.raster);
             }
-            shaped_->cpuPictures[part] = std::move(pic);
+            out[part] = std::move(pic);
         }
+        return true;
     }
 
     /// Lays a small device-pixel picture over the box x0..x1, y0..y1 (made by `fill(out, left, top)`), inside the
@@ -1210,12 +1239,8 @@ private:
         const Look* builtinBase = look.base == Base::Black ? nullptr : builtinLook(look.base);
         baseCoat = base;
         coat = builtinBase || base == CatCoatTheme::Shorthair || base == CatCoatTheme::OrangeWhite ? CatCoatTheme::ClassicBlack : base;
-        std::map<ColorKey, look::Color> all;
-        if (builtinBase) all = builtinBase->colors;
-        for (const auto& [key, c] : baseColors(look.base)) all[key] = c;
-        for (const auto& [key, c] : look.colors) all[key] = c;
         colors_.clear();
-        for (const auto& [key, c] : all) colors_[key] = Gdiplus::Color(c.a, c.r, c.g, c.b);
+        for (const auto& [key, c] : colorsOf(look)) colors_[key] = Gdiplus::Color(c.a, c.r, c.g, c.b);
     }
 
     static std::unique_ptr<Gdiplus::GraphicsPath> makePath(const Piece& piece, const std::vector<std::vector<Gdiplus::PointF>>& rings) {
