@@ -17,7 +17,10 @@ cd "$ROOT"
 grep -q "^SKIP" "$CHECK_DIR/gpu-check.txt" && exit 0
 # When the GPU fails: each failure simulated in a real cat window (3 seconds each). The GPU must be given up only where
 # it keeps failing, Core Graphics must keep drawing, the look must keep its paint, the main thread mustn't stall.
+# Every mode runs even if one fails, so a report shows them all.
+failed=0
 for mode in none startup texture command drawable; do
   WHISKU_GPU=1 WHISKU_GPU_FAIL=$mode "$CHECK_DIR/whisku-gpu-check" --gpu-fallback-selftest tests/looks/ok-everything.whiskulook \
-    | grep -E "^(PASS|FAIL|ALL PASS|[0-9]+ FAILED)"
+    | grep -E "^(PASS|FAIL|ALL PASS|[0-9]+ FAILED|      GPU ticks)" || failed=1
 done
+exit $failed

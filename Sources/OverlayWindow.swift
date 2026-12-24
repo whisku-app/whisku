@@ -78,12 +78,17 @@ final class CatCanvasView: NSView {
     /// Frames in a row the GPU couldn't draw (a texture or buffer that couldn't be made, or a frame that failed on the
     /// GPU). A frame that just got no drawable doesn't count: that happens briefly.
     private var gpuFailures = 0
-    private var gpuTicks = 0
+    private(set) var gpuTicks = 0
     /// Frames Core Graphics drew (for the fallback self-test).
     private(set) var cgFramesDrawn = 0
     static let gpuStoppedNotification = Notification.Name("WhiskuGPUStopped")
     /// Frames the GPU has put on screen, when each reached it, and the GPU's time per frame (for the bench).
     private(set) var gpuFramesShown = 0
+    /// For the fallback self-test: frames whose drawable was let go without being shown (or with no time), ticks that got
+    /// no drawable, and the longest wait for one.
+    private(set) var gpuFramesNotShown = 0
+    private(set) var drawablesMissing = 0
+    private(set) var drawableWaitLongestMs = 0.0
     static var recordFrames = false
     private(set) var shownTimes: [CFTimeInterval] = []
     private(set) var gpuMs: [Double] = []
@@ -121,10 +126,11 @@ final class CatCanvasView: NSView {
         gpuTicks += 1
         let tick = gpuTicks, simulated = GPUCanvas.simulatedFailure
         // No drawable (for a moment, e.g. while the screen changes): this frame is skipped, the next one asks again.
-        guard !(simulated == "drawable" && tick > 30 && tick % 2 == 0),
-              let drawable = layer.nextDrawable(), let cb = canvas.gpu.queue.makeCommandBuffer() else {
-            canvas.inFlight.signal(); return
-        }
+        let asked = CACurrentMediaTime()
+        let drawable = simulated == "drawable" && tick > 30 && tick % 2 == 0 ? nil : layer.nextDrawable()
+        drawableWaitLongestMs = max(drawableWaitLongestMs, (CACurrentMediaTime() - asked) * 1000)
+        if drawable == nil { drawablesMissing += 1 }
+        guard let drawable, let cb = canvas.gpu.queue.makeCommandBuffer() else { canvas.inFlight.signal(); return }
         canvas.begin(into: drawable.texture, scale: scale, commandBuffer: cb)
         drawContents(in: canvas, showPermissionPill: !isRemote && InputEngine.shared.status == .needsPermission)
         canvas.end()
@@ -141,7 +147,9 @@ final class CatCanvasView: NSView {
         }
         drawable.addPresentedHandler { [weak self] d in
             let t = d.presentedTime
-            if t > 0 { DispatchQueue.main.async { self?.gpuFramesShown += 1; if record { self?.shownTimes.append(t) } } }
+            DispatchQueue.main.async {
+                if t > 0 { self?.gpuFramesShown += 1; if record { self?.shownTimes.append(t) } } else { self?.gpuFramesNotShown += 1 }
+            }
         }
         cb.present(drawable)
         cb.commit()

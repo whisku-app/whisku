@@ -4669,15 +4669,15 @@ std::string lookLoaderSelfTest(const std::wstring& fixtures, int& failures) {
         log += (ok ? "PASS  " : "FAIL  ") + what + "\n";
         if (!ok) ++failures;
     };
-    const look::Result small = readLookFile(fixtures + L"\\ok-everything.whiskulook");
-    const look::Result big = readLookFile(fixtures + L"\\ok-at-limits.whiskulook");
-    if (!small.look || !big.look) {
+    const look::Result smallLook = readLookFile(fixtures + L"\\ok-everything.whiskulook");
+    const look::Result bigLook = readLookFile(fixtures + L"\\ok-at-limits.whiskulook");
+    if (!smallLook.look || !bigLook.look) {
         expect(false, "look loader: its test looks can be read");
         return log;
     }
     auto madeAlready = [](const look::Paint& p) { return p.prepareCpuPictures([] { return true; }); };   // true only if made
     {
-        look::Paint paint(*big.look);
+        look::Paint paint(*bigLook.look);
         const bool stopped = !paint.prepareCpuPictures([] { return true; });
         const bool notKept = !madeAlready(paint);
         const bool made = paint.prepareCpuPictures(nullptr) && madeAlready(paint);
@@ -4707,21 +4707,21 @@ std::string lookLoaderSelfTest(const std::wstring& fixtures, int& failures) {
     if (!hwnd) {
         expect(false, "look loader: a window for its test");
     } else {
-        lookLoader::prepare(hwnd, *small.look);
+        lookLoader::prepare(hwnd, *smallLook.look);
         pump(30000, [&] { return !landed.empty(); });
         expect(landed.size() == 1 && lookLoader::isLatest(landed[0]->request) && landed[0]->paint
-                   && landed[0]->paint->look().name == small.look->name && madeAlready(*landed[0]->paint),
+                   && landed[0]->paint->look().name == smallLook.look->name && madeAlready(*landed[0]->paint),
                "look loader: a look lands ready, its pictures made");
         landed.clear();
-        lookLoader::prepare(hwnd, *big.look);
-        lookLoader::prepare(hwnd, *small.look);
+        lookLoader::prepare(hwnd, *bigLook.look);
+        lookLoader::prepare(hwnd, *smallLook.look);
         pump(30000, [&] { return latestLanded() > 0; });
         pump(300, nullptr);   // anything else still on its way
         bool newer = latestLanded() == 1;
-        for (const auto& r : landed) if (lookLoader::isLatest(r->request)) newer = newer && r->paint && r->paint->look().name == small.look->name;
+        for (const auto& r : landed) if (lookLoader::isLatest(r->request)) newer = newer && r->paint && r->paint->look().name == smallLook.look->name;
         expect(newer, "look loader: a newer request replaces an older one (only the newer is worn)");
         landed.clear();
-        lookLoader::prepare(hwnd, *big.look);
+        lookLoader::prepare(hwnd, *bigLook.look);
         lookLoader::cancel();
         pump(2000, nullptr);
         expect(latestLanded() == 0, "look loader: a cancelled look isn't worn");

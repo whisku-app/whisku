@@ -280,6 +280,8 @@ enum GPUCompare {
                 }
                 expect(longest < 100, String(format: "the main thread never stalls long (longest %.0f ms, at %.2f s; GPU given up at %.2f s)",
                                              longest, longestAt, stoppedAt))
+                print(String(format: "      GPU ticks %d: shown %d, not shown %d, no drawable %d, longest wait for a drawable %.0f ms",
+                             view.gpuTicks, view.gpuFramesShown, view.gpuFramesNotShown, view.drawablesMissing, view.drawableWaitLongestMs))
                 print(failures == 0 ? "ALL PASS (\(mode))" : "\(failures) FAILED (\(mode))")
                 exit(failures == 0 ? 0 : 1)
             }
