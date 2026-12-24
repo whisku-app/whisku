@@ -55,9 +55,8 @@ final class LookFallbackPictures {
             if piece.isStroke {
                 // In batches into one mask, laid on once: overlaps count once even across batches.
                 var mask = UnionMask(w: w, h: h)
-                let scales: ((CGPoint) -> (CGFloat, CGFloat))? = part == .head ? LookPictures.headScales : nil
                 for ring in piece.rings {
-                    let ok = LookPictures.lineTriangles(ring, half: piece.width / 2, m: m, scales: scales) { tris in
+                    let ok = LookPictures.lineTriangles(ring, half: piece.width / 2, m: m, onHead: part == .head) { tris in
                         mask.add(tris)
                         return !isCancelled()
                     }
@@ -319,11 +318,13 @@ extension LookPaint {
                 if own && (best == nil || z > best!.z) { best = (z, p, b) }
             }
             guard let hit = best else { return nil }
-            let th = atan2(hit.p.0 / HeadBall.side, hit.p.2 / HeadBall.deep)
-            let ph = asin(min(1, max(-1, hit.p.1 / hit.b))) * 180 / .pi
-            let u = th / (2 * HeadBall.round * .pi / 180) + 0.5, v = (ph - HeadBall.top) / (HeadBall.bottom - HeadBall.top)
-            guard u >= 0, u <= 1, v >= 0, v <= 1 else { return nil }
-            return (Float(u), Float(v))
+            // The face map (as the GPU's fHead): the point on the unit ball, laid flat by the equal-area map. The rim
+            // reaches a little past the picture's square; there the picture's edge is used, as the GPU's sampler does.
+            let q = (hit.p.0 / HeadBall.side, hit.p.1 / hit.b, hit.p.2 / HeadBall.deep)
+            let k = (2 / max(1e-6, 1 + q.2)).squareRoot(), fx = q.0 * k, fy = q.1 * k
+            guard fx * fx + fy * fy <= HeadBall.reach * HeadBall.reach else { return nil }
+            let u = fx / (2 * HeadBall.span) + 0.5, v = fy / (2 * HeadBall.span) + 0.5
+            return (Float(min(1, max(0, u))), Float(min(1, max(0, v))))
         }
         ctx.saveGState()
         ctx.addPath(cover); ctx.clip()

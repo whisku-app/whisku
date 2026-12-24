@@ -28,6 +28,15 @@ inline Point point(float u, float v) {
     return { side * X * s, (uy < 0 ? up : down) * uy, deep * (1 - r2 / 2) };
 }
 
+/// The face map's rim in grid units (`reach` from the middle): the ball takes a point past it as on it.
+constexpr float rim = 50 * reach / span;
+
+/// A grid point as the ball takes it: past the rim, on the rim in its direction from the middle (50, 50).
+inline Gdiplus::PointF onDisk(Gdiplus::PointF p) {
+    const float r = std::sqrt((p.X - 50) * (p.X - 50) + (p.Y - 50) * (p.Y - 50));
+    return r <= rim ? p : Gdiplus::PointF(50 + (p.X - 50) * rim / r, 50 + (p.Y - 50) * rim / r);
+}
+
 /// Whether grid point (x, y) is inside a ring of grid points (even-odd).
 inline bool inside(const std::vector<Gdiplus::PointF>& ring, float x, float y) {
     bool hit = false;
@@ -262,57 +271,90 @@ private:
     Gdiplus::PointF startDir_{ 0, 1 }, endDir_{ 0, 1 };
 };
 
+/// How a picture's units stretch near a point: a step (dx, dy) there is as long on the part as the step
+/// (a·dx + b·dy, c·dy) (the lower-triangular factor of the map's metric). Flat parts: 1, 0, 1. The Mac's
+/// LookPictures.Stretch.
+struct Stretch {
+    float a = 1, b = 0, c = 1;
+    /// A step on the map → that step on the part (cat units).
+    Gdiplus::PointF toPart(float dx, float dy) const { return Gdiplus::PointF(a * dx + b * dy, c * dy); }
+    /// A step on the part → that step on the map.
+    Gdiplus::PointF toMap(float tx, float ty) const { const float y = ty / c; return Gdiplus::PointF((tx - b * y) / a, y); }
+    Stretch mean(const Stretch& o) const { return { (a + o.a) / 2, (b + o.b) / 2, (c + o.c) / 2 }; }
+};
+
+/// How the face map stretches near grid point (x, y), from head ball points a short step away: half a grid unit, or
+/// less near the map's rim so the steps stay inside it (past the rim the map holds still, and its stretch would read
+/// as nothing: a pen there would grow without end). a and c are kept above 0.05 just in case. The Mac's
+/// LookPictures.headStretch.
+inline Stretch headStretch(float x, float y) {
+    const float r = std::sqrt((x - 50) * (x - 50) + (y - 50) * (y - 50));
+    const float h = std::max(1e-3f, std::min(0.5f, (HeadBall::rim - r) / 2));
+    auto step = [h](HeadBall::Point q, HeadBall::Point o) { return HeadBall::Point{ (q.x - o.x) / (2 * h), (q.y - o.y) / (2 * h), (q.z - o.z) / (2 * h) }; };
+    const HeadBall::Point ju = step(HeadBall::point(x + h, y), HeadBall::point(x - h, y));
+    const HeadBall::Point jv = step(HeadBall::point(x, y + h), HeadBall::point(x, y - h));
+    const float g11 = ju.x * ju.x + ju.y * ju.y + ju.z * ju.z, g12 = ju.x * jv.x + ju.y * jv.y + ju.z * jv.z;
+    const float g22 = jv.x * jv.x + jv.y * jv.y + jv.z * jv.z;
+    const float a = std::max(0.05f, std::sqrt(g11)), b = g12 / a, c = std::max(0.05f, std::sqrt(std::max(0.0f, g22 - b * b)));
+    return { a, b, c };
+}
+
 /// A line with round ends and joins as triangles (picture units, in threes), handed to `send` in batches of about
 /// `batch` points; `send` returns false to stop, and then so does this (the Mac's LookPictures.lineTriangles). The work
 /// grows with the line's points, not its length: a quad per piece, a fan over only the outside of each turn (one triangle
-/// for a tiny one), a disc at each end. `pxX`, `pxY`: picture pixels per unit. `stretched`: the head's map, where
-/// `scales(x, y)` gives cat units per unit across x and y, so the line is as wide as on the head ball, and pieces are cut
-/// every 5 cat units on the ball; otherwise straight stretches are drawn as one piece.
-template <class Scales, class Send>
-inline bool lineTriangles(const std::vector<Gdiplus::PointF>& line, float half, float pxX, float pxY, bool stretched,
-                          Scales scales, Send send, size_t batch = 1 << 16) {
+/// for a tiny one), a disc at each end. `pxX`, `pxY`: picture pixels per unit. `onHead`: the line is on the head's face
+/// map, which stretches (not always along x and y), so its pen is a circle of the line's width on the head ball (an
+/// ellipse on the map, headStretch); its points are taken onto the map's rim first, as the ball takes them, and its
+/// pieces are cut every 5 cat units on the ball. Otherwise straight stretches are drawn as one piece.
+template <class Send>
+inline bool lineTriangles(std::vector<Gdiplus::PointF> line, float half, float pxX, float pxY, bool onHead, Send send,
+                          size_t batch = 1 << 16) {
     if (line.empty() || half <= 0) return true;
     using P = Gdiplus::PointF;
-    using S = std::pair<float, float>;
+    if (onHead) for (auto& q : line) q = HeadBall::onDisk(q);
     std::vector<P> out;
     out.reserve(batch + 128);
     bool going = true;
     const float twoPi = 6.28318531f;
-    auto sc = [&](P p) { return stretched ? scales(p.X, p.Y) : S(1.0f, 1.0f); };
+    auto st = [&](P p) { return onHead ? headStretch(p.X, p.Y) : Stretch{}; };
     auto flushIfFull = [&] {
         if (out.size() < batch) return;
         if (going) going = send(out);
         out.clear();
     };
-    auto sides = [&](S s) {   // of a whole disc, by its size in pixels
-        return std::max(8, std::min(40, (int)std::ceil(std::max(half / s.first * pxX, half / s.second * pxY) * 1.2f)));
+    auto sides = [&](const Stretch& s) {   // of a whole disc, by its size in pixels
+        const P ex = s.toMap(half, 0), ey = s.toMap(0, half);
+        const float r = std::max(std::sqrt(ex.X * pxX * ex.X * pxX + ex.Y * pxY * ex.Y * pxY),
+                                 std::sqrt(ey.X * pxX * ey.X * pxX + ey.Y * pxY * ey.Y * pxY));
+        return std::max(8, std::min(40, (int)std::ceil(r * 1.2f)));
     };
-    // The pen: a circle of radius `half` on the ball (an ellipse on a stretched map), gone round by turning one vector.
-    auto fan = [&](P p, S s, float a0, float sweep, int steps) {
+    // The pen: a circle of radius `half` on the part, taken onto the map, gone round by turning one vector.
+    auto fan = [&](P p, const Stretch& s, float a0, float sweep, int steps) {
         const int n = std::max(1, steps);
-        const float rx = half / s.first, ry = half / s.second, step = sweep / n, cs = std::cos(step), sn = std::sin(step);
+        const float step = sweep / n, cs = std::cos(step), sn = std::sin(step);
         float ux = std::cos(a0), uy = std::sin(a0);
-        P last(p.X + ux * rx, p.Y + uy * ry);
+        P e = s.toMap(ux * half, uy * half), last(p.X + e.X, p.Y + e.Y);
         for (int j = 0; j < n; ++j) {
             const float tx = ux * cs - uy * sn, ty = ux * sn + uy * cs;
             ux = tx; uy = ty;
-            const P q(p.X + ux * rx, p.Y + uy * ry);
+            e = s.toMap(ux * half, uy * half);
+            const P q(p.X + e.X, p.Y + e.Y);
             out.push_back(p); out.push_back(last); out.push_back(q);
             last = q;
         }
         flushIfFull();
     };
     P prev = line[0];
-    S sPrev = sc(prev);
+    Stretch sPrev = st(prev);
     bool haveDir = false;
     float d0x = 0, d0y = 0;
     fan(prev, sPrev, 0, twoPi, sides(sPrev));   // the round start
     auto visit = [&](P p) {
-        const S s1 = sc(p);
-        const float smx = (sPrev.first + s1.first) / 2, smy = (sPrev.second + s1.second) / 2;
-        const float dx = (p.X - prev.X) * smx, dy = (p.Y - prev.Y) * smy, len = std::sqrt(dx * dx + dy * dy);   // on the ball
+        const Stretch s1 = st(p);
+        const P t = sPrev.mean(s1).toPart(p.X - prev.X, p.Y - prev.Y);   // the piece on the part (cat units)
+        const float len = std::sqrt(t.X * t.X + t.Y * t.Y);
         if (len < 1e-6f) return;
-        const float ex = dx / len, ey = dy / len;
+        const float ex = t.X / len, ey = t.Y / len;
         if (haveDir) {
             // Turning toward +n (the direction turned +90 degrees) leaves the gap on the -n side, and the other way round.
             // Every gap gets a fan, even a tiny one (one triangle): an unfilled sliver shows as a faint seam.
@@ -323,16 +365,16 @@ inline bool lineTriangles(const std::vector<Gdiplus::PointF>& line, float half, 
                 fan(prev, sPrev, turn > 0 ? n0 + twoPi / 2 : n0, turn, steps);
             }
         }
-        const float nx = -ey * half, ny = ex * half;
-        const P a1(prev.X + nx / sPrev.first, prev.Y + ny / sPrev.second), a2(prev.X - nx / sPrev.first, prev.Y - ny / sPrev.second);
-        const P b1(p.X + nx / s1.first, p.Y + ny / s1.second), b2(p.X - nx / s1.first, p.Y - ny / s1.second);
+        const P nA = sPrev.toMap(-ey * half, ex * half), nB = s1.toMap(-ey * half, ex * half);
+        const P a1(prev.X + nA.X, prev.Y + nA.Y), a2(prev.X - nA.X, prev.Y - nA.Y);
+        const P b1(p.X + nB.X, p.Y + nB.Y), b2(p.X - nB.X, p.Y - nB.Y);
         out.push_back(a1); out.push_back(b1); out.push_back(b2); out.push_back(a1); out.push_back(b2); out.push_back(a2);
         flushIfFull();
         d0x = ex; d0y = ey; haveDir = true; prev = p; sPrev = s1;
     };
     for (size_t i = 1; i < line.size() && going; ++i) {
         const P a = line[i - 1], b = line[i];
-        if (!stretched) {
+        if (!onHead) {
             if (i + 1 < line.size()) {   // a point on a straight stretch needs no quad or turn of its own
                 const P c = line[i + 1];
                 const float ax = b.X - prev.X, ay = b.Y - prev.Y, bx = c.X - b.X, by = c.Y - b.Y;
@@ -342,12 +384,11 @@ inline bool lineTriangles(const std::vector<Gdiplus::PointF>& line, float half, 
             visit(b);
             continue;
         }
-        const S s = sc(P((a.X + b.X) / 2, (a.Y + b.Y) / 2));
-        const float bx = (b.X - a.X) * s.first, by = (b.Y - a.Y) * s.second;
-        const int pieces = std::max(1, (int)std::ceil(std::sqrt(bx * bx + by * by) / 5));
+        const P t = st(P((a.X + b.X) / 2, (a.Y + b.Y) / 2)).toPart(b.X - a.X, b.Y - a.Y);
+        const int pieces = std::max(1, (int)std::ceil(std::sqrt(t.X * t.X + t.Y * t.Y) / 5));
         for (int k = 1; k <= pieces; ++k) {
-            const float t = (float)k / pieces;
-            visit(k == pieces ? b : P(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t));
+            const float f = (float)k / pieces;
+            visit(k == pieces ? b : P(a.X + (b.X - a.X) * f, a.Y + (b.Y - a.Y) * f));
         }
     }
     if (going && line.size() > 1) fan(prev, sPrev, 0, twoPi, sides(sPrev));   // the round end
@@ -964,8 +1005,8 @@ private:
             const Gdiplus::RectF r = pictureRect(part);
             const RestSize rs = restSize(part);
             const float k = 2;
-            const int w = std::max(1, (int)std::ceil(part == Part::Head ? rs.u * k : r.Width * k));
-            const int h = std::max(1, (int)std::ceil(part == Part::Head ? rs.v * k : r.Height * k));
+            const int w = part == Part::Head ? headPictureSide(k) : std::max(1, (int)std::ceil(r.Width * k));
+            const int h = part == Part::Head ? headPictureSide(k) : std::max(1, (int)std::ceil(r.Height * k));
             const float kx = w / r.Width, ky = h / r.Height;
             const bool bending = kind(part) == Kind::Bending;
             const float su = rs.u / 100.0f, sv = rs.v / 100.0f;
@@ -1006,7 +1047,7 @@ private:
                     return !cancelled();
                 };
                 for (const auto& line : rings)
-                    if (!lineTriangles(line, piece.width / 2, kx, ky, part == Part::Head, [](float u, float v) { return headScales(u, v); }, send))
+                    if (!lineTriangles(line, piece.width / 2, kx, ky, part == Part::Head, send))
                         return false;
                 mask.lay(color, pic.raster);
             }
@@ -1107,11 +1148,14 @@ private:
                 if (own && z > bestZ) { bestZ = z; p0 = q0; p1 = q1; p2 = q2; bestB = b; found = true; }
             }
             if (!found) return false;
-            const float th = std::atan2(p0 / HeadBall::side, p2 / HeadBall::deep);
-            const float ph = std::asin(std::min(1.0f, std::max(-1.0f, p1 / bestB))) * 180 / HeadBall::pi;
-            u = th / (2 * HeadBall::round * HeadBall::pi / 180) + 0.5f;
-            v = (ph - HeadBall::top) / (HeadBall::bottom - HeadBall::top);
-            return u >= 0 && u <= 1 && v >= 0 && v <= 1;
+            // The face map (as the GPU's shader): the point on the unit ball, laid flat by the equal-area map. The rim
+            // reaches a little past the picture's square; there the picture's edge is used, as the GPU's sampler does.
+            const float q0 = p0 / HeadBall::side, q1 = p1 / bestB, q2 = p2 / HeadBall::deep;
+            const float k = std::sqrt(2 / std::max(1e-6f, 1 + q2)), fx = q0 * k, fy = q1 * k;
+            if (fx * fx + fy * fy > HeadBall::reach * HeadBall::reach) return false;
+            u = std::min(1.0f, std::max(0.0f, fx / (2 * HeadBall::span) + 0.5f));
+            v = std::min(1.0f, std::max(0.0f, fy / (2 * HeadBall::span) + 0.5f));
+            return true;
         };
         const Gdiplus::GraphicsState st = g.Save();
         Gdiplus::GraphicsPath own;
@@ -1168,23 +1212,20 @@ private:
         g.Restore(st);
     }
 
-    /// Cat units per grid unit across u and v, on the head ball at map point (u, v).
-    static std::pair<float, float> headScales(float u, float v) {
-        auto d = [](HeadBall::Point a, HeadBall::Point b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); };
-        return { std::max(0.05f, d(HeadBall::point(u + 0.5f, v), HeadBall::point(u - 0.5f, v))),
-                 std::max(0.05f, d(HeadBall::point(u, v + 0.5f), HeadBall::point(u, v - 0.5f))) };
-    }
+    /// The head picture's side in pixels: square, `k` pixels a cat unit across the middle of the face (the face map is
+    /// equal-area, so about as many everywhere); k = 4 gives 646, as on the Mac and the website.
+    static int headPictureSide(float k) { return (int)std::ceil(k * HeadBall::side * 2 * HeadBall::span); }
 
     /// Every part's paint drawn into its picture from its pieces (cut as the drawing cuts them): fills even-odd, lines
-    /// with round ends and joins; head lines stop at the map's edges and are drawn as round dabs as wide as the line
-    /// on the ball (the map is stretched), as the Mac's LookPictures.
+    /// with round ends and joins; head lines stop at the map's edges and are as wide as the line on the head ball (the
+    /// face map stretches), as the Mac's LookPictures.
     void makePictures(GpuGraphics& g) const {
         for (const auto& [part, list] : pieces_) {
             const Gdiplus::RectF r = pictureRect(part);
             const RestSize rs = restSize(part);
-            const float k = 4;   // pixels per cat unit (the head: its map laid out flat, 166 × 93)
-            const int w = (int)std::ceil(part == Part::Head ? rs.u * k : r.Width * k);
-            const int h = (int)std::ceil(part == Part::Head ? rs.v * k : r.Height * k);
+            const float k = 4;   // pixels per cat unit
+            const int w = part == Part::Head ? headPictureSide(k) : (int)std::ceil(r.Width * k);
+            const int h = part == Part::Head ? headPictureSide(k) : (int)std::ceil(r.Height * k);
             const bool bending = kind(part) == Kind::Bending;
             const float su = rs.u / 100.0f, sv = rs.v / 100.0f;
             Pic pic;
@@ -1214,7 +1255,7 @@ private:
                     auto send = [&](const std::vector<Gdiplus::PointF>& tris) { pg.addUnion(tris); return true; };
                     const bool head = part == Part::Head;
                     for (const auto& line : rings)
-                        lineTriangles(line, piece.width / 2, w / r.Width, h / r.Height, head, [](float u, float v) { return headScales(u, v); }, send);
+                        lineTriangles(line, piece.width / 2, w / r.Width, h / r.Height, head, send);
                     pg.endUnion(piece.color);
                 }
             });

@@ -94,7 +94,7 @@ float4 psFade(VOut i) : SV_Target {
 }
 // The head paint: uv is the head-local point (cat units, before the tilt); p0, p1, p2: the head's turn (rows); p3.x:
 // alpha. Four samples a pixel, each found on the ball on its own (as the Mac's fHead).
-static const float SIDE = 47.5, UP = 40, DOWN = 30, DEEP = 29.6, ROUND = 100 * 3.14159265 / 180, TOP = -75, BOTTOM = 90;
+static const float SIDE = 47.5, UP = 40, DOWN = 30, DEEP = 29.6, SPAN = 1.7, REACH = 1.72;
 float3 headMap(float2 l) {
     float3 a = p0.xyz * l.x + p1.xyz * l.y, c = p2.xyz;
     float bestZ = -1e9; float3 bestP = 0; float bestB = UP; bool found = false;
@@ -111,10 +111,11 @@ float3 headMap(float2 l) {
         }
     }
     if (!found) return float3(0, 0, 0);
-    float th = atan2(bestP.x / SIDE, bestP.z / DEEP);
-    float ph = asin(clamp(bestP.y / bestB, -1.0, 1.0)) * 180 / 3.14159265;
-    float uu = th / (2 * ROUND) + 0.5, vv = (ph - TOP) / (BOTTOM - TOP);
-    if (uu < 0 || uu > 1 || vv < 0 || vv > 1) return float3(0, 0, 0);
+    // The face map: the point on the unit ball, laid flat by the equal-area map centred on the face (HeadBall).
+    float3 q = float3(bestP.x / SIDE, bestP.y / bestB, bestP.z / DEEP);
+    float2 f = q.xy * sqrt(2 / max(1e-6, 1 + q.z));
+    if (length(f) > REACH) return float3(0, 0, 0);
+    float uu = f.x / (2 * SPAN) + 0.5, vv = f.y / (2 * SPAN) + 0.5;
     float3 n = normalize(float3(bestP.x / (SIDE * SIDE), bestP.y / (bestB * bestB), bestP.z / (DEEP * DEEP)));
     return float3(uu, vv, smoothstep(0.0, 0.12, dot(n, normalize(c))));
 }

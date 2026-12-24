@@ -2,12 +2,13 @@ import Foundation
 import AppKit
 import Metal
 
-/// A look's paint as pictures, for the GPU: each part's paint is drawn once (by Core Graphics) into a picture of the
-/// part laid out flat, and every frame the GPU lays the picture onto the part as it is posed. So a frame costs the same
+/// A look's paint as pictures, for the GPU: each part's paint is drawn once (by the GPU) into a picture of the part
+/// laid out flat, and every frame the GPU lays the picture onto the part as it is posed. So a frame costs the same
 /// however much paint there is.
 ///
 /// Each picture covers the whole area paint may use: grid −50…150 (the file's coordinate limits), in the part's rest
-/// cat units at `density` pixels per cat unit; the head, its map 0…100 (paint past the map's edges never shows).
+/// cat units at `density` pixels per cat unit; the head, its face map 0…100 (paint past the map's edges never shows),
+/// square, at about `density` pixels per cat unit (the face map is equal-area).
 /// Lines are drawn into the picture, so they bend and stretch with the part, like paint on a body.
 final class LookPictures {
     struct Picture {
@@ -17,8 +18,6 @@ final class LookPictures {
     }
 
     static let density: CGFloat = 4
-    /// For comparison only (WHISKU_CPU_PICTURES=1): pictures made by Core Graphics.
-    static let cpuForComparison = ProcessInfo.processInfo.environment["WHISKU_CPU_PICTURES"] == "1"
     private(set) var parts: [LookPart: Picture] = [:]
     /// Time to build them all (ms), for the bench.
     private(set) var buildMs: Double = 0
@@ -41,15 +40,6 @@ final class LookPictures {
             }
         } else {
             complete = false
-        }
-        buildMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
-    }
-
-    /// Made by Core Graphics (for comparison, and the fallback's CPU pictures).
-    init(cpu paint: LookPaint, device: MTLDevice, queue: MTLCommandQueue) {
-        let t0 = DispatchTime.now().uptimeNanoseconds
-        for (part, list) in paint.pieces {
-            if let p = LookPictures.build(part, list, device: device, queue: queue) { parts[part] = p }
         }
         buildMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
     }
@@ -97,13 +87,14 @@ final class LookPictures {
         return out
     }
 
-    /// The picture's size in pixels.
+    /// The picture's size in pixels. The head's is square: `density` pixels a cat unit across the middle of the face
+    /// (the face map is equal-area, so about as many everywhere): 4 × 47.5 × 2 × 1.7 = 646, as on the website.
     static func pixelSize(_ part: LookPart, _ r: CGRect) -> (Int, Int) {
-        let kx: CGFloat, ky: CGFloat
         if part == .head {
-            kx = CGFloat(part.restSize.u) / 100 * density; ky = CGFloat(part.restSize.v) / 100 * density
-        } else { kx = density; ky = density }
-        return (max(1, Int((r.width * kx).rounded(.up))), max(1, Int((r.height * ky).rounded(.up))))
+            let n = Int((density * HeadBall.side * 2 * HeadBall.span).rounded(.up))
+            return (n, n)
+        }
+        return (max(1, Int((r.width * density).rounded(.up))), max(1, Int((r.height * density).rounded(.up))))
     }
 
     private static func buildGPU(_ part: LookPart, _ list: [LookPaint.Piece], canvas: GPUCanvas, isCancelled: () -> Bool) -> Picture? {
@@ -124,10 +115,9 @@ final class LookPictures {
             if piece.whole { canvas.fill(r.insetBy(dx: -1, dy: -1)); continue }
             let rings = piece.rings   // already in the picture's units (pictureShapes; head lines cut at the map's edges)
             if piece.isStroke {
-                let scales: ((CGPoint) -> (CGFloat, CGFloat))? = part == .head ? headScales : nil
                 canvas.fillUnion(color: piece.color) { send in
                     for ring in rings where !stopped {
-                        let ok = lineTriangles(ring, half: piece.width / 2, m: m, scales: scales) { tris in
+                        let ok = lineTriangles(ring, half: piece.width / 2, m: m, onHead: part == .head) { tris in
                             send(tris)
                             return !isCancelled()
                         }
@@ -149,56 +139,72 @@ final class LookPictures {
         return Picture(tex: tex, rect: r)
     }
 
+    /// How a picture's units stretch near a point: a step (dx, dy) there is as long on the part as the step
+    /// (a·dx + b·dy, c·dy) (the lower-triangular factor of the map's metric). Flat parts: 1, 0, 1.
+    struct Stretch {
+        var a: CGFloat, b: CGFloat, c: CGFloat
+        static let none = Stretch(a: 1, b: 0, c: 1)
+        /// A step on the map → that step on the part (cat units).
+        func toPart(_ dx: CGFloat, _ dy: CGFloat) -> CGVector { CGVector(dx: a * dx + b * dy, dy: c * dy) }
+        /// A step on the part → that step on the map.
+        func toMap(_ tx: CGFloat, _ ty: CGFloat) -> CGVector { let y = ty / c; return CGVector(dx: (tx - b * y) / a, dy: y) }
+        func mean(_ o: Stretch) -> Stretch { Stretch(a: (a + o.a) / 2, b: (b + o.b) / 2, c: (c + o.c) / 2) }
+    }
+
     /// A line with round ends and joins, as triangles (device pixels), handed to `send` in batches of about `batch`
     /// points; `send` returns false to stop, and then so does this. The work grows with the line's points, not its
     /// length: a quad per piece, a fan over only the outside of each turn (one triangle for a tiny one), and a disc
-    /// at each end. `scales`: cat units per picture unit across x and y at a point. The head's map is stretched, so a line
-    /// there is as wide as it is on the head ball, and its pieces are cut every 5 cat units on the ball (as the Core
-    /// Graphics drawing cuts them) so the width follows the stretch. Nil: 1, 1.
+    /// at each end. `onHead`: the line is on the head's face map, which stretches (not always along x and y), so its pen
+    /// is a circle of the line's width on the head ball (an ellipse on the map, headStretch); its points are taken onto
+    /// the map's rim first, as the ball takes them, and its pieces are cut every 5 cat units on the ball (as the Core
+    /// Graphics drawing cuts them) so the width follows the stretch. As headLineTriangles on the website.
     @discardableResult
-    static func lineTriangles(_ line: [CGPoint], half: CGFloat, m: CGAffineTransform,
-                              scales: ((CGPoint) -> (CGFloat, CGFloat))? = nil, batch: Int = 1 << 16,
-                              send: ([SIMD2<Float>]) -> Bool) -> Bool {
+    static func lineTriangles(_ line: [CGPoint], half: CGFloat, m: CGAffineTransform, onHead: Bool = false,
+                              batch: Int = 1 << 16, send: ([SIMD2<Float>]) -> Bool) -> Bool {
         guard !line.isEmpty, half > 0 else { return true }
+        let line = onHead ? line.map(HeadBall.onDisk) : line
         var out: [SIMD2<Float>] = []
         out.reserveCapacity(batch + 128)
         var going = true
         let pxX = (m.a * m.a + m.b * m.b).squareRoot(), pxY = (m.c * m.c + m.d * m.d).squareRoot()   // pixels per unit
         func v(_ p: CGPoint) -> SIMD2<Float> { let q = p.applying(m); return SIMD2(Float(q.x), Float(q.y)) }
-        func sc(_ p: CGPoint) -> (CGFloat, CGFloat) { scales?(p) ?? (1, 1) }
+        func v(_ p: CGPoint, _ e: CGVector, _ sign: CGFloat) -> SIMD2<Float> { v(CGPoint(x: p.x + sign * e.dx, y: p.y + sign * e.dy)) }
+        func st(_ p: CGPoint) -> Stretch { onHead ? headStretch(p) : .none }
         func flushIfFull() {
             guard out.count >= batch else { return }
             if going { going = send(out) }
             out.removeAll(keepingCapacity: true)
         }
-        func sides(_ s: (CGFloat, CGFloat)) -> Int {   // of a whole disc, by its size in pixels
-            max(8, min(40, Int((max(half / s.0 * pxX, half / s.1 * pxY) * 1.2).rounded(.up))))
+        func sides(_ s: Stretch) -> Int {   // of a whole disc, by its size in pixels
+            let ex = s.toMap(half, 0), ey = s.toMap(0, half)
+            let r = max(((ex.dx * pxX) * (ex.dx * pxX) + (ex.dy * pxY) * (ex.dy * pxY)).squareRoot(),
+                        ((ey.dx * pxX) * (ey.dx * pxX) + (ey.dy * pxY) * (ey.dy * pxY)).squareRoot())
+            return max(8, min(40, Int((r * 1.2).rounded(.up))))
         }
-        // The pen: a circle of radius `half` on the ball, so an ellipse on a stretched map. A fan's points go round it
-        // by turning one vector a fixed step at a time (no sine or cosine per point).
-        func fan(_ p: CGPoint, _ s: (CGFloat, CGFloat), from a0: CGFloat, sweep: CGFloat, steps: Int) {
+        // The pen: a circle of radius `half` on the part, taken onto the map. A fan's points go round it by turning one
+        // vector a fixed step at a time (no sine or cosine per point).
+        func fan(_ p: CGPoint, _ s: Stretch, from a0: CGFloat, sweep: CGFloat, steps: Int) {
             let n = max(1, steps)
-            let c = v(p), rx = half / s.0, ry = half / s.1
+            let c = v(p)
             let step = sweep / CGFloat(n), cs = cos(step), sn = sin(step)
             var ux = cos(a0), uy = sin(a0)
-            var last = v(CGPoint(x: p.x + ux * rx, y: p.y + uy * ry))
+            var last = v(p, s.toMap(ux * half, uy * half), 1)
             for _ in 0..<n {
                 (ux, uy) = (ux * cs - uy * sn, ux * sn + uy * cs)
-                let q = v(CGPoint(x: p.x + ux * rx, y: p.y + uy * ry))
+                let q = v(p, s.toMap(ux * half, uy * half), 1)
                 out.append(c); out.append(last); out.append(q)
                 last = q
             }
             flushIfFull()
         }
-        var prev = line[0], sPrev = sc(prev), prevDir: CGVector? = nil
+        var prev = line[0], sPrev = st(prev), prevDir: CGVector? = nil
         fan(prev, sPrev, from: 0, sweep: 2 * .pi, steps: sides(sPrev))   // the round start
         func visit(_ p: CGPoint) {
-            let s1 = sc(p)
-            let sm = ((sPrev.0 + s1.0) / 2, (sPrev.1 + s1.1) / 2)
-            let dx = (p.x - prev.x) * sm.0, dy = (p.y - prev.y) * sm.1   // the piece on the ball (cat units)
-            let len = (dx * dx + dy * dy).squareRoot()
+            let s1 = st(p)
+            let t = sPrev.mean(s1).toPart(p.x - prev.x, p.y - prev.y)   // the piece on the part (cat units)
+            let len = (t.dx * t.dx + t.dy * t.dy).squareRoot()
             guard len > 1e-6 else { return }
-            let d = CGVector(dx: dx / len, dy: dy / len)
+            let d = CGVector(dx: t.dx / len, dy: t.dy / len)
             if let d0 = prevDir {
                 // The turn at prev. The normal n is the direction turned +90 degrees: turning toward +n leaves the gap
                 // on the -n side, and the other way round. Only the gap gets a fan, even a tiny one (one triangle): on a
@@ -211,10 +217,8 @@ final class LookPictures {
                     fan(prev, sPrev, from: turn > 0 ? n0 + .pi : n0, sweep: turn, steps: steps)
                 }
             }
-            let nx = -d.dy * half, ny = d.dx * half
-            let a1 = v(CGPoint(x: prev.x + nx / sPrev.0, y: prev.y + ny / sPrev.1))
-            let a2 = v(CGPoint(x: prev.x - nx / sPrev.0, y: prev.y - ny / sPrev.1))
-            let b1 = v(CGPoint(x: p.x + nx / s1.0, y: p.y + ny / s1.1)), b2 = v(CGPoint(x: p.x - nx / s1.0, y: p.y - ny / s1.1))
+            let nA = sPrev.toMap(-d.dy * half, d.dx * half), nB = s1.toMap(-d.dy * half, d.dx * half)
+            let a1 = v(prev, nA, 1), a2 = v(prev, nA, -1), b1 = v(p, nB, 1), b2 = v(p, nB, -1)
             out.append(a1); out.append(b1); out.append(b2); out.append(a1); out.append(b2); out.append(a2)
             flushIfFull()
             prevDir = d; prev = p; sPrev = s1
@@ -222,7 +226,7 @@ final class LookPictures {
         var i = 1
         while i < line.count && going {
             let a = line[i - 1], b = line[i]
-            if scales == nil {
+            if !onHead {
                 // A point on a straight stretch (smooth curves between two points can be straight, cut into many
                 // pieces) needs no quad or turn of its own: the stretch is drawn as one quad.
                 if i + 1 < line.count {
@@ -235,15 +239,11 @@ final class LookPictures {
                 i += 1
                 continue
             }
-            var pieces = 1
-            if scales != nil {
-                let s = sc(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
-                let ball = (((b.x - a.x) * s.0) * ((b.x - a.x) * s.0) + ((b.y - a.y) * s.1) * ((b.y - a.y) * s.1)).squareRoot()
-                pieces = max(1, Int((ball / 5).rounded(.up)))
-            }
+            let t = st(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)).toPart(b.x - a.x, b.y - a.y)
+            let pieces = max(1, Int(((t.dx * t.dx + t.dy * t.dy).squareRoot() / 5).rounded(.up)))
             for k in 1...pieces {
-                let t = CGFloat(k) / CGFloat(pieces)
-                visit(k == pieces ? b : CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+                let f = CGFloat(k) / CGFloat(pieces)
+                visit(k == pieces ? b : CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f))
             }
             i += 1
         }
@@ -252,15 +252,22 @@ final class LookPictures {
         return going
     }
 
-    /// Cat units per grid unit across u and v, on the head ball at map point p.
-    static func headScales(_ p: CGPoint) -> (CGFloat, CGFloat) {
-        func d(_ a: HeadBall.Point, _ b: HeadBall.Point) -> CGFloat {
-            let x = a.x - b.x, y = a.y - b.y, z = a.z - b.z
-            return (x * x + y * y + z * z).squareRoot()
+    /// How the face map stretches near grid point p, from head ball points a short step away: half a grid unit, or
+    /// less near the map's rim so the steps stay inside it (past the rim the map holds still, and its stretch would
+    /// read as nothing: a pen there would grow without end). a and c are kept above 0.05 just in case. As headMetric
+    /// on the website.
+    static func headStretch(_ p: CGPoint) -> Stretch {
+        let r = ((p.x - 50) * (p.x - 50) + (p.y - 50) * (p.y - 50)).squareRoot()
+        let h = max(1e-3, min(0.5, (HeadBall.rim - r) / 2))
+        func step(_ q: HeadBall.Point, _ o: HeadBall.Point) -> (CGFloat, CGFloat, CGFloat) {
+            ((q.x - o.x) / (2 * h), (q.y - o.y) / (2 * h), (q.z - o.z) / (2 * h))
         }
-        let su = d(HeadBall.point(u: p.x + 0.5, v: p.y), HeadBall.point(u: p.x - 0.5, v: p.y))
-        let sv = d(HeadBall.point(u: p.x, v: p.y + 0.5), HeadBall.point(u: p.x, v: p.y - 0.5))
-        return (max(su, 0.05), max(sv, 0.05))
+        let ju = step(HeadBall.point(u: p.x + h, v: p.y), HeadBall.point(u: p.x - h, v: p.y))
+        let jv = step(HeadBall.point(u: p.x, v: p.y + h), HeadBall.point(u: p.x, v: p.y - h))
+        let g11 = ju.0 * ju.0 + ju.1 * ju.1 + ju.2 * ju.2, g12 = ju.0 * jv.0 + ju.1 * jv.1 + ju.2 * jv.2
+        let g22 = jv.0 * jv.0 + jv.1 * jv.1 + jv.2 * jv.2
+        let a = max(0.05, g11.squareRoot()), b = g12 / a, c = max(0.05, max(0, g22 - b * b).squareRoot())
+        return Stretch(a: a, b: b, c: c)
     }
 
     /// A bending part's rest cat units: grid u, v times its rest size over 100.
@@ -282,108 +289,6 @@ final class LookPictures {
             return CGRect(x: -50 * s.width, y: -50 * s.height, width: 200 * s.width, height: 200 * s.height)
         }
     }
-
-    private static func build(_ part: LookPart, _ list: [LookPaint.Piece], device: MTLDevice, queue: MTLCommandQueue) -> Picture? {
-        let r = rect(for: part)
-        // Pixels per unit of `r`: the head's map in grid units is stretched to its rest size (166 × 93 cat units).
-        let kx: CGFloat, ky: CGFloat
-        if part == .head {
-            kx = CGFloat(part.restSize.u) / 100 * density; ky = CGFloat(part.restSize.v) / 100 * density
-        } else { kx = density; ky = density }
-        let w = max(1, Int((r.width * kx).rounded(.up))), h = max(1, Int((r.height * ky).rounded(.up)))
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
-        // Row 0 = r.minY (y down), then units of r.
-        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
-        ctx.scaleBy(x: CGFloat(w) / r.width, y: CGFloat(h) / r.height)
-        ctx.translateBy(x: -r.minX, y: -r.minY)
-        let scale = restScale(part)
-        for piece in list {
-            ctx.setFillColor(piece.color); ctx.setStrokeColor(piece.color)
-            if piece.whole { ctx.fill(r.insetBy(dx: -1, dy: -1)); continue }
-            if part == .head {
-                if piece.isStroke { stampHeadLine(piece, in: ctx) } else {
-                    let p = CGMutablePath()
-                    for ring in piece.rings { p.addLines(between: ring); p.closeSubpath() }
-                    ctx.addPath(p); ctx.fillPath(using: .evenOdd)
-                }
-                continue
-            }
-            let path: CGPath
-            if part.kind == .bending {
-                let p = CGMutablePath()
-                for ring in piece.rings {
-                    p.addLines(between: ring.map { CGPoint(x: $0.x * scale.width, y: $0.y * scale.height) })
-                    if !piece.isStroke { p.closeSubpath() }
-                }
-                path = p
-            } else {
-                guard let p = piece.path else { continue }
-                path = p
-            }
-            ctx.addPath(path)
-            if piece.isStroke {
-                ctx.setLineWidth(piece.width); ctx.setLineCap(.round); ctx.setLineJoin(.round); ctx.strokePath()
-            } else {
-                ctx.fillPath(using: .evenOdd)
-            }
-        }
-        return Picture(tex: upload(ctx, w, h, device: device, queue: queue), rect: r)
-    }
-
-    /// A head line drawn on its map as round dabs as wide as the line on the head ball itself: the map is stretched
-    /// (more toward the top), so each dab is narrowed or widened by the stretch where it sits.
-    private static func stampHeadLine(_ piece: LookPaint.Piece, in ctx: CGContext) {
-        guard let whole = piece.rings.first, !whole.isEmpty else { return }
-        for run in HeadBall.cutToMap(whole) where !run.points.isEmpty { stampHeadRun(run.points, piece.width, in: ctx) }
-    }
-
-    private static func stampHeadRun(_ line: [CGPoint], _ width: CGFloat, in ctx: CGContext) {
-        let piece = (width: width, rings: [line])
-        let half = piece.width / 2
-        func scales(_ p: CGPoint) -> (CGFloat, CGFloat) {   // cat units per grid unit across u and v, on the ball
-            func d(_ a: HeadBall.Point, _ b: HeadBall.Point) -> CGFloat {
-                let x = a.x - b.x, y = a.y - b.y, z = a.z - b.z
-                return (x * x + y * y + z * z).squareRoot()
-            }
-            let su = d(HeadBall.point(u: p.x + 0.5, v: p.y), HeadBall.point(u: p.x - 0.5, v: p.y))
-            let sv = d(HeadBall.point(u: p.x, v: p.y + 0.5), HeadBall.point(u: p.x, v: p.y - 0.5))
-            return (max(su, 0.05), max(sv, 0.05))
-        }
-        func dab(_ p: CGPoint) {
-            let (su, sv) = scales(p)
-            ctx.fillEllipse(in: CGRect(x: p.x - half / su, y: p.y - half / sv, width: 2 * half / su, height: 2 * half / sv))
-        }
-        dab(line[0])
-        for i in 1..<line.count {
-            let a = line[i - 1], b = line[i]
-            let (su, sv) = scales(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
-            let len = hypot((b.x - a.x) * su, (b.y - a.y) * sv)   // cat units on the ball
-            let n = max(1, Int((len / max(0.2, half / 3)).rounded(.up)))
-            for k in 1...n {
-                let t = CGFloat(k) / CGFloat(n)
-                dab(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
-            }
-        }
-    }
-
-    private static func upload(_ ctx: CGContext, _ w: Int, _ h: Int, device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: true)
-        d.usage = [.shaderRead]; d.storageMode = .private
-        let tex = device.makeTexture(descriptor: d)!
-        let sd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
-        sd.storageMode = .shared
-        let staging = device.makeTexture(descriptor: sd)!
-        staging.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: ctx.data!, bytesPerRow: w * 4)
-        let cb = queue.makeCommandBuffer()!, bl = cb.makeBlitCommandEncoder()!
-        bl.copy(from: staging, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: w, height: h, depth: 1),
-                to: tex, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
-        bl.generateMipmaps(for: tex)
-        bl.endEncoding(); cb.commit(); cb.waitUntilCompleted()
-        return tex
-    }
 }
 
 // MARK: Laying the pictures on, for the GPU
@@ -400,8 +305,7 @@ extension LookPaint {
     /// This look's pictures for `gpu` (made the first time, if LookLoader hasn't already).
     func pictures(for gpu: GPUCanvas) -> LookPictures {
         if let p = gpuPictures as? LookPictures { return p }
-        let p = LookPictures.cpuForComparison
-            ? LookPictures(cpu: self, device: gpu.gpu.device, queue: gpu.gpu.queue) : LookPictures(self, gpu: gpu.gpu)
+        let p = LookPictures(self, gpu: gpu.gpu)
         gpuPictures = p
         return p
     }
@@ -483,5 +387,16 @@ extension LookPaint {
         g.addPath(cover); g.clip()
         g.drawHeadBall(pic.tex, center: center, yaw: yaw, pitch: pitch, tilt: tilt)
         g.restoreGState()
+    }
+}
+
+extension HeadBall {
+    /// The face map's rim in grid units (`reach` from the middle): the ball takes a point past it as on it.
+    static let rim: CGFloat = 50 * reach / span
+
+    /// A grid point as the ball takes it: past the rim, on the rim in its direction from the middle (50, 50).
+    static func onDisk(_ p: CGPoint) -> CGPoint {
+        let r = ((p.x - 50) * (p.x - 50) + (p.y - 50) * (p.y - 50)).squareRoot()
+        return r <= rim ? p : CGPoint(x: 50 + (p.x - 50) * rim / r, y: 50 + (p.y - 50) * rim / r)
     }
 }

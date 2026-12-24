@@ -74,9 +74,9 @@ final class GPUCanvas: Canvas {
         }
         struct HeadU { float4 r0; float4 r1; float4 r2; float4 alpha; };
         constant float SIDE = 47.5, UP = 40, DOWN = 30, DEEP = 29.6;
-        constant float ROUND = 100 * M_PI_F / 180, TOP = -75, BOTTOM = 90;
+        constant float SPAN = 1.7, REACH = 1.72;   // HeadBall.span, .reach
         // The head paint: uv is the head-local point (cat units, before the tilt); find it on the head ball (the
-        // nearer of the egg's two halves), then its spot on the map. w = 0 where the ball or the map isn't.
+        // nearer of the egg's two halves), then its spot on the face map. z = 0 where the ball or the map isn't.
         float3 headMap(float2 l, constant HeadU &u) {
             float3 a = u.r0.xyz * l.x + u.r1.xyz * l.y, c = u.r2.xyz;
             float bestZ = -1e9; float3 bestP = 0; float bestB = UP; bool found = false;
@@ -92,10 +92,11 @@ final class GPUCanvas: Canvas {
                 if (own && z > bestZ) { bestZ = z; bestP = p; bestB = b; found = true; }
             }
             if (!found) return float3(0);
-            float th = atan2(bestP.x / SIDE, bestP.z / DEEP);
-            float ph = asin(clamp(bestP.y / bestB, -1.0, 1.0)) * 180 / M_PI_F;
-            float uu = th / (2 * ROUND) + 0.5, vv = (ph - TOP) / (BOTTOM - TOP);
-            if (uu < 0 || uu > 1 || vv < 0 || vv > 1) return float3(0);
+            // The face map: the point on the unit ball, laid flat by the equal-area map centred on the face (HeadBall).
+            float3 q = float3(bestP.x / SIDE, bestP.y / bestB, bestP.z / DEEP);
+            float2 f = q.xy * sqrt(2 / max(1e-6, 1 + q.z));
+            if (length(f) > REACH) return float3(0);
+            float uu = f.x / (2 * SPAN) + 0.5, vv = f.y / (2 * SPAN) + 0.5;
             // Fade over the last sliver seen edge-on (facing the viewer under about 7°).
             float3 n = normalize(float3(bestP.x / (SIDE * SIDE), bestP.y / (bestB * bestB), bestP.z / (DEEP * DEEP)));
             return float3(uu, vv, smoothstep(0.0, 0.12, dot(n, normalize(c))));
