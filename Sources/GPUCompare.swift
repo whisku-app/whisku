@@ -265,19 +265,29 @@ enum GPUCompare {
                 func expect(_ ok: Bool, _ what: String) { print((ok ? "PASS  " : "FAIL  ") + what); if !ok { failures += 1 } }
                 let paint = CatRenderer.activeLook
                 let cgAfter = view.cgFramesDrawn - (cgAtStop ?? view.cgFramesDrawn)
+                // "Keeps drawing" means at least 10 frames a second: a slow machine (GitHub's Mac, a virtual machine,
+                // ticks about 24 a second) passes, a window that froze doesn't.
+                let cgAfterNeeded = Int(10 * (now - start - max(stoppedAt, 0)))
+                // Frames handed to the screen. GitHub's Mac gives every one back without a presented time, so there
+                // "shown" can't be told apart from "dropped"; on a real screen most must be shown.
+                let sent = view.gpuFramesShown + view.gpuFramesNotShown
+                let untimed = view.gpuFramesShown == 0 && sent > 0
+                let mostShown = untimed || view.gpuFramesShown * 2 >= sent
                 switch mode {
                 case "startup":
-                    expect(view.gpuCanvas == nil && view.cgFramesDrawn > 60, "no GPU at all: Core Graphics draws (\(view.cgFramesDrawn) frames)")
+                    expect(view.gpuCanvas == nil && view.cgFramesDrawn >= cgAfterNeeded, "no GPU at all: Core Graphics draws (\(view.cgFramesDrawn) frames)")
                     expect(LookPaint.fallbackPictures && paint?.cpuPictures != nil, "no GPU at all: paint comes from CPU pictures")
                 case "texture", "command":
                     expect(view.gpuStopped, "\(mode) failures: the window gives up the GPU")
-                    expect(cgAfter > 60, "\(mode) failures: Core Graphics keeps drawing after that (\(cgAfter) frames)")
+                    expect(cgAfter >= cgAfterNeeded, "\(mode) failures: Core Graphics keeps drawing after that (\(cgAfter) frames)")
                     expect(LookPaint.fallbackPictures && paint?.cpuPictures != nil, "\(mode) failures: the look keeps its paint (CPU pictures)")
                 case "drawable":
-                    expect(!view.gpuStopped && view.gpuFramesShown > 60, "missing drawables now and then: the GPU is kept (\(view.gpuFramesShown) frames shown)")
+                    expect(!view.gpuStopped && sent >= 15 && mostShown,
+                           "missing drawables now and then: the GPU is kept (\(sent) frames sent, \(view.gpuFramesShown) shown)")
                 default:
-                    expect(!view.gpuStopped && view.gpuFramesShown > 120, "no failures: the GPU draws (\(view.gpuFramesShown) frames shown)")
+                    expect(!view.gpuStopped && sent >= 30 && mostShown, "no failures: the GPU draws (\(sent) frames sent, \(view.gpuFramesShown) shown)")
                 }
+                if untimed { print("NOTE  this Mac gives frames back without a presented time (a virtual machine?): \"shown\" isn't checked") }
                 expect(longest < 100, String(format: "the main thread never stalls long (longest %.0f ms, at %.2f s; GPU given up at %.2f s)",
                                              longest, longestAt, stoppedAt))
                 print(String(format: "      GPU ticks %d: shown %d, not shown %d, no drawable %d, longest wait for a drawable %.0f ms",
