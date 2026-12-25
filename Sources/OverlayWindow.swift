@@ -78,8 +78,8 @@ final class CatCanvasView: NSView {
     // MARK: Drawing with the GPU
 
     /// Draw with the GPU (Metal) instead of Core Graphics: the default where Metal works (GPUCanvas.preferred, read
-    /// when the view is made).
-    static var prefersGPU: Bool { GPUCanvas.preferred }
+    /// when the view is made), unless a cat window gave it up already (a friend's window made later starts without it).
+    static var prefersGPU: Bool { GPUCanvas.preferred && !GPUCanvas.stopped }
     private(set) lazy var gpuCanvas: GPUCanvas? = CatCanvasView.prefersGPU ? GPUCanvas() : nil
     /// The GPU canvas while it's in use: nil once the window gave it up (stopGPU).
     var activeGPU: GPUCanvas? { gpuStopped ? nil : gpuCanvas }

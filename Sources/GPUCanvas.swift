@@ -126,8 +126,10 @@ final class GPUCanvas: Canvas {
         }
         """
 
-        /// Apple silicon only. On an Intel Mac the default device can be the discrete GPU, which would then stay on while
-        /// Whisku runs, and its frame textures can't be memoryless: there Core Graphics draws, with CPU pictures.
+        /// Apple silicon only (the arm64 build). On an Intel Mac the default device can be the discrete GPU, which would
+        /// then stay on while Whisku runs, and its frame textures can't be memoryless: there Core Graphics draws, with CPU
+        /// pictures. (Not a GPU-family check: a Mac virtual machine on Apple silicon, as GitHub's, reports no Apple family
+        /// but draws fine, memoryless textures included.)
         static let appleSilicon: Bool = {
             #if arch(arm64)
             return true
@@ -138,7 +140,7 @@ final class GPUCanvas: Canvas {
 
         init?() {
             guard GPU.appleSilicon, GPUCanvas.simulatedFailure != "startup",
-                  let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple7), let queue = device.makeCommandQueue(),
+                  let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
                   let library = try? device.makeLibrary(source: GPU.source, options: nil) else { return nil }
             self.device = device; self.queue = queue; self.library = library
             let sampleCount = device.supportsTextureSampleCount(4) ? 4 : 1

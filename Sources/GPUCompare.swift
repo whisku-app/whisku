@@ -281,6 +281,8 @@ enum GPUCompare {
                 case "texture", "command":
                     expect(view.gpuStopped, "\(mode) failures: the window gives up the GPU")
                     expect(other.gpuStopped, "\(mode) failures: every other cat window gives it up too")
+                    expect(CatCanvasView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)).gpuCanvas == nil,
+                           "\(mode) failures: a cat window made afterwards (a friend joining) starts without the GPU")
                     expect(LookPaint.builtin(for: .shorthair)?.cpuPictures != nil && LookPaint.builtin(for: .orangeWhite)?.cpuPictures != nil,
                            "\(mode) failures: the built-in Shorthair and Orange & white get CPU pictures (their patterns)")
                     expect(cgAfter >= cgAfterNeeded, "\(mode) failures: Core Graphics keeps drawing after that (\(cgAfter) frames)")
