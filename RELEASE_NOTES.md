@@ -3,7 +3,7 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
-## v1.6.0 — unreleased
+## v1.6.0 — 2026-12-25
 
 macOS 和 Windows。
 
