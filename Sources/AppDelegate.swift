@@ -669,24 +669,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let window = SettingsWindow.shared.visibleWindow { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
     }
 
-    /// Settings › Cat's Return to default (a built-in cat's look that was changed): after asking, its default goes back
-    /// into its file.
-    func returnLookToDefault() {
+    /// Settings › Cat's Return to default (a built-in cat's look that was changed, in its file or with colors not saved
+    /// yet): after asking, the colors not saved go and its default goes back into its file.
+    func returnLookToDefault(asking: Bool = true) {
         let library = LookLibrary.shared
-        guard let file = library.selected, library.canReturnToDefault(file), let look = library.look(file) else { return }
-        let alert = NSAlert()
-        alert.messageText = Loc.returnToDefaultQuestion(look.name)
-        alert.addButton(withTitle: Loc.returnToDefault)
-        alert.addButton(withTitle: Loc.cancel).keyEquivalent = "\u{1b}"
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
+        guard let file = library.selected, let look = library.look(file),
+              library.canReturnToDefault(file, shown: ColorDraft.shared.applied(to: look, file: file)) else { return }
+        let goBack = { [weak self] in
+            guard let self else { return }
             LookColorPanel.shared.close()
             ColorDraft.shared.clear()
-            let written = library.returnToDefault(file)
+            let written = library.canReturnToDefault(file) ? library.returnToDefault(file) : true   // else the file is as it came
             self.applySelectedLook(notifyFriend: true)
             SettingsWindow.shared.looksChanged()
             if !written { self.showCantSaveLook() }
         }
+        guard asking else { goBack(); return }
+        let alert = NSAlert()
+        alert.messageText = Loc.returnToDefaultQuestion(look.name)
+        alert.addButton(withTitle: Loc.returnToDefault)
+        alert.addButton(withTitle: Loc.cancel).keyEquivalent = "\u{1b}"
+        let finish: (NSApplication.ModalResponse) -> Void = { response in if response == .alertFirstButtonReturn { goBack() } }
         if let window = SettingsWindow.shared.visibleWindow { alert.beginSheetModal(for: window, completionHandler: finish) } else { finish(alert.runModal()) }
     }
 

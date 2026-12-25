@@ -2009,12 +2009,16 @@ inline std::optional<CatCoatTheme> builtinCoat(const std::wstring& file) {
     return std::nullopt;
 }
 
-/// Whether `file` is a built-in cat's look that isn't as it came (its base cat and own eye color, nothing else).
-inline bool canReturnToDefault(const std::wstring& file) {
+/// Whether `file` is a built-in cat's look that isn't as it came (its base cat and own eye color, nothing else): in its
+/// file, or as `shown` (with the colors picked but not saved yet).
+inline bool canReturnToDefault(const std::wstring& file, const look::Look* shown = nullptr) {
     auto coat = builtinCoat(file);
     const look::Look* l = find(file);
     if (!coat || !l) return false;
-    return !l->parts.empty() || l->colors.size() != 1 || !sameColor(ownColor(*l, look::ColorKey::Eyes), eyeLookColor(defaultEyeFor(*coat)));
+    auto changed = [&](const look::Look& x) {
+        return !x.parts.empty() || x.colors.size() != 1 || !sameColor(ownColor(x, look::ColorKey::Eyes), eyeLookColor(defaultEyeFor(*coat)));
+    };
+    return changed(*l) || (shown && changed(*shown));
 }
 
 /// Writes a built-in cat's default back into its file (keeping the look's name). False if it couldn't be written.
@@ -2249,6 +2253,16 @@ void draftColor(AppState& app, look::ColorKey key, const std::optional<look::Col
 
 bool hasUnsavedColors(const AppState& app) { return !app.draft.empty(); }
 
+/// Settings > Cat's Return to default shows: the worn look is a built-in cat that was changed, in its file or with colors
+/// not saved yet.
+bool canReturnLookToDefault(const AppState& app) {
+    const std::wstring file = looks::selected();
+    const look::Look* l = looks::find(file);
+    if (!l) return false;
+    const look::Look shown = app.draftFile == file ? drafted(app, *l) : *l;
+    return looks::canReturnToDefault(file, &shown);
+}
+
 /// Save: the picked colors go into the look's file. If it can't be written, Whisku says so and the cat goes back to the
 /// file as it is.
 void saveColors(AppState& app, HWND owner) {
@@ -2308,16 +2322,16 @@ bool confirmUnsavedColors(AppState& app, HWND owner) {
     }
 }
 
-/// Settings > Cat's Return to default (a built-in cat's look that was changed): after asking, its default goes back into
-/// its file.
+/// Settings > Cat's Return to default (a built-in cat's look that was changed, in its file or with colors not saved yet):
+/// after asking, the colors not saved go and its default goes back into its file.
 void returnLookToDefault(AppState& app, HWND owner) {
     const std::wstring file = looks::selected();
     const look::Look* l = looks::find(file);
-    if (!l || !looks::canReturnToDefault(file)) return;
+    if (!l || !canReturnLookToDefault(app)) return;
     if (askWithButtons(owner, Loc::returnToDefaultQuestion(utf8ToWide(l->name)), { Loc::returnToDefault() }) != 0) return;
     app.draft.clear();
     app.draftFile.clear();
-    const bool written = looks::returnToDefault(file);
+    const bool written = looks::canReturnToDefault(file) ? looks::returnToDefault(file) : true;   // else the file is as it came
     applySelectedLook(app, true);
     if (!written) MessageBoxW(owner, Loc::cantSaveLookDetail(), Loc::cantSaveLook(), MB_OK | MB_ICONWARNING);
 }
@@ -6493,7 +6507,7 @@ int runSettingsSelfTest() {
                   "Cat: Save writes it; the changed built-in cat offers Return to default");
             draftColor(app, look::ColorKey::Mouth, look::Color{ 0x4A, 0x33, 0x2C, 255 });
             ui::refresh(app);
-            check(!GetDlgItem(w, ui::IdReturnToDefault), "Cat: Return to default hides while a color isn't saved");
+            check(GetDlgItem(w, ui::IdReturnToDefault) && GetDlgItem(w, ui::IdSaveColors), "Cat: Return to default stays while a color isn't saved");
             NMHDR reset{ GetDlgItem(w, ui::IdResetColors), (UINT_PTR)ui::IdResetColors, (UINT)NM_CLICK };
             SendMessageW(w, WM_NOTIFY, ui::IdResetColors, (LPARAM)&reset);
             pump(50);
@@ -6502,6 +6516,11 @@ int runSettingsSelfTest() {
             applySelectedLook(app, true);
             ui::refresh(app);
             check(!fileHas(look::ColorKey::Nose) && !GetDlgItem(w, ui::IdReturnToDefault), "Cat: back to default, the button goes");
+            draftColor(app, look::ColorKey::Mouth, look::Color{ 0x4A, 0x33, 0x2C, 255 });
+            ui::refresh(app);
+            check(GetDlgItem(w, ui::IdReturnToDefault) && !fileHas(look::ColorKey::Mouth), "Cat: a color not saved on the cat as it came offers it too");
+            discardColors(app);
+            ui::refresh(app);
         }
         SendMessageW(coat, CB_SETCURSEL, black, 0);
         SendMessageW(w, WM_COMMAND, MAKEWPARAM(ui::IdCoat, CBN_SELCHANGE), (LPARAM)coat);

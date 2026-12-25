@@ -357,12 +357,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 window.endSheet(sheet, returnCode: NSApplication.ModalResponse(rawValue: 999 + n))   // 1 = the first button
                 return
             }
-            if info["returnToDefault"] != nil, let file = LookLibrary.shared.selected {   // without asking
-                LookLibrary.shared.returnToDefault(file)
-                app.applySelectedLook(notifyFriend: true)
-                self.looksChanged()
-                return
-            }
+            if info["returnToDefault"] != nil { app.returnLookToDefault(asking: false); return }
             if let folder = info["windows"] as? String {   // the cat, Settings and the Colors panel, once each
                 try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
                 let windows: [(String, Int?)] = [("cat", app.overlayWindow?.windowNumber), ("settings", self.window?.windowNumber),
@@ -745,8 +740,22 @@ final class LookColorPanel: NSObject {
                 self?.closed()
             }
         }
+        // macOS opens the panel where it was last left (at first, the screen's lower left): put it beside Settings. Once
+        // open, it stays where it's moved.
+        if !panel.isVisible, let window = SettingsWindow.shared.visibleWindow { place(panel, beside: window) }
         panel.makeKeyAndOrderFront(nil)
         SettingsWindow.shared.looksChanged()
+    }
+
+    /// Puts `panel` right of `window`, or left of it when the right has no room, their tops level, on the window's screen.
+    private func place(_ panel: NSPanel, beside window: NSWindow) {
+        guard let screen = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let gap: CGFloat = 8
+        var frame = panel.frame
+        let right = window.frame.maxX + gap, left = window.frame.minX - gap - frame.width
+        frame.origin.x = right + frame.width <= screen.maxX ? right : left >= screen.minX ? left : screen.maxX - frame.width
+        frame.origin.y = min(max(window.frame.maxY - frame.height, screen.minY), screen.maxY - frame.height)
+        panel.setFrameOrigin(frame.origin)
     }
 
     /// "Whisku" and a row of the six colors.
@@ -931,8 +940,8 @@ private struct CatTab: View {
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledContent(Loc.look) {
                         HStack(spacing: 8) {
-                            // A built-in cat whose file was changed (hidden while colors aren't saved: Reset and Save show then).
-                            if let file = library.selected, library.canReturnToDefault(file), ColorDraft.shared.isEmpty {
+                            // A built-in cat that was changed, in its file or with colors not saved yet.
+                            if let file = library.selected, library.canReturnToDefault(file, shown: shown) {
                                 Button(Loc.returnToDefault) { model.app?.returnLookToDefault() }
                             }
                             Picker(Loc.look, selection: model.binding({ library.selected ?? "" }, { if !$0.isEmpty { model.app?.setLook($0) } })) {

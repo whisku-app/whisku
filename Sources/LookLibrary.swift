@@ -107,10 +107,11 @@ final class LookLibrary {
         CatCoatTheme.allCases.first { builtinFiles[$0.lookBase.rawValue] == file && looks[file]?.base == $0.lookBase }
     }
 
-    /// Whether `file` is a built-in cat's look that isn't as it came (its base cat and own eye color, nothing else).
-    func canReturnToDefault(_ file: String) -> Bool {
+    /// Whether `file` is a built-in cat's look that isn't as it came (its base cat and own eye color, nothing else): in
+    /// its file, or as `shown` (with the colors picked but not saved yet).
+    func canReturnToDefault(_ file: String, shown: Look? = nil) -> Bool {
         guard let coat = builtinCoat(of: file), let look = looks[file] else { return false }
-        return !look.parts.isEmpty || look.colors != [.eyes: coat.defaultEye.lookColor]
+        return [look, shown].contains { $0.map { !$0.parts.isEmpty || $0.colors != [.eyes: coat.defaultEye.lookColor] } ?? false }
     }
 
     /// Writes a built-in cat's default back into its file (keeping the look's name). False if it couldn't be written.
@@ -472,6 +473,11 @@ final class LookLibrary {
         expect(fresh.returnToDefault(siameseFile) && fresh.look(siameseFile)?.colors == [.eyes: EyeColorTheme.siameseBlue.lookColor]
                && fresh.look(siameseFile)?.name == siameseName && !fresh.canReturnToDefault(siameseFile),
                "Return to default writes its default back, keeping its name")
+        if let siamese = fresh.look(siameseFile) {
+            var picked = siamese
+            picked.colors[.nose] = rose
+            expect(fresh.canReturnToDefault(siameseFile, shown: picked), "colors picked but not saved count as changed")
+        }
         fresh.setColors([(.nose, rose), (.mouth, rose)], in: black)
         expect(fresh.canReturnToDefault(black), "saved color changes count as changed")
         let found = LookLibrary()

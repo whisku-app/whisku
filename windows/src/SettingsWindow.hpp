@@ -192,7 +192,7 @@ inline std::wstring shapeOf(AppState& app) {
     for (const auto& c : ColorRow) if (c.offId && lookSets(app, c.key)) { s += L"off:"; s += std::to_wstring(c.id); s += L";"; }   // the × buttons
     s += app.lookPaint ? L"worn;" : L"";
     s += hasUnsavedColors(app) ? L"unsaved;" : L"";   // Reset and Save
-    s += looks::canReturnToDefault(looks::selected()) ? L"default;" : L"";   // Return to default
+    s += canReturnLookToDefault(app) ? L"default;" : L"";   // Return to default
     return s;
 }
 
@@ -491,9 +491,8 @@ inline void buildCat(AppState& app, Builder& b) {
     b.group(Loc::catAndKeyboard(), [&] {
         std::vector<std::wstring> items;   // every cat is a look file, the four built-in cats too
         for (const auto& e : looks::entries()) items.push_back(utf8ToWide(e.name));
-        // Return to default: a built-in cat whose file was changed (hidden while colors aren't saved: Reset and Save show then).
-        const bool canDefault = looks::canReturnToDefault(looks::selected()) && !hasUnsavedColors(app);
-        b.choiceWithButton(Loc::look(), IdCoat, items, lookChoice(app), canDefault ? Loc::returnToDefault() : L"", IdReturnToDefault);
+        // Return to default: a built-in cat that was changed, in its file or with colors not saved yet.
+        b.choiceWithButton(Loc::look(), IdCoat, items, lookChoice(app), canReturnLookToDefault(app) ? Loc::returnToDefault() : L"", IdReturnToDefault);
         std::vector<HWND> row;
         b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::deleteLook(), IdDeleteLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
         if (row.size() > 1) EnableWindow(row[1], app.lookPaint != nullptr);
