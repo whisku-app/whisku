@@ -1688,6 +1688,13 @@ constexpr size_t MaxListed = 200;   // a folder with thousands of files can't sl
 inline std::vector<Entry>& entries() { static std::vector<Entry> e; return e; }
 inline std::map<std::wstring, look::Look>& loaded() { static std::map<std::wstring, look::Look> m; return m; }
 
+/// The size and time each file (by its full path) had when it was last checked, and whether it was a valid look (then
+/// it's in loaded()). reload reads a file again only when they change, so opening Settings or saving doesn't check
+/// every look on the UI thread. (A change made outside Whisku that keeps both the exact size and the write time isn't
+/// seen until Whisku starts again.)
+struct Checked { uint64_t size; FILETIME written; bool valid; };
+inline std::map<std::wstring, Checked>& checked() { static std::map<std::wstring, Checked> m; return m; }
+
 /// Self-tests only: a scratch folder instead of the real one.
 inline std::wstring& testFolder() { static std::wstring f; return f; }
 
@@ -1725,32 +1732,49 @@ inline const look::Look* find(const std::wstring& file) {
     return it == loaded().end() ? nullptr : &it->second;
 }
 
-/// Reads the folder again. Files that aren't looks, or have errors, are left out.
-inline void reload() {
+/// Reads the folder again. Files that aren't looks, or have errors, are left out. `keep` (the worn look, or one just
+/// imported) is listed even past MaxListed.
+inline void reload(const std::wstring& keep = selected()) {
     entries().clear();
-    loaded().clear();
     const std::wstring dir = folder();
-    if (dir.empty()) return;
-    std::vector<std::wstring> names;
+    if (dir.empty()) { loaded().clear(); checked().clear(); return; }
+    std::map<std::wstring, std::pair<uint64_t, FILETIME>> files;   // sorted by name
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && isLookFile(fd.cFileName)) names.push_back(fd.cFileName);
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && isLookFile(fd.cFileName))
+                files[fd.cFileName] = { ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow, fd.ftLastWriteTime };
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    std::sort(names.begin(), names.end());
+    std::map<std::wstring, Checked> stillThere;
+    std::map<std::wstring, look::Look> kept;
+    auto add = [&](const std::wstring& name) {
+        const std::wstring path = dir + L"\\" + name;
+        const auto& [size, written] = files[name];
+        auto was = checked().find(path);
+        auto old = loaded().find(name);
+        const bool same = was != checked().end() && was->second.size == size && CompareFileTime(&was->second.written, &written) == 0
+                          && (!was->second.valid || old != loaded().end());
+        if (same) {
+            if (was->second.valid) kept.emplace(name, std::move(old->second));
+        } else if (look::Result r = readLookFile(path); r.look) {
+            kept.emplace(name, std::move(*r.look));
+        }
+        stillThere[path] = { size, written, kept.count(name) > 0 };
+        if (auto it = kept.find(name); it != kept.end()) entries().push_back({ name, it->second.name });
+    };
     size_t read = 0;
-    for (const auto& name : names) {
+    for (const auto& [name, stamp] : files) {
         // At most MaxListed looks, and at most twice that many files read (broken ones count too).
         if (entries().size() >= MaxListed || read >= MaxListed * 2) break;
         ++read;
-        look::Result r = readLookFile(dir + L"\\" + name);
-        if (!r.look) continue;
-        entries().push_back({ name, r.look->name });
-        loaded().emplace(name, *r.look);
+        add(name);
     }
+    if (!keep.empty() && files.count(keep) && !stillThere.count(dir + L"\\" + keep)) add(keep);
+    loaded() = std::move(kept);   // files that are gone, or no longer read, are forgotten
+    checked() = std::move(stillThere);
     std::sort(entries().begin(), entries().end(), [](const Entry& a, const Entry& b) {
         std::wstring x = utf8ToWide(a.name), y = utf8ToWide(b.name);
         return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS,
@@ -1794,7 +1818,7 @@ inline std::wstring importFile(const std::wstring& path, std::vector<look::Probl
         uint64_t existingSize = 0;
         auto existing = readSmallFile(dir + L"\\" + name, look::MaxFileBytes, existingSize);
         if (GetFileAttributesW((dir + L"\\" + name).c_str()) == INVALID_FILE_ATTRIBUTES) break;   // free
-        if (existing && *existing == *bytes) { reload(); return name; }                            // already there
+        if (existing && *existing == *bytes) { reload(name); return name; }                        // already there
         name = clean + L" " + std::to_wstring(n) + L".whiskulook";
     }
     HANDLE f = CreateFileW((dir + L"\\" + name).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -1803,7 +1827,7 @@ inline std::wstring importFile(const std::wstring& path, std::vector<look::Probl
     BOOL ok = WriteFile(f, bytes->data(), (DWORD)bytes->size(), &written, nullptr);
     CloseHandle(f);
     if (!ok || written != bytes->size()) return cantCopy();
-    reload();
+    reload(name);
     return name;
 }
 
@@ -1819,6 +1843,7 @@ inline bool writeFile(const std::wstring& name, const std::string& bytes) {
     DWORD written = 0;
     BOOL ok = WriteFile(f, bytes.data(), (DWORD)bytes.size(), &written, nullptr);
     CloseHandle(f);
+    checked().erase(target);   // read again at the next reload, even if its size and time look the same
     if (!ok || written != bytes.size() || !MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileW(temp.c_str());
         return false;
@@ -2263,8 +2288,7 @@ bool canReturnLookToDefault(const AppState& app) {
     return looks::canReturnToDefault(file, &shown);
 }
 
-/// Save: the picked colors go into the look's file. If it can't be written, Whisku says so and the cat goes back to the
-/// file as it is.
+/// Save: the picked colors go into the look's file. If it can't be written, Whisku says so and they stay picked.
 void saveColors(AppState& app, HWND owner) {
     if (app.draft.empty()) return;
     // In the row's order (as on the Mac), so the same changes always give the same file.
@@ -2272,8 +2296,10 @@ void saveColors(AppState& app, HWND owner) {
     for (look::ColorKey key : { look::ColorKey::Eyes, look::ColorKey::BodyOutline, look::ColorKey::Nose, look::ColorKey::Mouth })
         if (auto it = app.draft.find(key); it != app.draft.end()) changes.push_back(*it);
     const bool saved = looks::setColors(changes, app.draftFile);
-    app.draft.clear();
-    app.draftFile.clear();
+    if (saved) {   // else they stay picked (on the cat, with Save and Reset), to save again once the file can be written
+        app.draft.clear();
+        app.draftFile.clear();
+    }
     applySelectedLook(app, true);
     if (!saved) MessageBoxW(owner, Loc::cantSaveLookDetail(), Loc::cantSaveLook(), MB_OK | MB_ICONWARNING);
 }
@@ -4659,6 +4685,29 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
             FindClose(h);
         }
         RemoveDirectoryW(builtins.c_str());
+    }
+    {   // A full folder: the worn look, or one just imported, is listed even past MaxListed; a file changed outside Whisku
+        // is read again.
+        const std::wstring full = scratch + L"\\full";
+        CreateDirectoryW(full.c_str(), nullptr);
+        looks::testFolder() = full;
+        auto numbered = [](size_t i) { std::wstring n = std::to_wstring(i); return L"a" + std::wstring(3 - n.size(), L'0') + n + L".whiskulook"; };
+        for (size_t i = 0; i <= looks::MaxListed; ++i)
+            CopyFileW((fixtures + L"\\ok-minimal.whiskulook").c_str(), (full + L"\\" + numbered(i)).c_str(), FALSE);
+        const std::wstring last = numbered(looks::MaxListed);
+        looks::reload(L"");
+        const bool capped = looks::entries().size() == looks::MaxListed && !looks::find(last);
+        looks::reload(last);
+        expect(capped && looks::find(last) && looks::entries().size() == looks::MaxListed + 1, "a full folder lists 200 looks, and the worn one too");
+        std::vector<look::Problem> refused;
+        const std::wstring added = looks::importFile(fixtures + L"\\ok-mochi.whiskulook", refused);
+        expect(!added.empty() && looks::find(added), "importing one more into a full folder lists it");
+        CopyFileW((fixtures + L"\\ok-mochi.whiskulook").c_str(), (full + L"\\" + numbered(0)).c_str(), FALSE);
+        looks::reload(L"");
+        expect(looks::find(numbered(0)) && looks::find(numbered(0))->name == "Mochi", "a look file changed outside Whisku is read again");
+        for (size_t i = 0; i <= looks::MaxListed; ++i) DeleteFileW((full + L"\\" + numbered(i)).c_str());
+        DeleteFileW((full + L"\\" + added).c_str());
+        RemoveDirectoryW(full.c_str());
     }
     looks::testFolder() = dir;
 

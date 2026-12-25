@@ -677,12 +677,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
               library.canReturnToDefault(file, shown: ColorDraft.shared.applied(to: look, file: file)) else { return }
         let goBack = { [weak self] in
             guard let self else { return }
+            // The file is written unless it's as it came and no Save is still being written into it.
+            let write = library.canReturnToDefault(file) || ColorDraft.shared.savingFile == file
             LookColorPanel.shared.close()
-            ColorDraft.shared.clear()
-            let written = library.canReturnToDefault(file) ? library.returnToDefault(file) : true   // else the file is as it came
-            self.applySelectedLook(notifyFriend: true)
-            SettingsWindow.shared.looksChanged()
-            if !written { self.showCantSaveLook() }
+            ColorDraft.shared.dropAll()
+            let finish = { [weak self] (written: Bool) in
+                guard let self else { return }
+                self.applySelectedLook(notifyFriend: true)
+                SettingsWindow.shared.looksChanged()
+                if !written { self.showCantSaveLook() }
+            }
+            if write { library.returnToDefault(file, done: finish) } else { finish(true) }
         }
         guard asking else { goBack(); return }
         let alert = NSAlert()

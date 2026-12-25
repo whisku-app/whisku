@@ -114,18 +114,27 @@ final class LookLibrary {
         return [look, shown].contains { $0.map { !$0.parts.isEmpty || $0.colors != [.eyes: coat.defaultEye.lookColor] } ?? false }
     }
 
-    /// Writes a built-in cat's default back into its file (keeping the look's name). False if it couldn't be written.
-    @discardableResult
-    func returnToDefault(_ file: String) -> Bool {
-        guard let coat = builtinCoat(of: file), let look = looks[file] else { return false }
+    /// Writes a built-in cat's default back into its file (keeping the look's name), on the folder's queue: after a Save
+    /// still being written, so the default wins. The list takes the new look without reading the folder again. `done`
+    /// (on the main thread) gets false if it couldn't be written.
+    func returnToDefault(_ file: String, done: @escaping (Bool) -> Void) {
+        guard let coat = builtinCoat(of: file), let look = looks[file] else { done(false); return }
         let members: [(key: String, value: LookJSON.Value)] = [
             (key: "whiskuLook", value: .number(1)), (key: "name", value: .string(look.name)), (key: "base", value: .string(coat.lookBase.rawValue)),
             (key: "colors", value: .object([(key: LookColorKey.eyes.rawValue, value: .string(coat.defaultEye.lookColor.hex))]))]
         let data = Data(LookJSON.write(members).utf8)
-        guard LookCheck.check(Array(data)).look != nil,
-              (try? data.write(to: folder.appendingPathComponent(file), options: .atomic)) != nil else { return false }
-        reload()
-        return true
+        guard let fresh = LookCheck.check(Array(data)).look else { done(false); return }
+        let url = folder.appendingPathComponent(file)
+        LookLibrary.scanQueue.async { [weak self] in
+            let ok = (try? data.write(to: url, options: .atomic)) != nil
+            DispatchQueue.main.async {
+                if ok, let self {
+                    self.version += 1   // a read of the folder already under way is older than this file
+                    self.looks[file] = fresh
+                }
+                done(ok)
+            }
+        }
     }
 
     /// The look to wear when the worn one is gone: a plain look on `coat`'s base (its built-in look, unless that was
@@ -145,7 +154,7 @@ final class LookLibrary {
     /// Reads the folder again. Files that aren't looks, or have errors, are left out.
     func reload() {
         version += 1
-        let found = LookLibrary.scan(folder)
+        let found = LookLibrary.scan(folder, keep: selected)
         entries = found.entries
         looks = found.looks
     }
@@ -165,9 +174,9 @@ final class LookLibrary {
         reloading = true
         reloadAgain = false
         scansStarted += 1
-        let dir = folder, started = version
+        let dir = folder, started = version, keep = selected
         LookLibrary.scanQueue.async { [weak self] in
-            let found = LookLibrary.scan(dir)
+            let found = LookLibrary.scan(dir, keep: keep)
             DispatchQueue.main.async {
                 guard let self else { return }
                 if self.version != started || self.reloadAgain { self.startScan(); return }
@@ -189,20 +198,23 @@ final class LookLibrary {
     private var reloadWaiters: [() -> Void] = []
     static let scanQueue = DispatchQueue(label: "app.whisku.look-library", qos: .userInitiated)
 
-    /// The looks in `dir`: at most maxListed, and at most twice that many files read (broken ones count too).
-    static func scan(_ dir: URL) -> (entries: [Entry], looks: [String: Look]) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        var list: [Entry] = [], loaded: [String: Look] = [:]
-        var read = 0
-        for name in names.sorted() where isLookFile(name) && !name.hasPrefix(".") {
-            guard list.count < maxListed, read < maxListed * 2 else { break }
-            read += 1
-            let read = LookCheck.read(path: dir.appendingPathComponent(name).path)
-            if let look = read.look {
+    /// The looks in `dir`: at most maxListed, and at most twice that many files read (broken ones count too), and
+    /// `keep` (the worn look) even past that.
+    static func scan(_ dir: URL, keep: String? = nil) -> (entries: [Entry], looks: [String: Look]) {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { isLookFile($0) && !$0.hasPrefix(".") }
+        var list: [Entry] = [], loaded: [String: Look] = [:], tried: Set<String> = []
+        func add(_ name: String) {
+            tried.insert(name)
+            if let look = LookCheck.read(path: dir.appendingPathComponent(name).path).look {
                 list.append(Entry(file: name, name: look.name))
                 loaded[name] = look
             }
         }
+        for name in names.sorted() {
+            guard list.count < maxListed, tried.count < maxListed * 2 else { break }
+            add(name)
+        }
+        if let keep, names.contains(keep), !tried.contains(keep) { add(keep) }
         return (list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, loaded)
     }
 
@@ -348,12 +360,14 @@ final class LookLibrary {
         return file
     }
 
-    /// Moves a look's file to the Trash.
+    /// Moves a look's file to the Trash. The list loses it without reading the folder again.
     func delete(_ file: String) {
         try? FileManager.default.trashItem(at: folder.appendingPathComponent(file), resultingItemURL: nil)
         if selected == file { selected = nil }
         if builtinFiles.values.contains(file) { builtinFiles = builtinFiles.filter { $0.value != file } }
-        reload()
+        version += 1   // a read of the folder already under way still has it
+        entries.removeAll { $0.file == file }
+        looks[file] = nil
     }
 
     /// `Whisku --look-library-selftest <tests/looks>`: Import… and the list, in a scratch folder (never the real one).
@@ -368,6 +382,11 @@ final class LookLibrary {
         func expect(_ ok: Bool, _ what: String) {
             print((ok ? "PASS  " : "FAIL  ") + what)
             if !ok { failures += 1 }
+        }
+        /// Runs the main thread until `done` (background work calls back there), at most 5 s.
+        func wait(until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(5)
+            while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         }
         let fm = FileManager.default
         let scratch = fm.temporaryDirectory.appendingPathComponent("whisku-look-library-test-\(getpid())")
@@ -470,8 +489,12 @@ final class LookLibrary {
         expect(!fresh.canReturnToDefault(black) && fresh.canReturnToDefault(siameseFile) && !fresh.canReturnToDefault("a-mochi.whiskulook"),
                "a built-in cat that isn't as it came can return to default (the Siamese with ice blue eyes), others not")
         let siameseName = fresh.look(siameseFile)?.name
-        expect(fresh.returnToDefault(siameseFile) && fresh.look(siameseFile)?.colors == [.eyes: EyeColorTheme.siameseBlue.lookColor]
-               && fresh.look(siameseFile)?.name == siameseName && !fresh.canReturnToDefault(siameseFile),
+        var returned: Bool?
+        fresh.returnToDefault(siameseFile) { returned = $0 }
+        wait { returned != nil }
+        expect(returned == true && fresh.look(siameseFile)?.colors == [.eyes: EyeColorTheme.siameseBlue.lookColor]
+               && fresh.look(siameseFile)?.name == siameseName && !fresh.canReturnToDefault(siameseFile)
+               && LookCheck.read(path: builtins.appendingPathComponent(siameseFile).path).look?.colors == [.eyes: EyeColorTheme.siameseBlue.lookColor],
                "Return to default writes its default back, keeping its name")
         if let siamese = fresh.look(siameseFile) {
             var picked = siamese
@@ -480,6 +503,27 @@ final class LookLibrary {
         }
         fresh.setColors([(.nose, rose), (.mouth, rose)], in: black)
         expect(fresh.canReturnToDefault(black), "saved color changes count as changed")
+        // Return to default pressed while a Save is still being written: the Save lands first, the default wins.
+        do {
+            var saved: Bool?, back: Bool?
+            fresh.setColorsInBackground([(.whiskers, rose)], in: black) { saved = $0 }
+            fresh.returnToDefault(black) { back = $0 }
+            wait { saved != nil && back != nil }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))   // the Save's read of the folder, if still to come
+            let onDisk = LookCheck.read(path: builtins.appendingPathComponent(black).path).look
+            expect(saved == true && back == true && onDisk?.colors == [.eyes: CatCoatTheme.classicBlack.defaultEye.lookColor]
+                   && fresh.look(black)?.colors == onDisk?.colors,
+                   "Return to default right after a Save: the default is in the file and the list")
+            let draft = ColorDraft()
+            if let look = fresh.look(black) {
+                draft.set(.nose, rose, file: black, look: look)
+                if let started = draft.startSaving() {
+                    draft.dropAll()
+                    draft.finishSaving(started.changes, file: black, ok: false)
+                }
+            }
+            expect(draft.isEmpty && draft.savingFile == nil, "after Return to default, a Save that fails doesn't pick its colors again")
+        }
         let found = LookLibrary()
         found.testFolder = builtins
         found.reload()
@@ -532,6 +576,26 @@ final class LookLibrary {
             }
             expect(savingHidden && shownWhileSaving && failedBack,
                    "colors being saved don't count as not saved but stay on the cat; if the write fails they're picked again, newer picks kept")
+        }
+        // A full folder: the worn look is listed even past maxListed (as after importing one more). (Delete isn't tried
+        // here: it moves the file to the user's Trash.)
+        do {
+            let full = scratch.appendingPathComponent("full")
+            try? fm.createDirectory(at: full, withIntermediateDirectories: true)
+            let minimal = fm.contents(atPath: fixtures.appendingPathComponent("ok-minimal.whiskulook").path) ?? Data()
+            for i in 0...LookLibrary.maxListed { fm.createFile(atPath: full.appendingPathComponent(String(format: "a%03d.whiskulook", i)).path, contents: minimal) }
+            let crowded = LookLibrary()
+            crowded.testFolder = full
+            let last = String(format: "a%03d.whiskulook", LookLibrary.maxListed)
+            crowded.reload()
+            let capped = crowded.entries.count == LookLibrary.maxListed && crowded.look(last) == nil
+            crowded.selected = last
+            crowded.reload()
+            var later = false
+            crowded.reloadInBackground { later = true }
+            wait { later }
+            expect(capped && crowded.look(last) != nil && crowded.entries.count == LookLibrary.maxListed + 1,
+                   "a full folder lists \(LookLibrary.maxListed) looks, and the worn one too")
         }
         // Reloads that overlap fold into one more read, and every caller hears back once.
         do {
@@ -627,6 +691,14 @@ final class ColorDraft {
         changes = [:]
     }
 
+    /// Return to default: the picked colors and those being saved go (a save still being written, if it fails, doesn't
+    /// pick them again).
+    func dropAll() {
+        clear()
+        saving = [:]
+        savingFile = nil
+    }
+
     /// Colors being written into their file: still shown on the cat, but no longer "not saved" (Settings hides Save and
     /// Reset, and nothing asks about them again).
     private(set) var saving: [LookColorKey: LookColor?] = [:]
@@ -645,7 +717,7 @@ final class ColorDraft {
 
     /// The file has them now (ok), or couldn't be written: then they're picked again, unless picked anew meanwhile.
     func finishSaving(_ saved: [LookColorKey: LookColor?], file: String, ok: Bool) {
-        if !ok, self.file == nil || self.file == file {
+        if !ok, savingFile == file, self.file == nil || self.file == file {
             for (key, color) in saved where changes[key] == nil { changes.updateValue(color, forKey: key) }
             if !changes.isEmpty { self.file = file }
         }
