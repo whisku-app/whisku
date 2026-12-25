@@ -3,6 +3,28 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.6.0 — unreleased
+
+macOS 和 Windows。
+
+- 新功能「造型」：在 whisku.app 上给小猫画上自己的花纹，或者让你的 AI 帮你做一个，再在「设置 → 猫咪」里导入。
+- 造型的瞳色、轮廓线、鼻子和嘴巴都可以换颜色。
+- 小猫外形调整。
+- 更省电，花纹再多也流畅（Apple 芯片的 Mac）。
+- 一些小修复。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- New: Looks. Paint your own cat at whisku.app, or have your AI make one, then import it in Settings › Cat.
+- Change a look's eye, outline, nose and mouth colors.
+- Small changes to the cat's look.
+- Lighter on your computer, and smooth even with detailed looks (Apple silicon Macs).
+- Small fixes.
+
 ## v1.5.6 — 2026-12-17
 
 macOS 和 Windows。
