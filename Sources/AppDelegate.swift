@@ -330,7 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if DevBuild.isDev {
             menu.addItem(disabledItem(Loc.whiskuDevTestBuild(DevBuild.name)))
-            // Test copies only, while the GPU drawing is being tried (English only: never in a release).
+            // Test copies only: compare the GPU drawing with Core Graphics (English only: never in a release).
             let gpu = NSMenuItem(title: "Draw with the GPU (restarts)", action: #selector(toggleGPUDrawing), keyEquivalent: "")
             gpu.target = self
             gpu.state = GPUCanvas.preferred ? .on : .off

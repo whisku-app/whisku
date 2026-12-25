@@ -301,10 +301,11 @@ final class GPUCanvas: Canvas {
     private enum PrePass { case layer(Target), blur(MPSImageGaussianBlur, MTLTexture, MTLTexture) }
     private var prePasses: [PrePass] = []
 
-    /// Whether the cat is drawn by the GPU: a hidden switch for now (`defaults write <app id> Whisku.GPU -bool true`,
-    /// or WHISKU_GPU=1 for tests).
-    static var preferred: Bool { UserDefaults.standard.bool(forKey: "Whisku.GPU") || preferredByEnvironment }
-    private static let preferredByEnvironment = ProcessInfo.processInfo.environment["WHISKU_GPU"] == "1"
+    /// Whether the cat is drawn by the GPU: yes, unless turned off for a comparison (`defaults write <app id> Whisku.GPU
+    /// -bool false`, a test copy's menu, or WHISKU_GPU=0; WHISKU_GPU=1 turns it on whatever the setting says). Where
+    /// Metal can't start, or the window gives it up, Core Graphics draws with CPU pictures (LookPaint.fallbackPictures).
+    static var preferred: Bool { preferredByEnvironment ?? (UserDefaults.standard.object(forKey: "Whisku.GPU") as? Bool ?? true) }
+    private static let preferredByEnvironment: Bool? = ProcessInfo.processInfo.environment["WHISKU_GPU"].map { $0 == "1" }
     /// Set once the cat window has given up the GPU (it kept failing): from then on Core Graphics draws, with paint from
     /// CPU pictures (LookPaint.fallbackPictures).
     static var stopped = false
