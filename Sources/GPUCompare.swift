@@ -224,6 +224,7 @@ enum GPUCompare {
         app.setActivationPolicy(.accessory)
         let window = OverlayWindow(positionKey: "Whisku.GPUFallbackTestPos", defaultShiftX: -840)
         let view = window.catView
+        let other = CatCanvasView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))   // a second cat (a friend's), never shown
         let script = RenderBenchmark.Script()
         guard let scene = RenderBenchmark.scenes.first(where: { $0.name == "typing" }) ?? RenderBenchmark.scenes.first else { exit(2) }
         // As the app: the look is got ready off the main thread, and again for Core Graphics if the window gives up the GPU.
@@ -279,6 +280,9 @@ enum GPUCompare {
                     expect(LookPaint.fallbackPictures && paint?.cpuPictures != nil, "no GPU at all: paint comes from CPU pictures")
                 case "texture", "command":
                     expect(view.gpuStopped, "\(mode) failures: the window gives up the GPU")
+                    expect(other.gpuStopped, "\(mode) failures: every other cat window gives it up too")
+                    expect(LookPaint.builtin(for: .shorthair)?.cpuPictures != nil && LookPaint.builtin(for: .orangeWhite)?.cpuPictures != nil,
+                           "\(mode) failures: the built-in Shorthair and Orange & white get CPU pictures (their patterns)")
                     expect(cgAfter >= cgAfterNeeded, "\(mode) failures: Core Graphics keeps drawing after that (\(cgAfter) frames)")
                     expect(LookPaint.fallbackPictures && paint?.cpuPictures != nil, "\(mode) failures: the look keeps its paint (CPU pictures)")
                 case "drawable":

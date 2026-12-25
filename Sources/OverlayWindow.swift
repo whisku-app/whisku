@@ -50,8 +50,17 @@ final class CatCanvasView: NSView {
             m.frame = bounds
             layer?.addSublayer(m)
             metalLayer = m
+            // Another cat window gave up the GPU (stopGPU): this one does too.
+            gpuStopObserver = NotificationCenter.default.addObserver(forName: CatCanvasView.gpuStoppedNotification, object: nil,
+                                                                     queue: .main) { [weak self] note in
+                guard let self, note.object as AnyObject? !== self else { return }
+                self.stopGPU("another cat window gave it up")
+            }
         }
     }
+
+    private var gpuStopObserver: NSObjectProtocol?
+    deinit { if let gpuStopObserver { NotificationCenter.default.removeObserver(gpuStopObserver) } }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -162,15 +171,20 @@ final class CatCanvasView: NSView {
     }
 
     /// The GPU kept failing: from now on Core Graphics draws this window (the layer goes back to an ordinary one), with
-    /// paint from CPU pictures; looks are got ready for that off the main thread (AppDelegate listens).
+    /// paint from CPU pictures; looks are got ready for that off the main thread (AppDelegate listens). Every other cat
+    /// window gives it up too (GPUCanvas.stopped is shared: looks are no longer got ready for the GPU, so a window still
+    /// on it would make its pictures on the main thread). Told once, by the first window.
     func stopGPU(_ why: String) {
         guard !gpuStopped else { return }
         gpuStopped = true
+        let first = !GPUCanvas.stopped
         GPUCanvas.stopped = true
         NSLog("[Whisku] stopped drawing with the GPU (%@); Core Graphics draws from now on", why)
         metalLayer?.removeFromSuperlayer()
         metalLayer = nil
         needsDisplay = true
+        guard first else { return }
+        LookPaint.prepareBuiltinFallbackPictures()   // the shared Shorthair and Orange & white paints (no worn look gets them ready)
         NotificationCenter.default.post(name: CatCanvasView.gpuStoppedNotification, object: self)
     }
 

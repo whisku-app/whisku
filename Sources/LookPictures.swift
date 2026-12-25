@@ -24,6 +24,10 @@ final class LookPictures {
     /// False if `isCancelled` stopped the building part way (then these pictures mustn't be kept).
     private(set) var complete = true
 
+    /// No pictures (a frame that already failed draws nothing more).
+    static let none = LookPictures()
+    private init() {}
+
     /// Made by the GPU (fast for any amount of paint). Can run off the main thread: it uses its own canvas.
     /// `isCancelled` is asked between pieces and batches; once it says yes, building stops and `complete` is false.
     init(_ paint: LookPaint, gpu: GPUCanvas.GPU, isCancelled: () -> Bool = { false }) {
@@ -302,11 +306,14 @@ extension LookPaint {
         if p.complete { gpuPictures = p }
     }
 
-    /// This look's pictures for `gpu` (made the first time, if LookLoader hasn't already).
+    /// This look's pictures for `gpu` (made the first time, if LookLoader hasn't already). If they can't all be made
+    /// (something on the GPU failed), they aren't kept: the frame is marked failed, so it isn't shown and counts toward
+    /// the window giving up the GPU (OverlayWindow), and the rest of the frame doesn't try again.
     func pictures(for gpu: GPUCanvas) -> LookPictures {
         if let p = gpuPictures as? LookPictures { return p }
+        if gpu.failed { return LookPictures.none }
         let p = LookPictures(self, gpu: gpu.gpu)
-        gpuPictures = p
+        if p.complete { gpuPictures = p } else { gpu.markFailed() }
         return p
     }
 

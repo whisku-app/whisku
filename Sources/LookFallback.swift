@@ -157,6 +157,20 @@ extension LookPaint {
         return GPUCanvas.stopped ? nil : fallbackPictures()
     }
 
+    /// The built-in Shorthair's and Orange & white's CPU pictures (drawn for the cat with no look and for a friend's
+    /// cat), made off the main thread and handed over on it: after the GPU stopped, readyFallbackPictures doesn't make
+    /// them, and nothing else gets these shared paints ready.
+    static func prepareBuiltinFallbackPictures() {
+        let paints = [CatCoatTheme.shorthair, .orangeWhite].compactMap { LookPaint.builtin(for: $0) }.filter { $0.cpuPictures == nil }
+        guard !paints.isEmpty else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = paints.map { (paint: $0, pictures: LookFallbackPictures($0)) }   // reads only each paint's look
+            DispatchQueue.main.async {
+                for m in made where m.pictures.complete && m.paint.cpuPictures == nil { m.paint.cpuPictures = m.pictures }
+            }
+        }
+    }
+
     func fallbackPictures(isCancelled: () -> Bool = { false }) -> LookFallbackPictures {
         if let p = cpuPictures as? LookFallbackPictures { return p }
         let p = LookFallbackPictures(self, isCancelled: isCancelled)
