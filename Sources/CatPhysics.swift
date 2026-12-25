@@ -444,7 +444,7 @@ final class CatPhysics {
         petHeadIntensity > 0.45 || isCheering
     }
 
-    // MARK: - Mosquito (wakes the sleeping cat for a moment)
+    // MARK: - Mosquito (a visit while you're away: the cat watches it and swats twice)
 
     /// A mosquito that buzzes in from the left, circles the head, dodges two swats and leaves right.
     struct Mosquito {
@@ -453,27 +453,19 @@ final class CatPhysics {
         let anchor: CGPoint          // head centre when it arrived
         var dodge: CGPoint = .zero
         var dodgeVelocity: CGPoint = .zero
-        var fleeing = false          // the owner woke up: it zips away early
+        var fleeing = false          // you're back: it zips away early
         var fleeAge: CGFloat = 0
         var fleeFrom: CGPoint = .zero
         var facingLeft = false
         var tilt: CGFloat = 0
     }
     private(set) var mosquito: Mosquito?
-    /// Like the yarn, it's a chance: each nap (until the cat's own wake-up after 30–40 min) gets one roll, a 10%
-    /// chance of one visit, at a random time 5–40 minutes into the deep sleep. Never a second visit in the same nap;
-    /// a time after the cat has woken up by itself never comes.
-    static let mosquitoChancePerNap = 0.1
-    static let mosquitoVisitAfter: ClosedRange<CGFloat> = 300...2400
     static let mosquitoFlight: CGFloat = 6.6
     /// Mosquito ages at which the cat swats: just before it passes the right, then the left side of
     /// the head (outside the silhouette, so a black paw stays visible).
     static let mosquitoSwatAges: [CGFloat] = [2.88, 3.88]
     static let mosquitoSwatDuration: CGFloat = 0.42
-    private var deepSleepTime: CGFloat = 0
-    private var napRolled = false                   // this nap's roll is done (a new nap rolls again)
-    private var nextMosquitoAfter: CGFloat?        // deep sleep before this nap's visit; nil = no visit this nap
-    /// 0 = asleep, 1 = fully bothered (eyes half open, following the mosquito).
+    /// 0 = not bothered, 1 = fully bothered (the head follows the mosquito).
     private(set) var mosquitoDisturb: CGFloat = 0
     private var swatStart: CGFloat?
     private var swatIsLeft = false
@@ -482,12 +474,7 @@ final class CatPhysics {
     private var swatTarget: CGPoint = .zero
     private var swatsDone = 0
     private var mosquitoEarCooldown: CGFloat = 0
-    private var mosquitoDemoSleepUntil: CFTimeInterval = 0
-    private var mosquitoDemoSpawnAt: CFTimeInterval?
 
-    /// Menu demo: the cat dozes off, a mosquito visits, the cat dozes off again, then wakes up.
-    /// The nap ends once the cat has slept again for 2.5 s after the visit (60 s at most), so a slow
-    /// frame rate can't end it mid-visit.
     // MARK: Grumpy tail
 
     /// The pointer moved over the tail. A pause longer than a stroke gap starts the 3 seconds over.
@@ -546,18 +533,22 @@ final class CatPhysics {
         tailTuck = grumpy ? min(1, tailTuck + dt * 2.5) : max(0, tailTuck - dt * 2.0)
     }
 
-    // MARK: Idle life: a ball of yarn, and waking up from a long nap
+    // MARK: Idle life: a ball of yarn, a mosquito, a yawn, and waking up from a long nap
 
-    // While you're away the cat sometimes plays with a ball of yarn before it dozes off (at most once per idle
-    // stretch; it dozes off 60 s after the game, as after your last input). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a
-    // minute (maybe the yarn again) and dozes off again. Any key, mouse move or petting ends all of it at once.
+    // While you're away, each pause gets one roll 15–28 s in: a ball of yarn (10%) or a mosquito (3%), never both.
+    // 5–15 s before the cat dozes off it may yawn (10%). It dozes off 60 s after your last input (or the game of
+    // yarn). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a minute
+    // (the same rolls again) and dozes off again. Any key, mouse move or petting ends all of it at once.
     static let napWakeAfter: ClosedRange<Double> = 1800...2400
     static let wakeUpDuration: Double = 3.5        // stretch, then yawn, then eyes open
     static let lookAroundDuration: Double = 60
-    static let yarnChanceWhenIdle = 0.2
+    static let yarnChanceWhenIdle = 0.1
+    static let mosquitoChanceWhenIdle = 0.03
+    static let yawnChanceBeforeDoze = 0.1
+    static let yawnBeforeDoze: ClosedRange<Double> = 5...15   // how long before dozing off
+    static let idleYawnDuration: CGFloat = 1.9
     /// The cat dozes off this long after your last input (or the last game of yarn).
     static let dozeDelay: CFTimeInterval = 60
-    static let yarnChanceAfterNap = 0.5
 
     struct YarnBall {
         var x: CGFloat = yarnOffstageX
@@ -604,6 +595,9 @@ final class CatPhysics {
     private var awakeUntil: CFTimeInterval = 0     // idle but awake (waking up, looking around) until
     private var yarnAt: CFTimeInterval = 0         // when the yarn rolls in this stretch (0 = not this time)
     private var yarnEnd: CFTimeInterval = 0
+    private var mosquitoAt: CFTimeInterval = 0     // when a mosquito comes this stretch (0 = not this time)
+    private var yawnLead: Double?                  // yawn this long before dozing off (nil = not this time)
+    private var idleYawnStart: CFTimeInterval = -100
     private var idleDemoUntil: CFTimeInterval = 0  // a Settings demo: moving the mouse doesn't end it
     private var demoNapUntil: CFTimeInterval = 0
     private var lookAroundTarget = CGPoint.zero
@@ -638,29 +632,44 @@ final class CatPhysics {
         napSince = 0
         nextLookChange = now + Self.wakeUpDuration
         earTwitch.velocity += 20
-        if lookAround > 20 && Double.random(in: 0..<1) < Self.yarnChanceAfterNap {
-            yarnAt = now + Self.wakeUpDuration + Double.random(in: 10...min(40, lookAround - 10))
-        }
+        if lookAround > 20 { rollIdleMoments(at: now + Self.wakeUpDuration + Double.random(in: 10...min(40, lookAround - 10))) }
     }
 
-    /// Any input: a new idle stretch starts. The yarn rolls away and the nap clock starts over.
+    /// One roll for this stretch: the yarn or a mosquito at `time` (or neither), and whether the cat yawns before it
+    /// dozes off.
+    private func rollIdleMoments(at time: CFTimeInterval) {
+        let roll = Double.random(in: 0..<1)
+        yarnAt = roll < Self.yarnChanceWhenIdle ? time : 0
+        mosquitoAt = roll >= Self.yarnChanceWhenIdle && roll < Self.yarnChanceWhenIdle + Self.mosquitoChanceWhenIdle ? time : 0
+        yawnLead = Double.random(in: 0..<1) < Self.yawnChanceBeforeDoze ? Double.random(in: Self.yawnBeforeDoze) : nil
+    }
+
+    /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off and the nap clock starts over.
     private func resetIdleLife(lastActivity: CFTimeInterval) {
         idleSince = lastActivity
         napSince = 0
         awakeUntil = 0
         wakeStart = -100
+        idleYawnStart = -100
         yarnEnd = 0
-        yarnAt = Double.random(in: 0..<1) < Self.yarnChanceWhenIdle ? lastActivity + Double.random(in: 15...28) : 0
+        rollIdleMoments(at: lastActivity + Double.random(in: 15...28))
         if var ball = yarn, ball.escapeFrom == nil {
             ball.escapeFrom = ball.x
             ball.escapeAge = 0
             yarn = ball
         }
+        if var m = mosquito, !m.fleeing {
+            m.fleeing = true
+            m.fleeFrom = m.position
+            mosquito = m
+            swatStart = nil
+        }
     }
 
-    private var yarnBlocked: Bool {
-        wantsAttention || bubblesShowing || isCheering || isGrumpy || isEarbudGesture || mosquito != nil
-            || sleepiness > 0.3 || angerLevel > 0.05 || coverLevel > 0.01
+    /// Something else is going on: no yarn, mosquito or yawn starts now.
+    private var idleMomentBlocked: Bool {
+        wantsAttention || bubblesShowing || isCheering || isGrumpy || isEarbudGesture || mosquito != nil || yarn != nil
+            || sleepiness > 0.3 || angerLevel > 0.05 || coverLevel > 0.01 || stretchLevel > 0.001 || wakeDrowsy > 0.001
     }
 
     /// Sleep, waking up and the yarn. Returns whether the cat should be dozing now, and from when.
@@ -675,7 +684,7 @@ final class CatPhysics {
             startWakeUp(now: now, lookAround: 5)
         }
         // A long nap ends with a wake-up.
-        if sleepiness > 0.9 && demoNapUntil == 0 && now >= mosquitoDemoSleepUntil && mosquito == nil {
+        if sleepiness > 0.9 && demoNapUntil == 0 {
             if napSince == 0 {
                 napSince = now
                 napWakeAt = now + Double.random(in: Self.napWakeAfter)
@@ -683,13 +692,17 @@ final class CatPhysics {
                 startWakeUp(now: now, lookAround: Self.lookAroundDuration)
             }
         }
-        // Time for the yarn?
+        // Time for the yarn, or a mosquito?
         if yarnAt > 0 && now >= yarnAt {
             yarnAt = 0
-            if yarn == nil && !yarnBlocked { startYarn(now: now, demo: false) }
+            if !idleMomentBlocked { startYarn(now: now, demo: false) }
+        }
+        if mosquitoAt > 0 && now >= mosquitoAt {
+            mosquitoAt = 0
+            if !idleMomentBlocked && CatSettings.shared.mosquitoVisits { startMosquito() }
         }
 
-        // Wake-up poses.
+        // Wake-up poses, and a yawn of its own before dozing off.
         let wt = CGFloat(now - wakeStart)
         if wt >= 0 && wt < CGFloat(Self.wakeUpDuration) + 0.5 {
             stretchLevel = Self.smoothstep(0.2, 0.75, wt) * (1 - Self.smoothstep(1.35, 1.9, wt))
@@ -697,6 +710,10 @@ final class CatPhysics {
             wakeDrowsy = 1 - Self.smoothstep(3.0, 3.5, wt)
         } else {
             stretchLevel = 0; yawnLevel = 0; wakeDrowsy = 0
+        }
+        let yt = CGFloat(now - idleYawnStart)
+        if yt >= 0 && yt < Self.idleYawnDuration {
+            yawnLevel = max(yawnLevel, Self.smoothstep(0, 0.5, yt) * (1 - Self.smoothstep(Self.idleYawnDuration - 0.5, Self.idleYawnDuration, yt)))
         }
 
         // The ball rolls along its script, or away when you're back.
@@ -811,14 +828,16 @@ final class CatPhysics {
     }
     private var demoEarbudsUntil: CFTimeInterval = 0
 
+    /// Settings demo: a mosquito visits now (moving the mouse doesn't send it away).
     func summonMosquito(now: CFTimeInterval = CACurrentMediaTime()) {
-        mosquitoDemoSleepUntil = now + 60
-        mosquitoDemoSpawnAt = now + 1.6
-        mosquitoDemoVisited = false
-        mosquitoDemoDozeTime = 0
+        sleepiness = 0
+        startMosquito()
+        idleDemoUntil = max(idleDemoUntil, now + Double(Self.mosquitoFlight) + 0.5)
     }
-    private var mosquitoDemoVisited = false
-    private var mosquitoDemoDozeTime: CGFloat = 0
+
+    private func startMosquito() {
+        mosquito = Mosquito(position: CGPoint(x: -14, y: headCenter.y - 58), anchor: headCenter)
+    }
 
     static func mosquitoPath(age t: CGFloat, anchor hc: CGPoint) -> CGPoint {
         let start = CGPoint(x: -14, y: hc.y - 58)
@@ -839,34 +858,10 @@ final class CatPhysics {
         return CGPoint(x: base.x + sin(t * 13) * 2.2, y: base.y + sin(t * 9.3) * 3.4)
     }
 
-    private func updateMosquito(now: CFTimeInterval, dt: CGFloat, awake: Bool) {
-        if let at = mosquitoDemoSpawnAt, now >= at {
-            mosquitoDemoSpawnAt = nil
-            if mosquito == nil { mosquito = Mosquito(position: CGPoint(x: -14, y: headCenter.y - 58), anchor: headCenter) }
-        }
-        if mosquito == nil {
-            if awake || !CatSettings.shared.mosquitoVisits {
-                deepSleepTime = 0
-                if awake { napRolled = false }   // the next nap rolls again
-            } else if sleepiness > 0.8 {
-                if !napRolled {
-                    napRolled = true
-                    nextMosquitoAfter = Double.random(in: 0..<1) < CatPhysics.mosquitoChancePerNap
-                        ? .random(in: CatPhysics.mosquitoVisitAfter) : nil
-                }
-                deepSleepTime += dt
-                if let after = nextMosquitoAfter, deepSleepTime >= after {
-                    deepSleepTime = 0
-                    nextMosquitoAfter = nil   // at most one visit per nap
-                    mosquito = Mosquito(position: CGPoint(x: -14, y: headCenter.y - 58), anchor: headCenter)
-                }
-            }
-        }
-
+    private func updateMosquito(dt: CGFloat) {
         if var m = mosquito {
             let previous = m.position
             m.age += dt
-            if awake && !m.fleeing { m.fleeing = true; m.fleeFrom = m.position; swatStart = nil }
             if m.fleeing {
                 m.fleeAge += dt
                 m.position = CGPoint(x: m.fleeFrom.x + m.fleeAge * 230, y: m.fleeFrom.y - m.fleeAge * 95 + sin(m.age * 11) * 2)
@@ -915,7 +910,6 @@ final class CatPhysics {
             if gone {
                 swatsDone = 0
                 swatStart = nil
-                if mosquitoDemoSleepUntil > now { mosquitoDemoVisited = true }
             }
             // Bothered from the moment it gets close until a little after it leaves.
             if !m.fleeing && m.age > 1.1 { mosquitoDisturb = min(1, mosquitoDisturb + dt * 2.2) }
@@ -923,13 +917,6 @@ final class CatPhysics {
             mosquitoDisturb = max(0, mosquitoDisturb - dt * 0.4)
         }
         if mosquito?.fleeing == true { mosquitoDisturb = max(0, mosquitoDisturb - dt * 2) }
-        // Eyes open to a grumpy half-squint while bothered; afterwards the cat dozes off again.
-        if mosquitoDisturb > 0 && !awake { sleepiness = min(sleepiness, 1 - 0.68 * mosquitoDisturb) }
-        // Demo: wake up once the cat has slept again for a moment after the visit.
-        if mosquitoDemoVisited && mosquito == nil && mosquitoDemoSleepUntil > now && sleepiness > 0.9 && mosquitoDisturb < 0.05 {
-            mosquitoDemoDozeTime += dt
-            if mosquitoDemoDozeTime >= 2.5 { mosquitoDemoSleepUntil = now; mosquitoDemoVisited = false }
-        }
     }
 
     /// The paw on the mosquito's side strikes at where it was, then returns.
@@ -1458,13 +1445,16 @@ final class CatPhysics {
         let lastAnyActivity = max(curLastKeyTime, max(curLastMouseMove, lastPetTime))
         lastInputTime = lastAnyActivity
         inputHeld = !activeKeys.isEmpty || curLeftMouse || curRightMouse
-        let idleSeconds = lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
-        if !activeKeys.isEmpty { mosquitoDemoSleepUntil = 0 }   // typing ends the menu demo
         updateIdleLife(now: now, dt: dt, lastActivity: lastAnyActivity, keysDown: !activeKeys.isEmpty)
-        let demoSleep = now < mosquitoDemoSleepUntil || now < demoNapUntil
-        // Dozing starts 60 s after the last input or the last game of yarn (playing resets the clock), and not
-        // before the cat is done waking up.
-        let dozeFrom = max(lastAnyActivity + Self.dozeDelay, max(awakeUntil, max(yarnEnd > 0 ? yarnEnd + Self.dozeDelay : 0, yarn != nil ? now + 1 : 0)))
+        let demoSleep = now < demoNapUntil
+        // Dozing starts 60 s after the last input or the last game of yarn (playing resets the clock), not while a
+        // mosquito is around, and not before the cat is done waking up.
+        let dozeFrom = max(lastAnyActivity + Self.dozeDelay, max(awakeUntil, max(yarnEnd > 0 ? yarnEnd + Self.dozeDelay : 0, yarn != nil || mosquito != nil ? now + 1 : 0)))
+        // A yawn of its own a little before dozing off (if this stretch rolled one, and nothing else is going on).
+        if let lead = yawnLead, activeKeys.isEmpty, lastAnyActivity > 0, now >= dozeFrom - lead {
+            yawnLead = nil
+            if !idleMomentBlocked { idleYawnStart = now }
+        }
         if (activeKeys.isEmpty && lastAnyActivity > 0 && now > dozeFrom) || demoSleep {
             let targetSleep = demoSleep ? 1.0 : min(1.0, CGFloat((now - dozeFrom) / 35.0))
             sleepiness += (targetSleep - sleepiness) * dt * (demoSleep ? 3.0 : 1.5)
@@ -1482,7 +1472,7 @@ final class CatPhysics {
         } else {
             sleepiness = max(0, sleepiness - dt * 5.0)
         }
-        updateMosquito(now: now, dt: dt, awake: !demoSleep && (idleSeconds < Self.dozeDelay || !activeKeys.isEmpty || now < awakeUntil))
+        updateMosquito(dt: dt)
 
         updateEarbudPhase(now: now, dt: dt)
         updateCoverEyes(now: now, dt: dt)

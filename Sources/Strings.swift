@@ -368,7 +368,7 @@ enum Loc {
     static var closesItsEyesWhen: String { s(167) }
     /// Wears AirPods with headphones 🎧
     static var wearsAirPodsWithHeadphones: String { s(168) }
-    /// A mosquito visits while it sleeps 🦟
+    /// A mosquito visits while you're away 🦟
     static var aMosquitoVisitsWhile: String { s(169) }
     /// Gets grumpy if you keep touching its tail 💢
     static var getsGrumpyIfYou: String { s(170) }
@@ -558,7 +558,7 @@ enum Loc {
     static var n3KeysAtOncePresses: String { s(262) }
     /// Wears AirPods with headphones
     static var wearsAirPodsWithHeadphones2: String { s(263) }
-    /// A mosquito visits while it sleeps
+    /// A mosquito visits while you're away
     static var aMosquitoVisitsWhileIt: String { s(264) }
     /// Gets grumpy if you keep touching its tail
     static var getsGrumpyIfYouKeep: String { s(265) }
@@ -867,7 +867,7 @@ enum Loc {
         "3 keys at once: presses one with a foot 🐾",
         "Closes its eyes when petted",
         "Wears AirPods with headphones 🎧",
-        "A mosquito visits while it sleeps 🦟",
+        "A mosquito visits while you're away 🦟",
         "Gets grumpy if you keep touching its tail 💢",
         "Plays with a ball of yarn while you're away 🧶",
         "Wakes up after a 30–40 minute nap: stretches and yawns",
@@ -962,7 +962,7 @@ enum Loc {
         "Extra large (1.5x)",
         "3 keys at once: presses one with a foot",
         "Wears AirPods with headphones",
-        "A mosquito visits while it sleeps",
+        "A mosquito visits while you're away",
         "Gets grumpy if you keep touching its tail",
         "Plays with a ball of yarn while you're away",
         "Covers its eyes while you type a password",
@@ -1203,7 +1203,7 @@ enum Loc {
         "3 键同时按时，用脚按其中一个 🐾",
         "摸头、摸背时闭眼",
         "连接耳机时戴上 AirPods 🎧",
-        "睡着时会有蚊子来捣乱 🦟",
+        "你不在时，偶尔会有蚊子来捣乱 🦟",
         "一直摸它的尾巴会生气 💢",
         "你不在时，偶尔玩毛线球 🧶",
         "睡 30–40 分钟后醒来，伸懒腰、打哈欠",
@@ -1298,7 +1298,7 @@ enum Loc {
         "超大 (1.5x)",
         "3 键同时按时，用脚按其中一个",
         "连接耳机时戴上 AirPods",
-        "睡着时会有蚊子来捣乱",
+        "你不在时，偶尔会有蚊子来捣乱",
         "一直摸它的尾巴会生气",
         "你不在时，偶尔玩毛线球",
         "你输入密码时，它捂住眼睛",
@@ -1539,7 +1539,7 @@ enum Loc {
         "同時按 3 個鍵時，用腳按其中一個 🐾",
         "摸摸牠時會閉上眼睛",
         "你戴耳機時，牠也戴上 AirPods 🎧",
-        "牠睡覺時，會有蚊子來拜訪 🦟",
+        "你不在時，會有蚊子來拜訪 🦟",
         "一直摸牠的尾巴，牠會生氣 💢",
         "你不在時，牠會玩毛線球 🧶",
         "小睡 30–40 分鐘後醒來，伸懶腰、打哈欠",
@@ -1634,7 +1634,7 @@ enum Loc {
         "特大（1.5x）",
         "同時按 3 個鍵時，用腳按其中一個",
         "你戴耳機時，牠也戴上 AirPods",
-        "牠睡覺時，會有蚊子來拜訪",
+        "你不在時，會有蚊子來拜訪",
         "一直摸牠的尾巴，牠會生氣",
         "你不在時，牠會玩毛線球",
         "你輸入密碼時，牠會遮住眼睛",
@@ -1875,7 +1875,7 @@ enum Loc {
         "3キー同時押しで、1つを足で押す 🐾",
         "なでられると目を閉じる",
         "ヘッドホン使用中は AirPods を着ける 🎧",
-        "寝ているときに蚊がやってくる 🦟",
+        "離席中に蚊がやってくる 🦟",
         "しっぽを触り続けると不機嫌になる 💢",
         "離席中は毛糸玉で遊ぶ 🧶",
         "30〜40分の昼寝のあと、伸びとあくびをして目覚める",
@@ -1970,7 +1970,7 @@ enum Loc {
         "特大（1.5倍）",
         "3キー同時押しで、1つを足で押す",
         "ヘッドホン使用中は AirPods を着ける",
-        "寝ているときに蚊がやってくる",
+        "離席中に蚊がやってくる",
         "しっぽを触り続けると不機嫌になる",
         "離席中は毛糸玉で遊ぶ",
         "パスワード入力中は目を隠す",
@@ -2211,7 +2211,7 @@ enum Loc {
         "키 3개를 동시에 누르면 하나는 발로 눌러요 🐾",
         "쓰다듬으면 눈을 감아요",
         "헤드폰을 쓰면 AirPods를 껴요 🎧",
-        "잠든 사이 모기가 찾아와요 🦟",
+        "자리를 비우면 모기가 찾아와요 🦟",
         "꼬리를 자꾸 만지면 화내요 💢",
         "자리를 비우면 털실 뭉치를 갖고 놀아요 🧶",
         "30–40분 낮잠 후 깨어나 기지개를 켜고 하품해요",
@@ -2306,7 +2306,7 @@ enum Loc {
         "아주 크게 (1.5x)",
         "키 3개를 동시에 누르면 하나는 발로 눌러요",
         "헤드폰을 쓰면 AirPods를 껴요",
-        "잠든 사이 모기가 찾아와요",
+        "자리를 비우면 모기가 찾아와요",
         "꼬리를 자꾸 만지면 화내요",
         "자리를 비우면 털실 뭉치를 갖고 놀아요",
         "비밀번호를 입력할 때 눈을 가려요",
@@ -2547,7 +2547,7 @@ enum Loc {
         "3 touches à la fois : en presse une avec la patte arrière 🐾",
         "Ferme les yeux quand on le caresse",
         "Porte des AirPods quand vous avez des écouteurs 🎧",
-        "Un moustique lui rend visite quand il dort 🦟",
+        "Un moustique lui rend visite en votre absence 🦟",
         "Se fâche si vous touchez sans cesse sa queue 💢",
         "Joue avec une pelote de laine en votre absence 🧶",
         "Se réveille après une sieste de 30 à 40 minutes : s'étire et bâille",
@@ -2642,7 +2642,7 @@ enum Loc {
         "Très grand (1,5x)",
         "3 touches à la fois : en presse une avec la patte arrière",
         "Porte des AirPods quand vous avez des écouteurs",
-        "Un moustique lui rend visite quand il dort",
+        "Un moustique lui rend visite en votre absence",
         "Se fâche si vous touchez sans cesse sa queue",
         "Joue avec une pelote de laine en votre absence",
         "Se cache les yeux quand vous tapez un mot de passe",
@@ -2883,7 +2883,7 @@ enum Loc {
         "3 teclas a la vez: pisa una con la pata 🐾",
         "Cierra los ojos cuando lo acaricias",
         "Lleva AirPods cuando usas auriculares 🎧",
-        "Un mosquito lo visita mientras duerme 🦟",
+        "Un mosquito lo visita cuando no estás 🦟",
         "Se pone gruñón si no dejas de tocarle la cola 💢",
         "Juega con un ovillo de lana cuando no estás 🧶",
         "Se despierta tras una siesta de 30–40 minutos: se estira y bosteza",
@@ -2978,7 +2978,7 @@ enum Loc {
         "Muy grande (1.5x)",
         "3 teclas a la vez: pisa una con la pata",
         "Lleva AirPods cuando usas auriculares",
-        "Un mosquito lo visita mientras duerme",
+        "Un mosquito lo visita cuando no estás",
         "Se pone gruñón si no dejas de tocarle la cola",
         "Juega con un ovillo de lana cuando no estás",
         "Se tapa los ojos mientras escribes una contraseña",

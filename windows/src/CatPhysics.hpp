@@ -54,7 +54,7 @@ struct CatSettings {
     bool fullScreenOverlay = false; // show over full-screen apps (videos, games); off: hide while one is in front
     bool runAsAdmin = false; // relaunch elevated so keys typed into admin-level games are visible (UIPI)
     bool earbudAnimation = true; // put on AirPods when the sound output switches to headphones
-    bool mosquitoVisits = true;  // a mosquito now and then bothers the sleeping cat
+    bool mosquitoVisits = true;  // a mosquito now and then visits while you're away
     float scale = 1.0f;
     CatCoatTheme coatTheme = CatCoatTheme::ClassicBlack;
     KeyboardTheme keyboardTheme = KeyboardTheme::ClassicMilk;
@@ -240,14 +240,17 @@ public:
     float tailTuck = 0.0f;
     bool isGrumpy() const { return nowSeconds() < grumpyUntil_; }
 
-    // Idle life (same as macOS). While you're away the cat sometimes plays with a ball of yarn before it dozes
-    // off (at most once per idle stretch; it dozes off 60 s after the game, as after your last input). After
-    // 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a minute (maybe the
-    // yarn again) and dozes off again. Any key, mouse move or petting ends all of it at once.
+    // Idle life (same as macOS). While you're away, each pause gets one roll 15–28 s in: a ball of yarn (10%) or a
+    // mosquito (3%), never both. 5–15 s before the cat dozes off it may yawn (10%). It dozes off 60 s after your last
+    // input (or the game of yarn). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks
+    // around for a minute (the same rolls again) and dozes off again. Any key, mouse move or petting ends all of it
+    // at once.
     static constexpr double NapWakeMin = 1800.0, NapWakeMax = 2400.0;
     static constexpr double WakeUpDuration = 3.5;       // stretch, then yawn, then eyes open
     static constexpr double LookAroundDuration = 60.0;
-    static constexpr float YarnChanceWhenIdle = 0.2f, YarnChanceAfterNap = 0.5f;
+    static constexpr float YarnChanceWhenIdle = 0.1f, MosquitoChanceWhenIdle = 0.03f, YawnChanceBeforeDoze = 0.1f;
+    static constexpr float YawnBeforeDozeMin = 5.0f, YawnBeforeDozeMax = 15.0f;   // how long before dozing off
+    static constexpr float IdleYawnDuration = 1.9f;
     /// The cat dozes off this long after your last input (or the last game of yarn).
     static constexpr double DozeDelay = 60.0;
     static constexpr float YarnRadius = 10.5f, YarnY = 230.0f, YarnOffstageX = 378.0f, YarnPlayDuration = 7.7f;
@@ -295,15 +298,10 @@ public:
         float tilt = 0.0f;
     };
     Mosquito mosquito;
-    float mosquitoDisturb = 0.0f;          // 0 = asleep, 1 = fully bothered
+    float mosquitoDisturb = 0.0f;          // 0 = not bothered, 1 = fully bothered (the head follows it)
     /// The paw striking at the mosquito right now, for the renderer (that paw shows its palm): -1 = none,
     /// 0 = right, 1 = left.
     int swattingPaw() const { return swatStart_ >= 0.0f && mosquito.active ? (swatIsLeft_ ? 1 : 0) : -1; }
-    // Like the yarn, it's a chance: each nap (until the cat's own wake-up after 30–40 min) gets one roll, a 10%
-    // chance of one visit, at a random time 5–40 minutes into the deep sleep. Never a second visit in the same nap;
-    // a time after the cat has woken up by itself never comes.
-    static constexpr float MosquitoChancePerNap = 0.1f;
-    static constexpr float MosquitoVisitAfterMin = 300.0f, MosquitoVisitAfterMax = 2400.0f;
     static constexpr float MosquitoFlight = 6.6f;
     static constexpr float MosquitoSwatAges[2] = { 2.88f, 3.88f };
     static constexpr float MosquitoSwatDuration = 0.42f;
@@ -377,15 +375,11 @@ public:
         sleepiness = 0.0f;
     }
 
-    /// Menu demo: the cat dozes off, a mosquito visits, the cat dozes off again, then wakes up.
-    /// The nap ends once the cat has slept again for 2.5 s after the visit (60 s at most), so a slow
-    /// frame rate can't end it mid-visit.
+    /// Settings demo: a mosquito visits now (moving the mouse doesn't send it away).
     void summonMosquito() {
-        double now = nowSeconds();
-        mosquitoDemoSleepUntil_ = now + 60.0;
-        mosquitoDemoSpawnAt_ = now + 1.6;
-        mosquitoDemoVisited_ = false;
-        mosquitoDemoDozeTime_ = 0.0f;
+        sleepiness = 0.0f;
+        startMosquito();
+        idleDemoUntil_ = std::max(idleDemoUntil_, nowSeconds() + MosquitoFlight + 0.5);
     }
 
     static Pt mosquitoPath(float t, Pt hc) {
@@ -748,14 +742,17 @@ public:
         double lastAny = std::max(engine.lastKeyActivityTime, std::max(engine.lastMouseMoveTime, lastPetTime_));
         lastInputTime_ = lastAny;
         inputHeld_ = !activeKeys.empty() || engine.leftMouseDown || engine.rightMouseDown;
-        double idleSec = lastAny > 0.0 ? (now - lastAny) : 0.0;
-        if (!activeKeys.empty()) mosquitoDemoSleepUntil_ = 0.0;   // typing ends the menu demo
-        updateIdleLife(now, dt, lastAny, !activeKeys.empty());
-        bool demoSleep = now < mosquitoDemoSleepUntil_ || now < demoNapUntil_;
-        // Dozing starts 60 s after the last input or the last game of yarn (playing resets the clock), and not
-        // before the cat is done waking up.
+        updateIdleLife(now, dt, lastAny, !activeKeys.empty(), settings.mosquitoVisits);
+        bool demoSleep = now < demoNapUntil_;
+        // Dozing starts 60 s after the last input or the last game of yarn (playing resets the clock), not while a
+        // mosquito is around, and not before the cat is done waking up.
         double dozeFrom = std::max(lastAny + DozeDelay, std::max(awakeUntil_, std::max(yarnEnd_ > 0.0 ? yarnEnd_ + DozeDelay : 0.0,
-                                                                                  yarn.active ? now + 1.0 : 0.0)));
+                                                                                  yarn.active || mosquito.active ? now + 1.0 : 0.0)));
+        // A yawn of its own a little before dozing off (if this stretch rolled one, and nothing else is going on).
+        if (yawnLead_ >= 0.0f && activeKeys.empty() && lastAny > 0.0 && now >= dozeFrom - yawnLead_) {
+            yawnLead_ = -1.0f;
+            if (!idleMomentBlocked()) idleYawnStart_ = now;
+        }
         if ((activeKeys.empty() && lastAny > 0.0 && now > dozeFrom) || demoSleep) {
             float targetSleep = demoSleep ? 1.0f : std::min(1.0f, (float)((now - dozeFrom) / 35.0));
             sleepiness += (targetSleep - sleepiness) * dt * (demoSleep ? 3.0f : 1.5f);
@@ -769,7 +766,7 @@ public:
         } else {
             sleepiness = std::max(0.0f, sleepiness - dt * 5.0f);
         }
-        updateMosquito(now, dt, !demoSleep && (idleSec < DozeDelay || !activeKeys.empty() || now < awakeUntil_), settings);
+        updateMosquito(dt);
 
         updateEarbudPhase(now, dt, settings);
         updateCoverEyes(now, dt);
@@ -1171,6 +1168,9 @@ private:
     double wakeStart_ = -100.0;
     double awakeUntil_ = 0.0;       // idle but awake (waking up, looking around) until
     double yarnAt_ = 0.0;           // when the yarn rolls in this stretch (0 = not this time)
+    double mosquitoAt_ = 0.0;       // when a mosquito comes this stretch (0 = not this time)
+    float yawnLead_ = -1.0f;        // yawn this long before dozing off (-1 = not this time)
+    double idleYawnStart_ = -100.0;
     double yarnEnd_ = 0.0;
     double idleDemoUntil_ = 0.0;    // a Settings demo: moving the mouse doesn't end it
     double demoNapUntil_ = 0.0;
@@ -1198,18 +1198,11 @@ private:
     int cheerHopsDone_ = 2;
     float attentionClock_ = 0.0f;
 
-    float deepSleepTime_ = 0.0f;
-    bool napRolled_ = false;               // this nap's roll is done (a new nap rolls again)
-    float nextMosquitoAfter_ = -1.0f;      // deep sleep before this nap's visit; -1 = no visit this nap
     float swatStart_ = -1.0f;              // mosquito age when the current swat started, -1 = none
     bool swatIsLeft_ = false;
     Pt swatTarget_ = { 0.0f, 0.0f };
     int swatsDone_ = 0;
     float mosquitoEarCooldown_ = 0.0f;
-    double mosquitoDemoSleepUntil_ = 0.0;
-    double mosquitoDemoSpawnAt_ = -1.0;
-    bool mosquitoDemoVisited_ = false;
-    float mosquitoDemoDozeTime_ = 0.0f;
 
     void startMosquito() {
         Pt hc = headCenter();
@@ -1235,28 +1228,43 @@ private:
         napSince_ = 0.0;
         nextLookChange_ = now + WakeUpDuration;
         earTwitch.velocity += 20.0f;
-        if (lookAround > 20.0 && randRange(0.0f, 1.0f) < YarnChanceAfterNap)
-            yarnAt_ = now + WakeUpDuration + randRange(10.0f, (float)std::min(40.0, lookAround - 10.0));
+        if (lookAround > 20.0) rollIdleMoments(now + WakeUpDuration + randRange(10.0f, (float)std::min(40.0, lookAround - 10.0)));
     }
 
-    /// Any input: a new idle stretch starts. The yarn rolls away and the nap clock starts over.
+    /// One roll for this stretch: the yarn or a mosquito at `time` (or neither), and whether the cat yawns before it
+    /// dozes off.
+    void rollIdleMoments(double time) {
+        float roll = randRange(0.0f, 1.0f);
+        yarnAt_ = roll < YarnChanceWhenIdle ? time : 0.0;
+        mosquitoAt_ = roll >= YarnChanceWhenIdle && roll < YarnChanceWhenIdle + MosquitoChanceWhenIdle ? time : 0.0;
+        yawnLead_ = randRange(0.0f, 1.0f) < YawnChanceBeforeDoze ? randRange(YawnBeforeDozeMin, YawnBeforeDozeMax) : -1.0f;
+    }
+
+    /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off and the nap clock starts over.
     void resetIdleLife(double lastActivity) {
         idleSince_ = lastActivity;
         napSince_ = 0.0;
         awakeUntil_ = 0.0;
         wakeStart_ = -100.0;
+        idleYawnStart_ = -100.0;
         yarnEnd_ = 0.0;
-        yarnAt_ = randRange(0.0f, 1.0f) < YarnChanceWhenIdle ? lastActivity + randRange(15.0f, 28.0f) : 0.0;
+        rollIdleMoments(lastActivity + randRange(15.0f, 28.0f));
         if (yarn.active && !yarn.escaping) {
             yarn.escaping = true;
             yarn.escapeFrom = yarn.x;
             yarn.escapeAge = 0.0f;
         }
+        if (mosquito.active && !mosquito.fleeing) {
+            mosquito.fleeing = true;
+            mosquito.fleeFrom = mosquito.position;
+            swatStart_ = -1.0f;
+        }
     }
 
-    bool yarnBlocked() const {
-        return wantsAttention || bubblesShowing || isCheering() || isGrumpy() || isEarbudGesture() || mosquito.active
-            || sleepiness > 0.3f || angerLevel > 0.05f || coverLevel > 0.01f;
+    /// Something else is going on: no yarn, mosquito or yawn starts now.
+    bool idleMomentBlocked() const {
+        return wantsAttention || bubblesShowing || isCheering() || isGrumpy() || isEarbudGesture() || mosquito.active || yarn.active
+            || sleepiness > 0.3f || angerLevel > 0.05f || coverLevel > 0.01f || stretchLevel > 0.001f || wakeDrowsy_ > 0.001f;
     }
 
     void updateCoverEyes(double now, float dt) {
@@ -1286,8 +1294,8 @@ private:
         leftPawTyping = leftPawOnMouse = rightPawTyping = false;
     }
 
-    /// Sleep, waking up and the yarn.
-    void updateIdleLife(double now, float dt, double lastActivity, bool keysDown) {
+    /// Sleep, waking up, the yarn, a mosquito and a yawn.
+    void updateIdleLife(double now, float dt, double lastActivity, bool keysDown, bool mosquitoVisits) {
         bool demo = now < idleDemoUntil_ && !keysDown;
         if (lastActivity != idleSince_ && !demo) resetIdleLife(lastActivity);
         if (keysDown) { idleDemoUntil_ = 0.0; demoNapUntil_ = 0.0; }
@@ -1298,7 +1306,7 @@ private:
             startWakeUp(now, 5.0);
         }
         // A long nap ends with a wake-up.
-        if (sleepiness > 0.9f && demoNapUntil_ == 0.0 && now >= mosquitoDemoSleepUntil_ && !mosquito.active) {
+        if (sleepiness > 0.9f && demoNapUntil_ == 0.0) {
             if (napSince_ == 0.0) {
                 napSince_ = now;
                 napWakeAt_ = now + (double)randRange((float)NapWakeMin, (float)NapWakeMax);
@@ -1306,13 +1314,17 @@ private:
                 startWakeUp(now, LookAroundDuration);
             }
         }
-        // Time for the yarn?
+        // Time for the yarn, or a mosquito?
         if (yarnAt_ > 0.0 && now >= yarnAt_) {
             yarnAt_ = 0.0;
-            if (!yarn.active && !yarnBlocked()) startYarn(now, false);
+            if (!idleMomentBlocked()) startYarn(now, false);
+        }
+        if (mosquitoAt_ > 0.0 && now >= mosquitoAt_) {
+            mosquitoAt_ = 0.0;
+            if (!idleMomentBlocked() && mosquitoVisits) startMosquito();
         }
 
-        // Wake-up poses.
+        // Wake-up poses, and a yawn of its own before dozing off.
         float wt = (float)(now - wakeStart_);
         if (wt >= 0.0f && wt < (float)WakeUpDuration + 0.5f) {
             stretchLevel = smoothstep(0.2f, 0.75f, wt) * (1.0f - smoothstep(1.35f, 1.9f, wt));
@@ -1321,6 +1333,9 @@ private:
         } else {
             stretchLevel = yawnLevel = wakeDrowsy_ = 0.0f;
         }
+        float yt = (float)(now - idleYawnStart_);
+        if (yt >= 0.0f && yt < IdleYawnDuration)
+            yawnLevel = std::max(yawnLevel, smoothstep(0.0f, 0.5f, yt) * (1.0f - smoothstep(IdleYawnDuration - 0.5f, IdleYawnDuration, yt)));
 
         // The ball rolls along its script, or away when you're back.
         if (yarn.active) {
@@ -1436,35 +1451,11 @@ private:
         tailTuck = grumpy ? std::min(1.0f, tailTuck + dt * 2.5f) : std::max(0.0f, tailTuck - dt * 2.0f);
     }
 
-    void updateMosquito(double now, float dt, bool awake, const CatSettings& settings) {
-        if (mosquitoDemoSpawnAt_ >= 0.0 && now >= mosquitoDemoSpawnAt_) {
-            mosquitoDemoSpawnAt_ = -1.0;
-            if (!mosquito.active) startMosquito();
-        }
-        if (!mosquito.active) {
-            if (awake || !settings.mosquitoVisits) {
-                deepSleepTime_ = 0.0f;
-                if (awake) napRolled_ = false;   // the next nap rolls again
-            } else if (sleepiness > 0.8f) {
-                if (!napRolled_) {
-                    napRolled_ = true;
-                    nextMosquitoAfter_ = randRange(0.0f, 1.0f) < MosquitoChancePerNap
-                        ? randRange(MosquitoVisitAfterMin, MosquitoVisitAfterMax) : -1.0f;
-                }
-                deepSleepTime_ += dt;
-                if (nextMosquitoAfter_ >= 0.0f && deepSleepTime_ >= nextMosquitoAfter_) {
-                    deepSleepTime_ = 0.0f;
-                    nextMosquitoAfter_ = -1.0f;   // at most one visit per nap
-                    startMosquito();
-                }
-            }
-        }
-
+    void updateMosquito(float dt) {
         if (mosquito.active) {
             Mosquito& m = mosquito;
             Pt previous = m.position;
             m.age += dt;
-            if (awake && !m.fleeing) { m.fleeing = true; m.fleeFrom = m.position; swatStart_ = -1.0f; }
             if (m.fleeing) {
                 m.fleeAge += dt;
                 m.position = { m.fleeFrom.x + m.fleeAge * 230.0f, m.fleeFrom.y - m.fleeAge * 95.0f + std::sin(m.age * 11.0f) * 2.0f };
@@ -1513,17 +1504,9 @@ private:
                 m.active = false;
                 swatsDone_ = 0;
                 swatStart_ = -1.0f;
-                if (mosquitoDemoSleepUntil_ > now) mosquitoDemoVisited_ = true;
             }
         } else {
             mosquitoDisturb = std::max(0.0f, mosquitoDisturb - dt * 0.4f);
-        }
-        // Eyes open to a grumpy half-squint while bothered; afterwards the cat dozes off again.
-        if (mosquitoDisturb > 0.0f && !awake) sleepiness = std::min(sleepiness, 1.0f - 0.68f * mosquitoDisturb);
-        // Demo: wake up once the cat has slept again for a moment after the visit.
-        if (mosquitoDemoVisited_ && !mosquito.active && mosquitoDemoSleepUntil_ > now && sleepiness > 0.9f && mosquitoDisturb < 0.05f) {
-            mosquitoDemoDozeTime_ += dt;
-            if (mosquitoDemoDozeTime_ >= 2.5f) { mosquitoDemoSleepUntil_ = now; mosquitoDemoVisited_ = false; }
         }
     }
 

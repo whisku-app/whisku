@@ -222,7 +222,7 @@ enum CatRenderer {
                           size: 15 * (1 + 0.08 * sin(physics.time * 9)), alpha: physics.angerLevel)
         }
 
-        // 9b. A mosquito bothering the sleeping cat
+        // 9b. A mosquito visiting while you're away
         if let m = physics.mosquito {
             drawMosquito(in: ctx, mosquito: m, time: physics.time)
         }

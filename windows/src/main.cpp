@@ -3477,9 +3477,10 @@ int renderPreviewSheet(const std::wstring& outPath) {
         }
     }
     l10n::useForTest(nullptr);
-    {   // Mosquito: sleeping cat, mosquito circles, two swats, it leaves, the cat dozes off again.
+    {   // Mosquito (while you're away): the cat watches it circle, swats twice, and it leaves.
         // The mosquito counts its own steps, so wait on its age (a slow CI machine falls behind the clock).
-        CatPhysics p; InputEngine eng = feed();   // the demo's nap keeps the cat asleep throughout
+        CatPhysics p; InputEngine eng = feed();
+        eng.lastMouseMoveTime = nowSeconds();   // you just stepped away: the cat is awake
         auto runUntil = [&](std::function<bool()> done, double maxSeconds) {
             double end = nowSeconds() + maxSeconds;
             while (!done() && nowSeconds() < end) { p.step(1.0f / 60.0f, rect, eng, st); Sleep(16); }
@@ -3489,8 +3490,8 @@ int renderPreviewSheet(const std::wstring& outPath) {
             runUntil([&] { return p.mosquito.active && p.mosquito.age >= age; }, 30.0);
             snap(p, st, L"mosquito age " + std::to_wstring(age).substr(0, 4));
         }
-        runUntil([&] { return !p.mosquito.active && p.mosquitoDisturb < 0.05f && p.sleepiness > 0.9f; }, 30.0);
-        snap(p, st, L"mosquito gone, asleep again");
+        runUntil([&] { return !p.mosquito.active && p.mosquitoDisturb < 0.05f; }, 30.0);
+        snap(p, st, L"mosquito gone");
     }
     {   // Grumpy tail: touched for 1 s (faster flicks), 2.7 s (flat ears, narrow eyes, anger mark, wider lashes),
         // then grumpy with the tail tucked away
