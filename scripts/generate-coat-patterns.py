@@ -251,7 +251,10 @@ def builtin_looks():
              "belly": islands(fills(body, belly_uv, under=SILVER)) + [rect(14, 80, 36, 104, MILK), rect(64, 80, 86, 104, MILK)],
              "tail": [{**rect(48, -10, 53, 110, 0x55595A), "fill": solid(0x55595A, .5, SILVER), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
     parts.update({p: [rect(SOCK, -15, 115, 115, MILK)] for p in ARMS}); parts.update({p: [rect(HIND_SOCK, -15, 115, 115, MILK)] for p in HINDS})
-    looks["shorthair"] = {"whiskuLook": 1, "name": "American Shorthair", "base": "black", "colors": {"fur": hexa(SILVER), **COLORS}, "parts": parts}
+    # A nose and mouth of their own (the user, 12-25): rose and dark gray on the Shorthair, pink and brown on the
+    # Orange & white. A look on these cats can recolor them.
+    looks["shorthair"] = {"whiskuLook": 1, "name": "American Shorthair", "base": "black",
+                          "colors": {"fur": hexa(SILVER), **COLORS, "nose": "#C97C7C", "mouth": "#5C5F66"}, "parts": parts}
     m = artwork(False)
     body = [x for x in m if not x[0]]
     face = [x for x in m if x[0] is True and x[2] != MILK]
@@ -268,7 +271,8 @@ def builtin_looks():
              "leftEar": [rect(-5, -5, 105, 115, GINGER)], "rightEar": [rect(-5, -5, 105, 115, GINGER)],
              "tail": [rect(-2, -10, 102, 110, GINGER), {**rect(48, -10, 53, 110, 0), "fill": solid(0xA57543, .5, GINGER), "holes": [rect(76, -10, 81, 110, 0)["points"]]}]}
     parts.update({p: [rect(-5, -15, SOCK, 115, GINGER)] for p in ARMS}); parts.update({p: [rect(-5, -15, HIND_SOCK, 115, GINGER)] for p in HINDS})
-    looks["orangeWhite"] = {"whiskuLook": 1, "name": "Orange & white", "base": "black", "colors": {"fur": hexa(MILK), **COLORS}, "parts": parts}
+    looks["orangeWhite"] = {"whiskuLook": 1, "name": "Orange & white", "base": "black",
+                            "colors": {"fur": hexa(MILK), **COLORS, "nose": "#E8A0A8", "mouth": "#7A5A50"}, "parts": parts}
     return looks
 
 def look_outputs(web=None):

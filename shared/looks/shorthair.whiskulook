@@ -7,7 +7,9 @@
   "fur": "#C2C5C1",
   "outline": "#8B817199",
   "whiskers": "#8D8170AD",
-  "pads": "#F5A3B5"
+  "pads": "#F5A3B5",
+  "nose": "#C97C7C",
+  "mouth": "#5C5F66"
  },
  "parts": {
   "head": [

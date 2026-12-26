@@ -350,6 +350,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 return
             }
             if let hex = info["pick"] as? String, let color = LookColor.parse(hex) { LookColorPanel.shared.devPick(color); return }
+            if let text = info["typeCode"] as? String { LookColorPanel.shared.devTypeCode(text); return }
             if info["closePanel"] != nil { LookColorPanel.shared.close(); return }
             if info["reset"] != nil { app.discardColors(); return }
             if info["save"] != nil { app.saveColors(); return }
@@ -720,6 +721,8 @@ final class LookColorPanel: NSObject {
     private(set) var file: String?
     private weak var app: AppDelegate?
     private var closing: NSObjectProtocol?
+    /// The color's code (RRGGBB) under the palette: it follows the color being picked, on every tab of the panel.
+    private weak var codeField: NSTextField?
 
     func open(_ key: LookColorKey, current: LookColor, app: AppDelegate?) {
         self.key = key
@@ -732,6 +735,7 @@ final class LookColorPanel: NSObject {
         panel.showsAlpha = false
         panel.isContinuous = true
         panel.color = current.nsColor
+        showCode(current)
         panel.title = LookPalette.label(key)
         panel.setTarget(self)
         panel.setAction(#selector(changed(_:)))
@@ -758,7 +762,7 @@ final class LookColorPanel: NSObject {
         panel.setFrameOrigin(frame.origin)
     }
 
-    /// "Whisku" and a row of the six colors.
+    /// "Whisku", a row of the six colors, and the color's code ("#" and a box to read or type it in).
     private func paletteView(_ presets: [(name: String, color: LookColor)]) -> NSView {
         let squares = presets.map { preset -> NSView in
             let square = PaletteSquare(color: preset.color, name: preset.name)
@@ -771,13 +775,42 @@ final class LookColorPanel: NSObject {
         let label = NSTextField(labelWithString: "Whisku")
         label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         label.textColor = .secondaryLabelColor
-        let box = NSStackView(views: [label, row])
+        let mono = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        let hash = NSTextField(labelWithString: "#")
+        hash.font = mono
+        hash.textColor = .secondaryLabelColor
+        let field = NSTextField(string: "")
+        field.font = mono
+        field.controlSize = .small
+        field.target = self
+        field.action = #selector(typedCode(_:))
+        field.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        codeField = field
+        let code = NSStackView(views: [hash, field])
+        code.spacing = 2
+        let box = NSStackView(views: [label, row, code])
         box.orientation = .vertical
         box.alignment = .leading
         box.spacing = 4
         box.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 8, right: 10)
-        box.frame = NSRect(x: 0, y: 0, width: 230, height: 58)
+        box.frame = NSRect(x: 0, y: 0, width: 230, height: 84)
         return box
+    }
+
+    private func showCode(_ color: LookColor) {
+        codeField?.stringValue = String(color.hex.dropFirst().prefix(6))
+    }
+
+    /// A code typed in the box (Return, or leaving it) picks that color; anything but six hex digits puts the code back.
+    @objc private func typedCode(_ sender: NSTextField) {
+        let text = sender.stringValue.trimmingCharacters(in: .whitespaces)
+        let digits = text.hasPrefix("#") ? String(text.dropFirst()) : text
+        guard digits.count == 6, let color = LookColor.parse("#" + digits) else {
+            if let shown = LookColor(NSColorPanel.shared.color) { showCode(shown) }
+            return
+        }
+        NSColorPanel.shared.color = color.nsColor
+        changed(NSColorPanel.shared)
     }
 
     @objc private func picked(_ sender: PaletteSquare) {
@@ -786,7 +819,9 @@ final class LookColorPanel: NSObject {
     }
 
     @objc private func changed(_ sender: NSColorPanel) {
-        guard let key, let file, file == LookLibrary.shared.selected, let color = LookColor(sender.color) else { return }
+        guard let color = LookColor(sender.color) else { return }
+        showCode(color)
+        guard let key, let file, file == LookLibrary.shared.selected else { return }
         app?.draftColor(key, color)
     }
 
@@ -794,6 +829,13 @@ final class LookColorPanel: NSObject {
     func devPick(_ color: LookColor) {
         NSColorPanel.shared.color = color.nsColor
         changed(NSColorPanel.shared)
+    }
+
+    /// Test copies: a code typed in the box, then Return.
+    func devTypeCode(_ text: String) {
+        guard let field = codeField else { return }
+        field.stringValue = text
+        typedCode(field)
     }
 
     /// Closes the panel, e.g. when another look is put on or Settings closes (what was picked stays until Save or Reset).
