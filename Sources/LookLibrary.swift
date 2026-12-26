@@ -102,27 +102,77 @@ final class LookLibrary {
         if files != builtinFiles { builtinFiles = files }
     }
 
+    // MARK: Looks that come with Whisku besides the four cats (shared/default-looks/: TenMillion, Huahua)
+
+    /// Each extra look: its key in builtinFiles ("look:<name>"), its name, its file's text and the look itself.
+    private static let extras: [(key: String, name: String, text: String, look: Look)] = BuiltinLooks.extras.compactMap { e in
+        LookCheck.check(Array(e.text.utf8)).look.map { ("look:" + e.name, e.name, e.text, $0) }
+    }
+
+    /// Saves the extra looks into the folder, each once (Whisku remembers it in builtinFiles, so one deleted in Finder
+    /// doesn't come back), or all again (`again`: the folder had no looks). A look already there with the same name, base
+    /// and paint is used as it is, with its own colors (an imported copy, maybe recolored: Return to default gives it
+    /// these).
+    func makeExtraLooks(again: Bool) {
+        var files = builtinFiles
+        for extra in Self.extras where again || files[extra.key] == nil {
+            if let there = entries.first(where: { looks[$0.file].map { $0.name == extra.look.name && $0.base == extra.look.base && $0.parts == extra.look.parts } ?? false })?.file {
+                files[extra.key] = there
+            } else if let made = saveNew(Data(extra.text.utf8), name: extra.name) {
+                files[extra.key] = made
+            }
+        }
+        if files != builtinFiles { builtinFiles = files }
+    }
+
+    private static func sameLook(_ a: Look, _ b: Look) -> Bool { a.base == b.base && a.parts == b.parts && a.colors == b.colors }
+
+    /// The extra look in `file`, if it's one.
+    private func builtinExtra(of file: String) -> (key: String, name: String, text: String, look: Look)? {
+        guard looks[file] != nil else { return nil }
+        return Self.extras.first { builtinFiles[$0.key] == file }
+    }
+
+    /// Whether `file` is one of the looks that come with Whisku (the four cats and the extras): Settings has no Delete
+    /// for them.
+    func isBuiltin(_ file: String) -> Bool { builtinCoat(of: file) != nil || builtinExtra(of: file) != nil }
+
     /// The built-in cat whose look is in `file`, if it's one of the four.
     func builtinCoat(of file: String) -> CatCoatTheme? {
         CatCoatTheme.allCases.first { builtinFiles[$0.lookBase.rawValue] == file && looks[file]?.base == $0.lookBase }
     }
 
-    /// Whether `file` is a built-in cat's look that isn't as it came (its base cat and own eye color, nothing else): in
-    /// its file, or as `shown` (with the colors picked but not saved yet).
+    /// Whether `file` is a built-in look that isn't as it came (a cat: its base cat and own eye color, nothing else; an
+    /// extra look: its own base, paint and colors): in its file, or as `shown` (with the colors picked but not saved yet).
     func canReturnToDefault(_ file: String, shown: Look? = nil) -> Bool {
-        guard let coat = builtinCoat(of: file), let look = looks[file] else { return false }
-        return [look, shown].contains { $0.map { !$0.parts.isEmpty || $0.colors != [.eyes: coat.defaultEye.lookColor] } ?? false }
+        guard let look = looks[file] else { return false }
+        let changed: (Look) -> Bool
+        if let coat = builtinCoat(of: file) {
+            changed = { !$0.parts.isEmpty || $0.colors != [.eyes: coat.defaultEye.lookColor] }
+        } else if let extra = builtinExtra(of: file) {
+            changed = { !Self.sameLook($0, extra.look) }
+        } else {
+            return false
+        }
+        return [look, shown].contains { $0.map(changed) ?? false }
     }
 
-    /// Writes a built-in cat's default back into its file (keeping the look's name), on the folder's queue: after a Save
-    /// still being written, so the default wins. The list takes the new look without reading the folder again. `done`
-    /// (on the main thread) gets false if it couldn't be written.
+    /// Writes a built-in look's default back into its file (a cat keeps the look's name; an extra look gets its file as
+    /// it came), on the folder's queue: after a Save still being written, so the default wins. The list takes the new
+    /// look without reading the folder again. `done` (on the main thread) gets false if it couldn't be written.
     func returnToDefault(_ file: String, done: @escaping (Bool) -> Void) {
-        guard let coat = builtinCoat(of: file), let look = looks[file] else { done(false); return }
-        let members: [(key: String, value: LookJSON.Value)] = [
-            (key: "whiskuLook", value: .number(1)), (key: "name", value: .string(look.name)), (key: "base", value: .string(coat.lookBase.rawValue)),
-            (key: "colors", value: .object([(key: LookColorKey.eyes.rawValue, value: .string(coat.defaultEye.lookColor.hex))]))]
-        let data = Data(LookJSON.write(members).utf8)
+        guard let look = looks[file] else { done(false); return }
+        let data: Data
+        if let coat = builtinCoat(of: file) {
+            let members: [(key: String, value: LookJSON.Value)] = [
+                (key: "whiskuLook", value: .number(1)), (key: "name", value: .string(look.name)), (key: "base", value: .string(coat.lookBase.rawValue)),
+                (key: "colors", value: .object([(key: LookColorKey.eyes.rawValue, value: .string(coat.defaultEye.lookColor.hex))]))]
+            data = Data(LookJSON.write(members).utf8)
+        } else if let extra = builtinExtra(of: file) {
+            data = Data(extra.text.utf8)
+        } else {
+            done(false); return
+        }
         guard let fresh = LookCheck.check(Array(data)).look else { done(false); return }
         let url = folder.appendingPathComponent(file)
         LookLibrary.scanQueue.async { [weak self] in
@@ -345,6 +395,12 @@ final class LookLibrary {
         if !colors.isEmpty { members.append((key: "colors", value: .object(colors.map { (key: $0.0.rawValue, value: .string($0.1.hex)) }))) }
         let data = Data(LookJSON.write(members).utf8)
         guard LookCheck.check(Array(data)).look != nil else { return nil }
+        return saveNew(data, name: name)
+    }
+
+    /// Saves `data` (a checked look) as a new file named after `name` (" 2", " 3"… if the file name is taken). Its file,
+    /// or nil if it couldn't be written.
+    private func saveNew(_ data: Data, name: String) -> String? {
         let fm = FileManager.default
         var stem = name.components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)).joined()
             .trimmingCharacters(in: .whitespaces)
@@ -523,6 +579,50 @@ final class LookLibrary {
                 }
             }
             expect(draft.isEmpty && draft.savingFile == nil, "after Return to default, a Save that fails doesn't pick its colors again")
+        }
+        // The looks that come with Whisku besides the cats (TenMillion, Huahua): saved once, built-in, a default of their own.
+        do {
+            let before = fresh.entries.count
+            fresh.makeExtraLooks(again: false)
+            let extraFiles = BuiltinLooks.extras.compactMap { e in fresh.entries.first { $0.name == e.name }?.file }
+            expect(fresh.entries.count == before + BuiltinLooks.extras.count && extraFiles.count == BuiltinLooks.extras.count
+                   && extraFiles.allSatisfy(fresh.isBuiltin) && fresh.isBuiltin(black) && fresh.isBuiltin(siameseFile)
+                   && !fresh.isBuiltin("a-mochi.whiskulook"),
+                   "the extra looks are saved and, like the four cats, count as built-in (no Delete); others don't")
+            fresh.makeExtraLooks(again: false)
+            expect(fresh.entries.count == before + BuiltinLooks.extras.count, "they're saved only once")
+            if let file = extraFiles.first, let original = fm.contents(atPath: builtins.appendingPathComponent(file).path) {
+                let untouched = !fresh.canReturnToDefault(file)
+                fresh.setColors([(.nose, rose)], in: file)
+                let changed = fresh.canReturnToDefault(file)
+                var back: Bool?
+                fresh.returnToDefault(file) { back = $0 }
+                wait { back != nil }
+                expect(untouched && changed && back == true && fm.contents(atPath: builtins.appendingPathComponent(file).path) == original
+                       && !fresh.canReturnToDefault(file),
+                       "an extra look changed can return to default: its file as it came")
+                try? fm.removeItem(at: builtins.appendingPathComponent(file))   // as if removed in Finder
+                fresh.reload()
+                fresh.makeExtraLooks(again: false)
+                let stayedAway = fresh.look(file) == nil
+                fresh.makeExtraLooks(again: true)
+                expect(stayedAway && fresh.look(file) != nil, "one removed in Finder doesn't come back, unless the folder had no looks")
+            }
+            // A folder that already has the same look under another name, recolored: that file is used, no copy is made.
+            let other = scratch.appendingPathComponent("extras-there")
+            try? fm.createDirectory(at: other, withIntermediateDirectories: true)
+            if let first = BuiltinLooks.extras.first {
+                fm.createFile(atPath: other.appendingPathComponent("my cat.whiskulook").path, contents: Data(first.text.utf8))
+                let there = LookLibrary()
+                there.testFolder = other
+                there.reload()
+                there.setColors([(.eyes, rose)], in: "my cat.whiskulook")
+                there.makeExtraLooks(again: false)
+                expect(there.isBuiltin("my cat.whiskulook") && there.entries.filter { $0.name == first.name }.count == 1
+                       && there.entries.count == BuiltinLooks.extras.count && there.look("my cat.whiskulook")?.colors[.eyes] == rose
+                       && there.canReturnToDefault("my cat.whiskulook"),
+                       "a look already in the folder with the same name and paint is used as it is, its colors kept (Return to default offered)")
+            }
         }
         let found = LookLibrary()
         found.testFolder = builtins

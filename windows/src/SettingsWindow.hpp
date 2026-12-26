@@ -193,6 +193,7 @@ inline std::wstring shapeOf(AppState& app) {
     s += app.lookPaint ? L"worn;" : L"";
     s += hasUnsavedColors(app) ? L"unsaved;" : L"";   // Reset and Save
     s += canReturnLookToDefault(app) ? L"default;" : L"";   // Return to default
+    s += looks::isBuiltin(looks::selected()) ? L"builtin;" : L"";   // no Delete
     return s;
 }
 
@@ -494,8 +495,12 @@ inline void buildCat(AppState& app, Builder& b) {
         // Return to default: a built-in cat that was changed, in its file or with colors not saved yet.
         b.choiceWithButton(Loc::look(), IdCoat, items, lookChoice(app), canReturnLookToDefault(app) ? Loc::returnToDefault() : L"", IdReturnToDefault);
         std::vector<HWND> row;
-        b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::deleteLook(), IdDeleteLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
-        if (row.size() > 1) EnableWindow(row[1], app.lookPaint != nullptr);
+        if (looks::isBuiltin(looks::selected())) {   // the looks that come with Whisku stay: no Delete
+            b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
+        } else {
+            b.buttons({ { Loc::importLook(), IdImportLook }, { Loc::deleteLook(), IdDeleteLook }, { Loc::makeYourOwnCat(), IdMakeLook } }, &row);
+            if (row.size() > 1) EnableWindow(row[1], app.lookPaint != nullptr);
+        }
         b.colorRow(app);
         b.choice(Loc::keyboardColors(), IdKeyboard, {
             Loc::classicCreamWarmYellow(), Loc::midnightHackerBlack(),

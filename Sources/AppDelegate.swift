@@ -716,11 +716,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applySelectedLook(notifyFriend: Bool = false) {
         let library = LookLibrary.shared, settings = CatSettings.shared
         let worn = library.selected.flatMap { library.look($0) } != nil
-        if !library.builtinsMade || library.entries.isEmpty {
+        let wasEmpty = library.entries.isEmpty
+        if !library.builtinsMade || wasEmpty {
             let keep: CatCoatTheme? = !library.builtinsMade && !worn ? settings.coatTheme : nil
             let eye = settings.eyeTheme
             library.makeBuiltinLooks { $0 == keep ? eye : $0.defaultEye }
         }
+        library.makeExtraLooks(again: wasEmpty)   // TenMillion and Huahua, once (again if the folder was empty)
         library.findBuiltinLooks()
         if library.selected.flatMap({ library.look($0) }) == nil { library.selected = library.preferred(for: settings.coatTheme) }
         if let file = library.selected, let look = library.look(file) {
@@ -797,7 +799,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Settings › Cat › Delete: after asking, moves the worn look's file to the Trash; the cat then wears another.
     func deleteLook(_ file: String, from window: NSWindow?) {
-        guard let entry = LookLibrary.shared.entries.first(where: { $0.file == file }) else { return }
+        guard !LookLibrary.shared.isBuiltin(file), let entry = LookLibrary.shared.entries.first(where: { $0.file == file }) else { return }
         let alert = NSAlert()
         alert.messageText = Loc.deleteLookQuestion(entry.name)
         alert.informativeText = Loc.lookGoesToTrash

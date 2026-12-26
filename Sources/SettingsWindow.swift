@@ -995,10 +995,12 @@ private struct CatTab: View {
                     }
                     HStack(spacing: 8) {
                         Button(Loc.importLook) { model.app?.importLook(from: SettingsWindow.shared.visibleWindow) }
-                        Button(Loc.deleteLook) {
-                            if let file = library.selected { model.app?.deleteLook(file, from: SettingsWindow.shared.visibleWindow) }
+                        if !(library.selected.map(library.isBuiltin) ?? false) {   // the looks that come with Whisku stay
+                            Button(Loc.deleteLook) {
+                                if let file = library.selected { model.app?.deleteLook(file, from: SettingsWindow.shared.visibleWindow) }
+                            }
+                            .disabled(worn == nil)
                         }
-                        .disabled(worn == nil)
                         Spacer()
                         Link(Loc.makeYourOwnCat, destination: URL(string: "https://whisku.app/look/")!)
                     }
