@@ -2065,24 +2065,44 @@ inline bool sameColors(const look::Look& a, const look::Look& b) {
     return true;
 }
 
-/// Saves the extra looks into the folder, each once (Whisku remembers it among the built-in files, so one deleted in
-/// Explorer doesn't come back), or all again (`again`: the folder had no looks). A look already there with the same name,
-/// base and paint is used as it is, with its own colors (an imported copy, maybe recolored: Return to default gives it
-/// these).
+/// An extra look's name in Whisku's language (花花 and 一千万 in Chinese), UTF-8.
+inline std::string localName(const std::string& name) {
+    if (name == "Huahua") return catlink::narrow(Loc::lookHuahua());
+    if (name == "TenMillion") return catlink::narrow(Loc::lookTenMillion());
+    return name;
+}
+
+/// An extra look's file with `name` as its name (the file as it came when that's its `own` name).
+inline std::string named(const std::string& text, const std::string& name, const std::string& own) {
+    look::Value root;
+    look::Failure failure;
+    if (name == own || !look::Reader(text).parse(root, failure)) return text;
+    for (size_t i = 0; i < root.keys.size(); ++i) if (root.keys[i] == "name") root.items[i] = jsonString(name);
+    return look::jsonWrite(root);
+}
+
+/// Saves the extra looks into the folder, each once and named in Whisku's language, like the four cats (Whisku remembers
+/// it among the built-in files, so one deleted in Explorer doesn't come back), or all again (`again`: the folder had no
+/// looks). A look already there with the same base and paint, under its own name or its name in Whisku's language, is
+/// used as it is, with its own colors (an imported copy, maybe recolored: Return to default gives it these).
 inline void makeExtraLooks(bool again) {
     for (const auto& x : extras()) {
         if (!again && !builtinFileFor(x.key).empty()) continue;
+        const std::string name = localName(x.name);
         std::wstring there;
-        for (const auto& e : entries()) if (there.empty()) if (const look::Look* l = find(e.file); l && l->name == x.look.name && look::sameShapes(*l, x.look)) there = e.file;
-        if (there.empty()) there = saveNew(x.name, x.text);
+        for (const auto& e : entries())
+            if (const look::Look* l = find(e.file); there.empty() && l && (l->name == x.name || l->name == name) && look::sameShapes(*l, x.look)) there = e.file;
+        if (there.empty()) there = saveNew(name, named(x.text, name, x.name));
         if (!there.empty()) setBuiltinFileFor(x.key, there);
     }
 }
 
-/// The extra look in `file`, if it's one.
+/// The extra look in `file`, if it's one: the file Whisku saved it as, still with its base and paint (another look
+/// imported under that file name later isn't it; recolored, it still is).
 inline const ExtraLook* builtinExtra(const std::wstring& file) {
-    if (file.empty() || !find(file)) return nullptr;
-    for (const auto& x : extras()) if (builtinFileFor(x.key) == file) return &x;
+    const look::Look* l = file.empty() ? nullptr : find(file);
+    if (!l) return nullptr;
+    for (const auto& x : extras()) if (builtinFileFor(x.key) == file && look::sameShapes(*l, x.look)) return &x;
     return nullptr;
 }
 
@@ -2108,11 +2128,11 @@ inline bool canReturnToDefault(const std::wstring& file, const look::Look* shown
     return changed(*l) || (shown && changed(*shown));
 }
 
-/// Writes a built-in look's default back into its file (a cat keeps the look's name; an extra look gets its file as it
-/// came). False if it couldn't be written.
+/// Writes a built-in look's default back into its file (keeping the look's name; an extra look gets its paint and colors
+/// as they came). False if it couldn't be written.
 inline bool returnToDefault(const std::wstring& file) {
-    if (const ExtraLook* x = builtinExtra(file)) {   // an extra look: its file as it came
-        if (!writeFile(file, x->text)) return false;
+    if (const ExtraLook* x = builtinExtra(file)) {   // an extra look: its paint and colors as they came, its name kept
+        if (!writeFile(file, named(x->text, find(file)->name, x->name))) return false;
         reload();
         return true;
     }
@@ -4727,7 +4747,7 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
         looks::makeExtraLooks(false);
         std::vector<std::wstring> extraFiles;
         for (const auto& x : builtin_looks::extras)
-            for (const auto& e : looks::entries()) if (e.name == x.name) extraFiles.push_back(e.file);
+            for (const auto& e : looks::entries()) if (e.name == looks::localName(x.name)) extraFiles.push_back(e.file);
         bool allBuiltin = extraFiles.size() == extraCount;
         for (const auto& f : extraFiles) allBuiltin = allBuiltin && looks::isBuiltin(f);
         expect(looks::entries().size() == before + extraCount && allBuiltin && looks::isBuiltin(black) && looks::isBuiltin(siameseFile)
@@ -4749,8 +4769,38 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
             looks::reload();
             looks::makeExtraLooks(false);
             const bool stayedAway = !looks::find(file);
+            // Another look imported later under that file name isn't the built-in one (it can be deleted).
+            CopyFileW((fixtures + L"\\ok-mochi.whiskulook").c_str(), (builtins + L"\\" + file).c_str(), FALSE);
+            looks::reload();
+            expect(looks::find(file) && !looks::isBuiltin(file) && !looks::canReturnToDefault(file),
+                   "another look saved later under an extra look's file name isn't built-in");
+            DeleteFileW((builtins + L"\\" + file).c_str());
+            looks::reload();
             looks::makeExtraLooks(true);
             expect(stayedAway && looks::find(file), "one removed in Explorer doesn't come back, unless the folder had no looks");
+        }
+        {   // Named in Whisku's language when saved (花花 and 一千万 in Simplified Chinese).
+            const std::wstring zhDir = scratch + L"\\ExtrasZh";
+            CreateDirectoryW(zhDir.c_str(), nullptr);
+            looks::testFolder() = zhDir;
+            const auto keptFiles = looks::testBuiltinFiles();
+            looks::testBuiltinFiles().clear();
+            l10n::useForTest(L"zh-Hans");
+            looks::reload();
+            looks::makeExtraLooks(true);
+            std::set<std::string> zhNames;
+            for (const auto& e : looks::entries()) zhNames.insert(e.name);
+            const std::wstring zhFile = L"\u82b1\u82b1.whiskulook";   // 花花
+            looks::setColors({ { look::ColorKey::Eyes, rose } }, zhFile);
+            const bool zhBack = looks::returnToDefault(zhFile);
+            l10n::useForTest(nullptr);
+            const look::Look* zhLook = looks::find(zhFile);
+            expect(zhNames == std::set<std::string>{ "\xe8\x8a\xb1\xe8\x8a\xb1", "\xe4\xb8\x80\xe5\x8d\x83\xe4\xb8\x87" } && zhBack && zhLook
+                   && zhLook->name == "\xe8\x8a\xb1\xe8\x8a\xb1" && looks::isBuiltin(zhFile) && !looks::canReturnToDefault(zhFile),
+                   "in Chinese they're saved as Huahua and TenMillion's Chinese names, and Return to default keeps the name");
+            for (const auto& e : std::vector<looks::Entry>(looks::entries())) DeleteFileW((zhDir + L"\\" + e.file).c_str());
+            RemoveDirectoryW(zhDir.c_str());
+            looks::testBuiltinFiles() = keptFiles;
         }
         // A folder that already has the same look under another name, recolored: that file is used, no copy is made.
         const std::wstring there = scratch + L"\\ExtrasThere";
@@ -4763,7 +4813,7 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
         looks::setColors({ { look::ColorKey::Eyes, rose } }, L"my cat.whiskulook");
         looks::makeExtraLooks(false);
         size_t sameName = 0;
-        for (const auto& e : looks::entries()) if (e.name == builtin_looks::extras[0].name) ++sameName;
+        for (const auto& e : looks::entries()) if (e.name == builtin_looks::extras[0].name || e.name == looks::localName(builtin_looks::extras[0].name)) ++sameName;
         expect(looks::isBuiltin(L"my cat.whiskulook") && sameName == 1 && looks::entries().size() == extraCount
                && colorOf(L"my cat.whiskulook", look::ColorKey::Eyes) == "#C97C7C" && looks::canReturnToDefault(L"my cat.whiskulook"),
                "a look already in the folder with the same name and paint is used as it is, its colors kept (Return to default offered)");

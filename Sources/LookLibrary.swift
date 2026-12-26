@@ -109,28 +109,48 @@ final class LookLibrary {
         LookCheck.check(Array(e.text.utf8)).look.map { ("look:" + e.name, e.name, e.text, $0) }
     }
 
-    /// Saves the extra looks into the folder, each once (Whisku remembers it in builtinFiles, so one deleted in Finder
-    /// doesn't come back), or all again (`again`: the folder had no looks). A look already there with the same name, base
-    /// and paint is used as it is, with its own colors (an imported copy, maybe recolored: Return to default gives it
+    /// Saves the extra looks into the folder, each once and named in Whisku's language, like the four cats (Whisku
+    /// remembers it in builtinFiles, so one deleted in Finder doesn't come back), or all again (`again`: the folder had
+    /// no looks). A look already there with the same base and paint, under its own name or its name in Whisku's
+    /// language, is used as it is, with its own colors (an imported copy, maybe recolored: Return to default gives it
     /// these).
     func makeExtraLooks(again: Bool) {
         var files = builtinFiles
         for extra in Self.extras where again || files[extra.key] == nil {
-            if let there = entries.first(where: { looks[$0.file].map { $0.name == extra.look.name && $0.base == extra.look.base && $0.parts == extra.look.parts } ?? false })?.file {
+            let name = Self.localName(of: extra.name)
+            if let there = entries.first(where: { looks[$0.file].map { [extra.name, name].contains($0.name) && $0.base == extra.look.base && $0.parts == extra.look.parts } ?? false })?.file {
                 files[extra.key] = there
-            } else if let made = saveNew(Data(extra.text.utf8), name: extra.name) {
+            } else if let made = saveNew(Data(Self.text(of: extra.text, named: name, own: extra.name).utf8), name: name) {
                 files[extra.key] = made
             }
         }
         if files != builtinFiles { builtinFiles = files }
     }
 
+    /// An extra look's name in Whisku's language (花花 and 一千万 in Chinese).
+    private static func localName(of name: String) -> String {
+        switch name {
+        case "Huahua": return Loc.lookHuahua
+        case "TenMillion": return Loc.lookTenMillion
+        default: return name
+        }
+    }
+
+    /// An extra look's file with `name` as its name (the file as it came when that's its `own` name).
+    private static func text(of text: String, named name: String, own: String) -> String {
+        guard name != own, case .success(var members) = LookJSON.parse(Array(text.utf8)),
+              let at = members.firstIndex(where: { $0.key == "name" }) else { return text }
+        members[at].value = .string(name)
+        return LookJSON.write(members)
+    }
+
     private static func sameLook(_ a: Look, _ b: Look) -> Bool { a.base == b.base && a.parts == b.parts && a.colors == b.colors }
 
-    /// The extra look in `file`, if it's one.
+    /// The extra look in `file`, if it's one: the file Whisku saved it as, still with its base and paint (another look
+    /// imported under that file name later isn't it; recolored, it still is).
     private func builtinExtra(of file: String) -> (key: String, name: String, text: String, look: Look)? {
-        guard looks[file] != nil else { return nil }
-        return Self.extras.first { builtinFiles[$0.key] == file }
+        guard let look = looks[file] else { return nil }
+        return Self.extras.first { builtinFiles[$0.key] == file && $0.look.base == look.base && $0.look.parts == look.parts }
     }
 
     /// Whether `file` is one of the looks that come with Whisku (the four cats and the extras): Settings has no Delete
@@ -157,8 +177,8 @@ final class LookLibrary {
         return [look, shown].contains { $0.map(changed) ?? false }
     }
 
-    /// Writes a built-in look's default back into its file (a cat keeps the look's name; an extra look gets its file as
-    /// it came), on the folder's queue: after a Save still being written, so the default wins. The list takes the new
+    /// Writes a built-in look's default back into its file (keeping the look's name; an extra look gets its paint and
+    /// colors as they came), on the folder's queue: after a Save still being written, so the default wins. The list takes the new
     /// look without reading the folder again. `done` (on the main thread) gets false if it couldn't be written.
     func returnToDefault(_ file: String, done: @escaping (Bool) -> Void) {
         guard let look = looks[file] else { done(false); return }
@@ -169,7 +189,7 @@ final class LookLibrary {
                 (key: "colors", value: .object([(key: LookColorKey.eyes.rawValue, value: .string(coat.defaultEye.lookColor.hex))]))]
             data = Data(LookJSON.write(members).utf8)
         } else if let extra = builtinExtra(of: file) {
-            data = Data(extra.text.utf8)
+            data = Data(Self.text(of: extra.text, named: look.name, own: extra.name).utf8)   // its name stays
         } else {
             done(false); return
         }
@@ -584,7 +604,7 @@ final class LookLibrary {
         do {
             let before = fresh.entries.count
             fresh.makeExtraLooks(again: false)
-            let extraFiles = BuiltinLooks.extras.compactMap { e in fresh.entries.first { $0.name == e.name }?.file }
+            let extraFiles = BuiltinLooks.extras.compactMap { e in fresh.entries.first { $0.name == localName(of: e.name) }?.file }
             expect(fresh.entries.count == before + BuiltinLooks.extras.count && extraFiles.count == BuiltinLooks.extras.count
                    && extraFiles.allSatisfy(fresh.isBuiltin) && fresh.isBuiltin(black) && fresh.isBuiltin(siameseFile)
                    && !fresh.isBuiltin("a-mochi.whiskulook"),
@@ -605,9 +625,35 @@ final class LookLibrary {
                 fresh.reload()
                 fresh.makeExtraLooks(again: false)
                 let stayedAway = fresh.look(file) == nil
+                // Another look imported later under that file name isn't the built-in one (it can be deleted).
+                try? fm.copyItem(at: fixtures.appendingPathComponent("ok-mochi.whiskulook"), to: builtins.appendingPathComponent(file))
+                fresh.reload()
+                expect(fresh.look(file) != nil && !fresh.isBuiltin(file) && !fresh.canReturnToDefault(file),
+                       "another look saved later under an extra look's file name isn't built-in")
+                try? fm.removeItem(at: builtins.appendingPathComponent(file))
+                fresh.reload()
                 fresh.makeExtraLooks(again: true)
                 expect(stayedAway && fresh.look(file) != nil, "one removed in Finder doesn't come back, unless the folder had no looks")
             }
+            // Named in Whisku's language when saved (花花 and 一千万 in Simplified Chinese).
+            let chinese = scratch.appendingPathComponent("extras-zh")
+            try? fm.createDirectory(at: chinese, withIntermediateDirectories: true)
+            let language = Loc.current
+            L10n.setForRendering(language: "zh-Hans")
+            let zh = LookLibrary()
+            zh.testFolder = chinese
+            zh.reload()
+            zh.makeExtraLooks(again: true)
+            let zhNames = Set(zh.entries.map(\.name))
+            let zhFile = zh.entries.first { $0.name == "花花" }?.file
+            if let zhFile { zh.setColors([(.eyes, rose)], in: zhFile) }
+            var zhBack: Bool?
+            if let zhFile { zh.returnToDefault(zhFile) { zhBack = $0 } } else { zhBack = false }
+            wait { zhBack != nil }
+            Loc.current = language
+            expect(zhNames == ["花花", "一千万"] && zhFile == "花花.whiskulook" && zhBack == true && zh.look("花花.whiskulook")?.name == "花花"
+                   && zh.isBuiltin("花花.whiskulook") && !zh.canReturnToDefault("花花.whiskulook"),
+                   "in Chinese they're saved as 花花 and 一千万, and Return to default keeps the name")
             // A folder that already has the same look under another name, recolored: that file is used, no copy is made.
             let other = scratch.appendingPathComponent("extras-there")
             try? fm.createDirectory(at: other, withIntermediateDirectories: true)
