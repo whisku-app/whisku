@@ -1032,9 +1032,10 @@ enum CatRenderer {
                     options: []
                 )
                 // The gradient starts 2 out: its middle in its first color, so the cream doesn't show through as a dot (as
-                // on Windows and the website, whose gradients fill it).
+                // on Windows and the website, whose gradients fill it). Out to 3, past the two soft edges (the gradient is
+                // still its first color there), so no lighter ring is left.
                 ctx.setFillColor(siamesePoint.cgColor)
-                ctx.fillEllipse(in: CGRect(x: -2, y: -2, width: 4, height: 4))
+                ctx.fillEllipse(in: CGRect(x: -3, y: -3, width: 6, height: 6))
             }
             ctx.restoreGState()
             ctx.restoreGState()
