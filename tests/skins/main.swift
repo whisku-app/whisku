@@ -79,7 +79,7 @@ for eye in [EyeColorTheme.siameseBlue,.warmAmber] {
     let c = CGPoint(x: (CGFloat(x) + 0.5) / 2, y: (CGFloat(y) + 0.5) / 2)
     let inside = [(-1.0, -1.0), (1, -1), (-1, 1), (1, 1)].allSatisfy { cover.contains(CGPoint(x: c.x + $0.0, y: c.y + $0.1)) }
     if inside {
-     precondition((0..<4).allSatisfy { abs(Int(cur[i+$0]) - Int(old[i+$0])) <= 1 }, "Siamese changed inside the head: \(eye), \(state) at \(x),\(y)")
+     precondition((0..<4).allSatisfy { abs(Int(cur[i+$0]) - Int(old[i+$0])) <= 1 }, "Siamese changed inside the head: \(eye), \(state) at \(x),\(y): \(Array(cur[i..<i+4])) vs \(Array(old[i..<i+4]))")
     } else {maskSpill += 1}
    }
   }

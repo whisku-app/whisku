@@ -1031,6 +1031,10 @@ enum CatRenderer {
                     endCenter: .zero, endRadius: 31,
                     options: []
                 )
+                // The gradient starts 2 out: its middle in its first color, so the cream doesn't show through as a dot (as
+                // on Windows and the website, whose gradients fill it).
+                ctx.setFillColor(siamesePoint.cgColor)
+                ctx.fillEllipse(in: CGRect(x: -2, y: -2, width: 4, height: 4))
             }
             ctx.restoreGState()
             ctx.restoreGState()
@@ -1528,7 +1532,9 @@ enum CatRenderer {
 
         // Luminous chartreuse iris; as the lid closes (asleep) the sliver left turns to the closed eyes' color.
         let shut: CGFloat = { let t = max(0, min(1, (closure - 0.75) / 0.2)); return t * t * (3 - 2 * t) }()
-        func irisColor(_ c: NSColor) -> NSColor { shut > 0 ? (c.blended(withFraction: shut, of: closedColor) ?? c) : c }
+        func irisColor(_ c: NSColor) -> NSColor {   // only where the closed color differs (else every color stays as it was)
+            shut > 0 && closedColor !== eyeColor ? (c.blended(withFraction: shut, of: closedColor) ?? c) : c
+        }
         ctx.setFillColor(irisColor(eyeColor).cgColor)
         ctx.fill(eyeRect)
 

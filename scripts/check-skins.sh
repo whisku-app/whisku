@@ -20,6 +20,10 @@ for name,source in [('LegacyRenderer',subprocess.check_output(['git','-C',str(ro
   mint='NSColor(calibratedRed: 0.82, green: 0.92, blue: 0.89, alpha: 0.76)'
   assert source.count(mint)==1
   source=source.replace(mint,'NSColor(calibratedRed: 154.0 / 255, green: 160.0 / 255, blue: 166.0 / 255, alpha: 1)')
+  # The Siamese mask's middle is filled on purpose (its cream showed through as a dot), as on Windows and the website.
+  mask='endCenter: .zero, endRadius: 31,\n                    options: []\n                )\n'
+  assert source.count(mask)==1
+  source=source.replace(mask,mask+'                ctx.setFillColor(siamesePoint.cgColor)\n                ctx.fillEllipse(in: CGRect(x: -2, y: -2, width: 4, height: 4))\n')
   # The tucked hind paws got two toe lines each on purpose, the same lines as in the current renderer.
   arc_end='            ctx.addArc(center: CGPoint(x: 26.5, y: 8.5), radius: 7.5, startAngle: 0.25, endAngle: .pi - 0.25, clockwise: false)\n            ctx.strokePath()\n        }\n'
   current=(root/'Sources/CatRenderer.swift').read_text()

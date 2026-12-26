@@ -1354,7 +1354,8 @@ private:
 
         // As the lid closes (asleep) the sliver left turns to the closed eyes' color.
         const float shutT = std::clamp((closure - 0.75f) / 0.2f, 0.0f, 1.0f), shut = shutT * shutT * (3 - 2 * shutT);
-        auto irisColor = [&](Color c) { return shut > 0 ? blendColor(c, closedCol, shut) : c; };
+        const bool closedDiffers = closedCol.GetValue() != eyeCol.GetValue();   // else every color stays as it was
+        auto irisColor = [&](Color c) { return shut > 0 && closedDiffers ? blendColor(c, closedCol, shut) : c; };
         SolidBrush irisBrush(irisColor(eyeCol));
         g.FillRectangle(&irisBrush, -rx - 1.0f, -ry - 1.0f, rx * 2.0f + 2.0f, ry * 2.0f + 2.0f);
 
