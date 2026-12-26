@@ -186,7 +186,7 @@ inline const wchar_t* const en[] = {
     L"3 keys at once: presses one with a foot \U0001F43E",
     L"Closes its eyes when petted",
     L"Wears AirPods with headphones \U0001F3A7",
-    L"A mosquito visits while you're away \U0001F99F",
+    L"A mosquito visits while the cat is idle \U0001F99F",
     L"Gets grumpy if you keep touching its tail \U0001F4A2",
     L"Plays with a ball of yarn while you're away \U0001F9F6",
     L"Wakes up after a 30–40 minute nap: stretches and yawns",
@@ -281,7 +281,7 @@ inline const wchar_t* const en[] = {
     L"Extra large (1.5x)",
     L"3 keys at once: presses one with a foot",
     L"Wears AirPods with headphones",
-    L"A mosquito visits while you're away",
+    L"A mosquito visits while the cat is idle",
     L"Gets grumpy if you keep touching its tail",
     L"Plays with a ball of yarn while you're away",
     L"Covers its eyes while you type a password",
@@ -521,7 +521,7 @@ inline const wchar_t* const zhHans[] = {
     L"3 键同时按时，用脚按其中一个 \U0001F43E",
     L"摸头、摸背时闭眼",
     L"连接耳机时戴上 AirPods \U0001F3A7",
-    L"你不在时，偶尔会有蚊子来捣乱 \U0001F99F",
+    L"小猫闲着时，偶尔会有蚊子来捣乱 \U0001F99F",
     L"一直摸它的尾巴会生气 \U0001F4A2",
     L"你不在时，偶尔玩毛线球 \U0001F9F6",
     L"睡 30–40 分钟后醒来，伸懒腰、打哈欠",
@@ -616,7 +616,7 @@ inline const wchar_t* const zhHans[] = {
     L"超大 (1.5x)",
     L"3 键同时按时，用脚按其中一个",
     L"连接耳机时戴上 AirPods",
-    L"你不在时，偶尔会有蚊子来捣乱",
+    L"小猫闲着时，偶尔会有蚊子来捣乱",
     L"一直摸它的尾巴会生气",
     L"你不在时，偶尔玩毛线球",
     L"你输入密码时，它捂住眼睛",
@@ -856,7 +856,7 @@ inline const wchar_t* const zhHant[] = {
     L"同時按 3 個鍵時，用腳按其中一個 \U0001F43E",
     L"摸摸牠時會閉上眼睛",
     L"你戴耳機時，牠也戴上 AirPods \U0001F3A7",
-    L"你不在時，會有蚊子來拜訪 \U0001F99F",
+    L"牠閒著時，會有蚊子來拜訪 \U0001F99F",
     L"一直摸牠的尾巴，牠會生氣 \U0001F4A2",
     L"你不在時，牠會玩毛線球 \U0001F9F6",
     L"小睡 30–40 分鐘後醒來，伸懶腰、打哈欠",
@@ -951,7 +951,7 @@ inline const wchar_t* const zhHant[] = {
     L"特大（1.5x）",
     L"同時按 3 個鍵時，用腳按其中一個",
     L"你戴耳機時，牠也戴上 AirPods",
-    L"你不在時，會有蚊子來拜訪",
+    L"牠閒著時，會有蚊子來拜訪",
     L"一直摸牠的尾巴，牠會生氣",
     L"你不在時，牠會玩毛線球",
     L"你輸入密碼時，牠會遮住眼睛",
@@ -1191,7 +1191,7 @@ inline const wchar_t* const ja[] = {
     L"3キー同時押しで、1つを足で押す \U0001F43E",
     L"なでられると目を閉じる",
     L"ヘッドホン使用中は AirPods を着ける \U0001F3A7",
-    L"離席中に蚊がやってくる \U0001F99F",
+    L"のんびりしているときに蚊がやってくる \U0001F99F",
     L"しっぽを触り続けると不機嫌になる \U0001F4A2",
     L"離席中は毛糸玉で遊ぶ \U0001F9F6",
     L"30〜40分の昼寝のあと、伸びとあくびをして目覚める",
@@ -1286,7 +1286,7 @@ inline const wchar_t* const ja[] = {
     L"特大（1.5倍）",
     L"3キー同時押しで、1つを足で押す",
     L"ヘッドホン使用中は AirPods を着ける",
-    L"離席中に蚊がやってくる",
+    L"のんびりしているときに蚊がやってくる",
     L"しっぽを触り続けると不機嫌になる",
     L"離席中は毛糸玉で遊ぶ",
     L"パスワード入力中は目を隠す",
@@ -1526,7 +1526,7 @@ inline const wchar_t* const ko[] = {
     L"키 3개를 동시에 누르면 하나는 발로 눌러요 \U0001F43E",
     L"쓰다듬으면 눈을 감아요",
     L"헤드폰을 쓰면 AirPods를 껴요 \U0001F3A7",
-    L"자리를 비우면 모기가 찾아와요 \U0001F99F",
+    L"한가할 때 모기가 찾아와요 \U0001F99F",
     L"꼬리를 자꾸 만지면 화내요 \U0001F4A2",
     L"자리를 비우면 털실 뭉치를 갖고 놀아요 \U0001F9F6",
     L"30–40분 낮잠 후 깨어나 기지개를 켜고 하품해요",
@@ -1621,7 +1621,7 @@ inline const wchar_t* const ko[] = {
     L"아주 크게 (1.5x)",
     L"키 3개를 동시에 누르면 하나는 발로 눌러요",
     L"헤드폰을 쓰면 AirPods를 껴요",
-    L"자리를 비우면 모기가 찾아와요",
+    L"한가할 때 모기가 찾아와요",
     L"꼬리를 자꾸 만지면 화내요",
     L"자리를 비우면 털실 뭉치를 갖고 놀아요",
     L"비밀번호를 입력할 때 눈을 가려요",
@@ -1861,7 +1861,7 @@ inline const wchar_t* const fr[] = {
     L"3 touches à la fois : en presse une avec la patte arrière \U0001F43E",
     L"Ferme les yeux quand on le caresse",
     L"Porte des AirPods quand vous avez des écouteurs \U0001F3A7",
-    L"Un moustique lui rend visite en votre absence \U0001F99F",
+    L"Un moustique lui rend visite quand il ne fait rien \U0001F99F",
     L"Se fâche si vous touchez sans cesse sa queue \U0001F4A2",
     L"Joue avec une pelote de laine en votre absence \U0001F9F6",
     L"Se réveille après une sieste de 30 à 40 minutes : s'étire et bâille",
@@ -1956,7 +1956,7 @@ inline const wchar_t* const fr[] = {
     L"Très grand (1,5x)",
     L"3 touches à la fois : en presse une avec la patte arrière",
     L"Porte des AirPods quand vous avez des écouteurs",
-    L"Un moustique lui rend visite en votre absence",
+    L"Un moustique lui rend visite quand il ne fait rien",
     L"Se fâche si vous touchez sans cesse sa queue",
     L"Joue avec une pelote de laine en votre absence",
     L"Se cache les yeux quand vous tapez un mot de passe",
@@ -2196,7 +2196,7 @@ inline const wchar_t* const es[] = {
     L"3 teclas a la vez: pisa una con la pata \U0001F43E",
     L"Cierra los ojos cuando lo acaricias",
     L"Lleva AirPods cuando usas auriculares \U0001F3A7",
-    L"Un mosquito lo visita cuando no estás \U0001F99F",
+    L"Un mosquito lo visita cuando no hace nada \U0001F99F",
     L"Se pone gruñón si no dejas de tocarle la cola \U0001F4A2",
     L"Juega con un ovillo de lana cuando no estás \U0001F9F6",
     L"Se despierta tras una siesta de 30–40 minutos: se estira y bosteza",
@@ -2291,7 +2291,7 @@ inline const wchar_t* const es[] = {
     L"Muy grande (1.5x)",
     L"3 teclas a la vez: pisa una con la pata",
     L"Lleva AirPods cuando usas auriculares",
-    L"Un mosquito lo visita cuando no estás",
+    L"Un mosquito lo visita cuando no hace nada",
     L"Se pone gruñón si no dejas de tocarle la cola",
     L"Juega con un ovillo de lana cuando no estás",
     L"Se tapa los ojos mientras escribes una contraseña",
@@ -2725,7 +2725,7 @@ inline const wchar_t* n3KeysAtOnce() { return detail::s(166); }
 inline const wchar_t* closesItsEyesWhen() { return detail::s(167); }
 /// Wears AirPods with headphones 🎧
 inline const wchar_t* wearsAirPodsWithHeadphones() { return detail::s(168); }
-/// A mosquito visits while you're away 🦟
+/// A mosquito visits while the cat is idle 🦟
 inline const wchar_t* aMosquitoVisitsWhile() { return detail::s(169); }
 /// Gets grumpy if you keep touching its tail 💢
 inline const wchar_t* getsGrumpyIfYou() { return detail::s(170); }
@@ -2915,7 +2915,7 @@ inline const wchar_t* extraLarge15x() { return detail::s(261); }
 inline const wchar_t* n3KeysAtOncePresses() { return detail::s(262); }
 /// Wears AirPods with headphones
 inline const wchar_t* wearsAirPodsWithHeadphones2() { return detail::s(263); }
-/// A mosquito visits while you're away
+/// A mosquito visits while the cat is idle
 inline const wchar_t* aMosquitoVisitsWhileIt() { return detail::s(264); }
 /// Gets grumpy if you keep touching its tail
 inline const wchar_t* getsGrumpyIfYouKeep() { return detail::s(265); }
