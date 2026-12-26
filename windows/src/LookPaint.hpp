@@ -590,7 +590,7 @@ public:
         return it->second;
     }
 
-    /// The color drawn around each eye at rest (the head paint there, over the face's own color), for closed eyes that
+    /// The color drawn around each eye at rest (the head paint there, else the face's own color), for closed eyes that
     /// would blend into it (CatRenderer::closedEyeColor). Worked out once, the first time it's asked for.
     Gdiplus::Color aroundEye(bool isLeft) const {
         if (!aroundEyes_) aroundEyes_ = std::make_pair(colorAtEye(true), colorAtEye(false));
@@ -1298,12 +1298,12 @@ private:
     /// (their pattern is paint), and the cat is drawn as the black cat's shape in those colors (as on the Mac).
     mutable std::optional<std::pair<Gdiplus::Color, Gdiplus::Color>> aroundEyes_;
 
-    /// The color at an eye's middle (CatRenderer::drawEye3D's): the head pieces drawn there in order (a see-through one
-    /// mixed over what's under it), over the face's own color (the Siamese's dark mask, else the fur). Same as the Mac.
+    /// The color at an eye's middle (CatRenderer::drawEye3D's): the last head piece drawn over it (paint is solid), else
+    /// the face's own color (the Siamese's mask as drawn at the eye, a gradient there, else the fur). Same as the Mac.
     Gdiplus::Color colorAtEye(bool isLeft) const {
         const Gdiplus::PointF g = HeadBall::grid({ (isLeft ? -1.0f : 1.0f) * 17.2f, -2.0f, 27.5f });
-        Gdiplus::Color c = coat == CatCoatTheme::Siamese ? Gdiplus::Color(255, 45, 33, 27)   // CatRenderer's siamesePoint
-                         : color(ColorKey::Fur).value_or(Gdiplus::Color(255, 22, 22, 24));    // CatRenderer's catBlack
+        Gdiplus::Color c = coat == CatCoatTheme::Siamese ? Gdiplus::Color(255, 0x42, 0x33, 0x2B)   // the mask measured at the eye
+                         : color(ColorKey::Fur).value_or(Gdiplus::Color(255, 22, 22, 24));          // CatRenderer's catBlack
         const float unit = restSize(Part::Head).u / 100.0f;   // grid units to cat units
         auto it = pieces_.find(Part::Head);
         if (it == pieces_.end()) return c;
@@ -1321,11 +1321,7 @@ private:
                     covers = std::hypot(a.X + t * dx - g.X, a.Y + t * dy - g.Y) <= reach;
                 }
             }
-            if (covers) {
-                const float k = piece.color.GetA() / 255.0f;
-                auto mix = [&](BYTE x, BYTE y) { return (BYTE)std::lround(x * k + y * (1 - k)); };
-                c = Gdiplus::Color(255, mix(piece.color.GetR(), c.GetR()), mix(piece.color.GetG(), c.GetG()), mix(piece.color.GetB(), c.GetB()));
-            }
+            if (covers) c = Gdiplus::Color(255, piece.color.GetR(), piece.color.GetG(), piece.color.GetB());
         }
         return c;
     }

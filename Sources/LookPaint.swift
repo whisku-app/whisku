@@ -23,7 +23,7 @@ final class LookPaint {
     }
 
     let look: Look
-    /// The color drawn around each eye at rest (the head paint there, over the face's own color), for closed eyes that
+    /// The color drawn around each eye at rest (the head paint there, else the face's own color), for closed eyes that
     /// would blend into it (CatRenderer.closedEyeColor). Worked out once, the first time it's asked for.
     private(set) lazy var aroundEyes: (left: LookColor, right: LookColor) = (aroundEye(isLeft: true), aroundEye(isLeft: false))
     /// The cat drawn: the base's own, or the black cat for the Shorthair and Orange & white (their pattern is paint).
@@ -61,12 +61,12 @@ final class LookPaint {
     /// The eye's middle on the head (CatRenderer.drawEye3D's), as a head grid point.
     static func eyeGrid(isLeft: Bool) -> CGPoint { HeadBall.grid(of: ((isLeft ? -1 : 1) * 17.2, -2.0, 27.5)) }
 
-    /// The color at an eye's middle: the head shapes drawn there in order (a see-through one mixed over what's under
-    /// it), over the face's own color (the Siamese's dark mask, else the fur).
+    /// The color at an eye's middle: the last head shape drawn over it (paint is solid), else the face's own color (the
+    /// Siamese's mask as drawn at the eye, a gradient there, else the fur).
     private func aroundEye(isLeft: Bool) -> LookColor {
         let g = Self.eyeGrid(isLeft: isLeft)
-        // The Siamese's dark mask (CatRenderer.siamesePoint), else the fur (CatRenderer.catBlack when the look sets none).
-        var color = coat == .siamese ? LookColor(r: 45, g: 33, b: 27, a: 255)
+        // The Siamese mask measured at the eye (#42332B), else the fur (CatRenderer.catBlack when the look sets none).
+        var color = coat == .siamese ? LookColor(r: 0x42, g: 0x33, b: 0x2B, a: 255)
             : colors[.fur].flatMap { LookColor($0) } ?? LookColor(r: 22, g: 22, b: 24, a: 255)
         let size = LookPart.head.restSize, unit = CGFloat(size.u) / 100   // grid units to cat units
         for shape in shapesByPart[.head] ?? [] {
@@ -86,7 +86,7 @@ final class LookPaint {
                     return hypot(a.x + t * dx - g.x, a.y + t * dy - g.y) <= reach
                 }
             }
-            if covers { color = shape.color.over(color) }
+            if covers { color = shape.color }
         }
         return color
     }
