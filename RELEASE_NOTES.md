@@ -3,6 +3,30 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.6.1 — 2026-12-25
+
+macOS 和 Windows。
+
+- 新的小动作：小猫闲着时，偶尔会有蚊子来访，打盹前还会打个哈欠。
+- 两个新的内置造型：花花和一千万。
+- 美短和橘白猫有了鼻子和嘴巴。
+- 闭眼时的样子优化。
+- Mac：颜色面板里可以看到并输入颜色代码。
+- 一些小修复。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- New idle habits: now and then a mosquito visits while the cat is idle, and it may yawn before a nap.
+- Two new built-in looks: Huahua and TenMillion.
+- The Shorthair and Orange & white have a nose and mouth.
+- Improved closed eyes.
+- Mac: the color panel shows the color's code, and you can type one.
+- Small fixes.
+
 ## v1.6.0 — 2026-12-25
 
 macOS 和 Windows。
