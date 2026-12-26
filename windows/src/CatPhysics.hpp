@@ -1170,6 +1170,7 @@ private:
     double yarnAt_ = 0.0;           // when the yarn rolls in this stretch (0 = not this time)
     double mosquitoAt_ = 0.0;       // when a mosquito comes this stretch (0 = not this time)
     float yawnLead_ = -1.0f;        // yawn this long before dozing off (-1 = not this time)
+    bool keysHeld_ = false;         // a key is down (held keys aren't a pause)
     double idleYawnStart_ = -100.0;
     double yarnEnd_ = 0.0;
     double idleDemoUntil_ = 0.0;    // a Settings demo: moving the mouse doesn't end it
@@ -1248,7 +1249,8 @@ private:
         wakeStart_ = -100.0;
         idleYawnStart_ = -100.0;
         yarnEnd_ = 0.0;
-        rollIdleMoments(lastActivity + randRange(15.0f, 28.0f));
+        if (lastActivity > 0.0) rollIdleMoments(lastActivity + randRange(15.0f, 28.0f));
+        else { yarnAt_ = mosquitoAt_ = 0.0; yawnLead_ = -1.0f; }   // no input yet (just launched): nothing to wait from
         if (yarn.active && !yarn.escaping) {
             yarn.escaping = true;
             yarn.escapeFrom = yarn.x;
@@ -1263,7 +1265,7 @@ private:
 
     /// Something else is going on: no yarn, mosquito or yawn starts now.
     bool idleMomentBlocked() const {
-        return wantsAttention || bubblesShowing || isCheering() || isGrumpy() || isEarbudGesture() || mosquito.active || yarn.active
+        return keysHeld_ || wantsAttention || bubblesShowing || isCheering() || isGrumpy() || isEarbudGesture() || mosquito.active || yarn.active
             || sleepiness > 0.3f || angerLevel > 0.05f || coverLevel > 0.01f || stretchLevel > 0.001f || wakeDrowsy_ > 0.001f;
     }
 
@@ -1297,6 +1299,7 @@ private:
     /// Sleep, waking up, the yarn, a mosquito and a yawn.
     void updateIdleLife(double now, float dt, double lastActivity, bool keysDown, bool mosquitoVisits) {
         bool demo = now < idleDemoUntil_ && !keysDown;
+        keysHeld_ = keysDown;
         if (lastActivity != idleSince_ && !demo) resetIdleLife(lastActivity);
         if (keysDown) { idleDemoUntil_ = 0.0; demoNapUntil_ = 0.0; }
 

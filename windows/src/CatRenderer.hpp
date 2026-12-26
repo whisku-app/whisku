@@ -140,7 +140,7 @@ public:
             drawAngerMark(g, { headCenter.x + 41.0f, headCenter.y - 39.0f },
                           15.0f * (1.0f + 0.08f * std::sin(physics.time * 9.0f)), physics.angerLevel);
         }
-        if (physics.mosquito.active) drawMosquito(g, physics.mosquito, physics.time);   // bothering the sleeping cat
+        if (physics.mosquito.active) drawMosquito(g, physics.mosquito, physics.time);   // a visit while you're away
     }
 
 private:

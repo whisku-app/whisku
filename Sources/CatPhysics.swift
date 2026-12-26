@@ -597,6 +597,7 @@ final class CatPhysics {
     private var yarnEnd: CFTimeInterval = 0
     private var mosquitoAt: CFTimeInterval = 0     // when a mosquito comes this stretch (0 = not this time)
     private var yawnLead: Double?                  // yawn this long before dozing off (nil = not this time)
+    private var keysHeld = false                   // a key is down (held keys aren't a pause)
     private var idleYawnStart: CFTimeInterval = -100
     private var idleDemoUntil: CFTimeInterval = 0  // a Settings demo: moving the mouse doesn't end it
     private var demoNapUntil: CFTimeInterval = 0
@@ -652,7 +653,8 @@ final class CatPhysics {
         wakeStart = -100
         idleYawnStart = -100
         yarnEnd = 0
-        rollIdleMoments(at: lastActivity + Double.random(in: 15...28))
+        if lastActivity > 0 { rollIdleMoments(at: lastActivity + Double.random(in: 15...28)) }
+        else { yarnAt = 0; mosquitoAt = 0; yawnLead = nil }   // no input yet (just launched): nothing to wait from
         if var ball = yarn, ball.escapeFrom == nil {
             ball.escapeFrom = ball.x
             ball.escapeAge = 0
@@ -668,13 +670,14 @@ final class CatPhysics {
 
     /// Something else is going on: no yarn, mosquito or yawn starts now.
     private var idleMomentBlocked: Bool {
-        wantsAttention || bubblesShowing || isCheering || isGrumpy || isEarbudGesture || mosquito != nil || yarn != nil
+        keysHeld || wantsAttention || bubblesShowing || isCheering || isGrumpy || isEarbudGesture || mosquito != nil || yarn != nil
             || sleepiness > 0.3 || angerLevel > 0.05 || coverLevel > 0.01 || stretchLevel > 0.001 || wakeDrowsy > 0.001
     }
 
     /// Sleep, waking up and the yarn. Returns whether the cat should be dozing now, and from when.
     private func updateIdleLife(now: CFTimeInterval, dt: CGFloat, lastActivity: CFTimeInterval, keysDown: Bool) {
         let demo = now < idleDemoUntil && !keysDown
+        keysHeld = keysDown
         if lastActivity != idleSince && !demo { resetIdleLife(lastActivity: lastActivity) }
         if keysDown { idleDemoUntil = 0; demoNapUntil = 0 }
 
