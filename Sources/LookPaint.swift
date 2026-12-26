@@ -23,6 +23,9 @@ final class LookPaint {
     }
 
     let look: Look
+    /// The color drawn around each eye at rest (the head paint there, over the face's own color), for closed eyes that
+    /// would blend into it (CatRenderer.closedEyeColor). Worked out once, the first time it's asked for.
+    private(set) lazy var aroundEyes: (left: LookColor, right: LookColor) = (aroundEye(isLeft: true), aroundEye(isLeft: false))
     /// The cat drawn: the base's own, or the black cat for the Shorthair and Orange & white (their pattern is paint).
     let coat: CatCoatTheme
     /// The cat the look starts from (the Shorthair or the Orange & white for their built-in looks).
@@ -54,6 +57,39 @@ final class LookPaint {
         .blank: [.fur: LookColor(r: 0xFF, g: 0xFF, b: 0xFF, a: 255), .whiskers: LookColor(r: 0x8A, g: 0x8F, b: 0x96, a: 255),
                  .outline: LookColor(r: 0xB4, g: 0xB9, b: 0xBF, a: 255), .bodyOutline: LookColor(r: 0x9A, g: 0xA0, b: 0xA6, a: 255)],
     ]
+
+    /// The eye's middle on the head (CatRenderer.drawEye3D's), as a head grid point.
+    static func eyeGrid(isLeft: Bool) -> CGPoint { HeadBall.grid(of: ((isLeft ? -1 : 1) * 17.2, -2.0, 27.5)) }
+
+    /// The color at an eye's middle: the head shapes drawn there in order (a see-through one mixed over what's under
+    /// it), over the face's own color (the Siamese's dark mask, else the fur).
+    private func aroundEye(isLeft: Bool) -> LookColor {
+        let g = Self.eyeGrid(isLeft: isLeft)
+        // The Siamese's dark mask (CatRenderer.siamesePoint), else the fur (CatRenderer.catBlack when the look sets none).
+        var color = coat == .siamese ? LookColor(r: 45, g: 33, b: 27, a: 255)
+            : colors[.fur].flatMap { LookColor($0) } ?? LookColor(r: 22, g: 22, b: 24, a: 255)
+        let size = LookPart.head.restSize, unit = CGFloat(size.u) / 100   // grid units to cat units
+        for shape in shapesByPart[.head] ?? [] {
+            let rings = ([shape.points] + shape.holes).map {   // the points the head is drawn with (its edges are all cut)
+                LookPaint.flatten($0, closed: shape.paint == .fill, smooth: shape.smooth, split: true, size: size, head: true)
+                    .map { CGPoint(x: $0.u, y: $0.v) }
+            }
+            let covers: Bool
+            switch shape.paint {
+            case .fill:
+                covers = rings.reduce(false) { $0 != HeadBall.inside($1, g.x, g.y) }   // even-odd over the outline and holes
+            case .stroke(let width):
+                let reach = CGFloat(width) / 2 / unit
+                covers = zip(rings[0], rings[0].dropFirst()).contains { a, b in
+                    let dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy
+                    let t = len2 == 0 ? 0 : max(0, min(1, ((g.x - a.x) * dx + (g.y - a.y) * dy) / len2))
+                    return hypot(a.x + t * dx - g.x, a.y + t * dy - g.y) <= reach
+                }
+            }
+            if covers { color = shape.color.over(color) }
+        }
+        return color
+    }
 
     /// A look's colors over its base's own and, on the Shorthair or Orange & white, their built-in look's.
     static func allColors(_ look: Look) -> [LookColorKey: LookColor] {
@@ -565,6 +601,16 @@ enum HeadBall {
         if r > reach { X = X * reach / r; Y = Y * reach / r }
         let r2 = X * X + Y * Y, s = (1 - r2 / 4).squareRoot(), uy = Y * s
         return (side * X * s, (uy < 0 ? up : down) * uy, deep * (1 - r2 / 2))
+    }
+
+    /// The head grid point of a point on (or near) the ball: the inverse of point(u:v:), the same sums as the website's
+    /// headGridPoint (lookfile.js) and LookPaint.hpp.
+    static func grid(of p: Point) -> CGPoint {
+        var ux = p.x / side, uy = p.y / (p.y < 0 ? up : down), uz = p.z / deep
+        let l = (ux * ux + uy * uy + uz * uz).squareRoot()
+        if l > 0 { ux /= l; uy /= l; uz /= l }
+        let k = (2 / max(1e-12, 1 + uz)).squareRoot()
+        return CGPoint(x: 50 + ux * k / span * 50, y: 50 + uy * k / span * 50)
     }
 
     /// A line (grid points) cut to the map's square: the pieces inside, each with whether its ends are the line's own.

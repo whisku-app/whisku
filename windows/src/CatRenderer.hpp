@@ -1236,10 +1236,32 @@ private:
         }
     }
 
+    /// Closed eyes' color: the eye color, unless it would blend into the face around the eye (a color difference, CIE76
+    /// ΔE, under 25: the Orange & white with soft amber or pale gold-green eyes). Then it's the eye color at 40%
+    /// brightness, or lightened on a dark face. Same as the Mac and the website.
+    static Gdiplus::Color closedEyeColor(Gdiplus::Color eye, Gdiplus::Color around) {
+        auto lab = [](Gdiplus::Color c) {
+            auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+            const float r = lin(c.GetR() / 255.0f), gr = lin(c.GetG() / 255.0f), b = lin(c.GetB() / 255.0f);
+            const float x = (0.4124f * r + 0.3576f * gr + 0.1805f * b) / 0.95047f, y = 0.2126f * r + 0.7152f * gr + 0.0722f * b;
+            const float z = (0.0193f * r + 0.1192f * gr + 0.9505f * b) / 1.08883f;
+            auto f = [](float t) { return t > 0.008856f ? std::cbrt(t) : 7.787f * t + 16.0f / 116.0f; };
+            return std::array<float, 3>{ 116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z)) };
+        };
+        const auto p = lab(eye), q = lab(around);
+        const float d = std::sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2]));
+        if (d >= 25) return eye;
+        if (q[0] > 50)   // a light face (its L* over 50, about 18% of white's light): darker lines
+            return Gdiplus::Color(eye.GetA(), (BYTE)std::lround(eye.GetR() * 0.4f), (BYTE)std::lround(eye.GetG() * 0.4f), (BYTE)std::lround(eye.GetB() * 0.4f));
+        return blendColor(eye, Gdiplus::Color(eye.GetA(), 255, 255, 255), 0.6f);   // a dark face: lighter lines
+    }
+
     template <class G> static void drawEye3D(G& g, bool isLeft, float yawRad, float pitchRad, const CatPhysics& physics, EyeColorTheme eyeTheme, CatCoatTheme coat) {
         using namespace Gdiplus;
         float sign = isLeft ? -1.0f : 1.0f;
         Color eyeCol = eyeColor(eyeTheme);
+        // Closed eyes are lines in the eye color (the user, 12-20), dark where that color would blend into the face (12-25).
+        const Color closedCol = drawingLook ? closedEyeColor(eyeCol, drawingLook->aroundEye(isLeft)) : eyeCol;
         Pt proj = projectHead3D(sign * 17.2f, -2.0f, 27.5f, yawRad, pitchRad);
 
         float eyeNormal = yawRad + sign * 0.34f;
@@ -1253,8 +1275,7 @@ private:
         // Mode 0: squeezed shut for a big yawn: > <
         if (physics.isYawning()) {
             float inward = -sign;   // toward the nose
-            Color lineCol = eyeCol;   // closed eyes are lines in the eye color, on every cat (the user, 12-20)
-            Pen p(lineCol, 2.6f);
+            Pen p(closedCol, 2.6f);
             p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); p.SetLineJoin(LineJoinRound);
             PointF pts[3] = { PointF(-inward * 8.5f, -5.0f), PointF(inward * 6.5f, 0.5f), PointF(-inward * 8.5f, 5.5f) };
             g.DrawLines(&p, pts, 3);
@@ -1264,10 +1285,9 @@ private:
 
         // Mode 0b: closed while the paws cover them (a password field); the line peeks out beside the paw.
         if (physics.coverLevel > 0.55f) {
-            Color lineCol = eyeCol;
             GraphicsPath cp;
             addQuadBezier(cp, {-10.5f, 0.5f}, {0.0f, 3.0f}, {10.5f, 0.5f});
-            Pen p(lineCol, 2.6f);
+            Pen p(closedCol, 2.6f);
             p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound);
             g.DrawPath(&p, &cp);
             g.Restore(st);
@@ -1278,7 +1298,7 @@ private:
         if (physics.isHappyClosedEyes()) {
             GraphicsPath hp;
             addQuadBezier(hp, {-11.5f, 1.0f}, {sign * 1.5f, 3.4f}, {11.5f, 1.0f});
-            Pen p(eyeCol, 2.6f);
+            Pen p(closedCol, 2.6f);
             p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound);
             g.DrawPath(&p, &hp);
             g.Restore(st);
@@ -1291,7 +1311,7 @@ private:
             addQuadBezier(sp, {-11.5f, -0.5f}, {0.0f, 0.6f}, {11.5f, -0.5f});
             addQuadBezier(sp, {11.5f, -0.5f}, {0.0f, 4.8f}, {-11.5f, -0.5f});
             sp.CloseFigure();
-            SolidBrush sb(eyeCol);
+            SolidBrush sb(closedCol);
             g.FillPath(&sb, &sp);
             g.Restore(st);
             return;
@@ -1332,7 +1352,10 @@ private:
             g.SetClip(opening, CombineModeIntersect);
         }
 
-        SolidBrush irisBrush(eyeCol);
+        // As the lid closes (asleep) the sliver left turns to the closed eyes' color.
+        const float shutT = std::clamp((closure - 0.75f) / 0.2f, 0.0f, 1.0f), shut = shutT * shutT * (3 - 2 * shutT);
+        auto irisColor = [&](Color c) { return shut > 0 ? blendColor(c, closedCol, shut) : c; };
+        SolidBrush irisBrush(irisColor(eyeCol));
         g.FillRectangle(&irisBrush, -rx - 1.0f, -ry - 1.0f, rx * 2.0f + 2.0f, ry * 2.0f + 2.0f);
 
         // Pupil morphs smoothly from vertical slit -> HUGE round black boba pupil!
@@ -1350,8 +1373,8 @@ private:
         if (eyeTheme == EyeColorTheme::ReferenceHazel && !drawingEyes) {
             for (int i = 0; i <= 24; ++i) {
                 float t = i / 24.0f, mix = t*t*(3-2*t), rim = (1-t)*2.2f;
-                SolidBrush ring(Color(255, (BYTE)std::lround(218-77*mix),
-                    (BYTE)std::lround(178-33*mix), (BYTE)std::lround(87+41*mix)));
+                SolidBrush ring(irisColor(Color(255, (BYTE)std::lround(218-77*mix),
+                    (BYTE)std::lround(178-33*mix), (BYTE)std::lround(87+41*mix))));
                 g.FillEllipse(&ring, px-pupilW*0.5f-rim, py-pupilH*0.5f-rim,
                     pupilW+2*rim, pupilH+2*rim);
             }

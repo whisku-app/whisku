@@ -1380,6 +1380,27 @@ enum CatRenderer {
         if let edge = lookColor(.bodyOutline) { strokeEdge(edge, ear, in: ctx) }   // the head, drawn next, covers its base
     }
 
+    /// Closed eyes' color: the eye color, unless it would blend into the face around the eye (a color difference, CIE76
+    /// ΔE, under 25: the Orange & white with soft amber or pale gold-green eyes). Then it's the eye color at 40%
+    /// brightness, or lightened on a dark face. Same as the Windows app and the website.
+    static func closedEyeColor(_ eye: NSColor, around: NSColor) -> NSColor {
+        guard let e = eye.usingColorSpace(.sRGB), let a = around.usingColorSpace(.sRGB) else { return eye }
+        func lab(_ c: NSColor) -> (CGFloat, CGFloat, CGFloat) {
+            func lin(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            let r = lin(c.redComponent), g = lin(c.greenComponent), b = lin(c.blueComponent)
+            let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+            func f(_ t: CGFloat) -> CGFloat { t > 0.008856 ? pow(t, 1 / 3) : 7.787 * t + 16 / 116 }
+            return (116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z)))
+        }
+        let p = lab(e), q = lab(a)
+        guard ((p.0 - q.0) * (p.0 - q.0) + (p.1 - q.1) * (p.1 - q.1) + (p.2 - q.2) * (p.2 - q.2)).squareRoot() < 25 else { return eye }
+        if q.0 > 50 {   // a light face (its L* over 50, about 18% of white's light): darker lines
+            return NSColor(srgbRed: e.redComponent * 0.4, green: e.greenComponent * 0.4, blue: e.blueComponent * 0.4, alpha: e.alphaComponent)
+        }
+        return e.blended(withFraction: 0.6, of: .white) ?? eye   // a dark face: lighter lines
+    }
+
     private static func drawEye3D(
         in ctx: Canvas,
         isLeft: Bool,
@@ -1391,6 +1412,9 @@ enum CatRenderer {
     ) {
         let sign: CGFloat = isLeft ? -1.0 : 1.0
         let eyeColor = drawingEyes ?? eyeTheme.primaryColor
+        // Closed eyes are lines in the eye color (the user, 12-20), dark where that color would blend into the face (12-25).
+        let around = drawingLook.map { isLeft ? $0.aroundEyes.left : $0.aroundEyes.right }
+        let closedColor = around.map { closedEyeColor(eyeColor, around: $0.nsColor) } ?? eyeColor
 
         // Eye sits on the front surface of the 3D head sphere at (±17.5, -2.0, +28.0)
         let proj = projectHead3D(x: sign * 17.2, y: -2.0, z: 27.5, yawRad: yawRad, pitchRad: pitchRad)
@@ -1407,8 +1431,7 @@ enum CatRenderer {
         // Mode 0: squeezed shut for a big yawn: > <
         if physics.isYawning {
             let inward = -sign   // toward the nose
-            let lineColor = eyeColor   // closed eyes are lines in the eye color, on every cat (the user, 12-20)
-            ctx.setStrokeColor(lineColor.cgColor)
+            ctx.setStrokeColor(closedColor.cgColor)
             ctx.setLineWidth(2.6)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
@@ -1422,8 +1445,7 @@ enum CatRenderer {
 
         // Mode 0b: closed while the paws cover them (a password field); the line peeks out beside the paw.
         if physics.coverLevel > 0.55 {
-            let lineColor = eyeColor
-            ctx.setStrokeColor(lineColor.cgColor)
+            ctx.setStrokeColor(closedColor.cgColor)
             ctx.setLineWidth(2.6)
             ctx.setLineCap(.round)
             ctx.move(to: CGPoint(x: -10.5, y: 0.5))
@@ -1435,7 +1457,7 @@ enum CatRenderer {
 
         // Mode 1: Happy closed glowing lime-green curved line eyes (petting head!)
         if physics.isHappyClosedEyes {
-            ctx.setStrokeColor(eyeColor.cgColor)
+            ctx.setStrokeColor(closedColor.cgColor)
             ctx.setLineWidth(2.6)
             ctx.setLineCap(.round)
             ctx.move(to: CGPoint(x: -11.5, y: 1.0))
@@ -1450,7 +1472,7 @@ enum CatRenderer {
 
         // Mode 2: Blissful half-squint glowing lime slits (petting back/body!)
         if physics.isBlissfulSquint {
-            ctx.setFillColor(eyeColor.cgColor)
+            ctx.setFillColor(closedColor.cgColor)
             let slit = CGMutablePath()
             slit.move(to: CGPoint(x: -11.5, y: -0.5))
             slit.addQuadCurve(to: CGPoint(x: 11.5, y: -0.5), control: CGPoint(x: 0, y: 0.6))
@@ -1504,8 +1526,10 @@ enum CatRenderer {
                                 width: 2 * rx + 4, height: 2 * ry * (1 - closure)))
         }
 
-        // Luminous chartreuse iris
-        ctx.setFillColor(eyeColor.cgColor)
+        // Luminous chartreuse iris; as the lid closes (asleep) the sliver left turns to the closed eyes' color.
+        let shut: CGFloat = { let t = max(0, min(1, (closure - 0.75) / 0.2)); return t * t * (3 - 2 * t) }()
+        func irisColor(_ c: NSColor) -> NSColor { shut > 0 ? (c.blended(withFraction: shut, of: closedColor) ?? c) : c }
+        ctx.setFillColor(irisColor(eyeColor).cgColor)
         ctx.fill(eyeRect)
 
         // Pupil morphs smoothly from vertical almond slit -> HUGE round black boba pupil when hunting!
@@ -1525,8 +1549,8 @@ enum CatRenderer {
             for i in 0...24 {
                 let t = CGFloat(i) / 24
                 let mix = t * t * (3 - 2 * t)
-                ctx.setFillColor(NSColor(calibratedRed: (218 - 77 * mix)/255,
-                    green: (178 - 33 * mix)/255, blue: (87 + 41 * mix)/255, alpha: 1).cgColor)
+                ctx.setFillColor(irisColor(NSColor(calibratedRed: (218 - 77 * mix)/255,
+                    green: (178 - 33 * mix)/255, blue: (87 + 41 * mix)/255, alpha: 1)).cgColor)
                 let rim = (1 - t) * 2.2
                 ctx.fillEllipse(in: pupilRect.insetBy(dx: -rim, dy: -rim))
             }

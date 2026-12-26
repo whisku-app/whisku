@@ -28,6 +28,16 @@ inline Point point(float u, float v) {
     return { side * X * s, (uy < 0 ? up : down) * uy, deep * (1 - r2 / 2) };
 }
 
+/// The head grid point of a point on (or near) the ball: the inverse of point, the same sums as the website's
+/// headGridPoint (lookfile.js) and the Mac's HeadBall.grid.
+inline Gdiplus::PointF grid(Point p) {
+    float ux = p.x / side, uy = p.y / (p.y < 0 ? up : down), uz = p.z / deep;
+    const float l = std::sqrt(ux * ux + uy * uy + uz * uz);
+    if (l > 0) { ux /= l; uy /= l; uz /= l; }
+    const float k = std::sqrt(2 / std::max(1e-12f, 1 + uz));
+    return Gdiplus::PointF(50 + ux * k / span * 50, 50 + uy * k / span * 50);
+}
+
 /// The face map's rim in grid units (`reach` from the middle): the ball takes a point past it as on it.
 constexpr float rim = 50 * reach / span;
 
@@ -578,6 +588,13 @@ public:
         auto it = colors_.find(k);
         if (it == colors_.end()) return std::nullopt;
         return it->second;
+    }
+
+    /// The color drawn around each eye at rest (the head paint there, over the face's own color), for closed eyes that
+    /// would blend into it (CatRenderer::closedEyeColor). Worked out once, the first time it's asked for.
+    Gdiplus::Color aroundEye(bool isLeft) const {
+        if (!aroundEyes_) aroundEyes_ = std::make_pair(colorAtEye(true), colorAtEye(false));
+        return isLeft ? aroundEyes_->first : aroundEyes_->second;
     }
 
     /// Belly, back and ears (and the head's grid): a grid point in the part's rest cat units (see Sources/LookPaint.swift).
@@ -1279,12 +1296,47 @@ private:
 
     /// The cat's own colors: on a Shorthair or Orange & white base, the built-in look's colors and paint come first
     /// (their pattern is paint), and the cat is drawn as the black cat's shape in those colors (as on the Mac).
+    mutable std::optional<std::pair<Gdiplus::Color, Gdiplus::Color>> aroundEyes_;
+
+    /// The color at an eye's middle (CatRenderer::drawEye3D's): the head pieces drawn there in order (a see-through one
+    /// mixed over what's under it), over the face's own color (the Siamese's dark mask, else the fur). Same as the Mac.
+    Gdiplus::Color colorAtEye(bool isLeft) const {
+        const Gdiplus::PointF g = HeadBall::grid({ (isLeft ? -1.0f : 1.0f) * 17.2f, -2.0f, 27.5f });
+        Gdiplus::Color c = coat == CatCoatTheme::Siamese ? Gdiplus::Color(255, 45, 33, 27)   // CatRenderer's siamesePoint
+                         : color(ColorKey::Fur).value_or(Gdiplus::Color(255, 22, 22, 24));    // CatRenderer's catBlack
+        const float unit = restSize(Part::Head).u / 100.0f;   // grid units to cat units
+        auto it = pieces_.find(Part::Head);
+        if (it == pieces_.end()) return c;
+        for (const auto& piece : it->second) {
+            bool covers = false;
+            if (!piece.stroke) {
+                for (const auto& ring : piece.rings) covers = covers != HeadBall::inside(ring, g.X, g.Y);   // even-odd
+            } else if (!piece.rings.empty()) {
+                const auto& line = piece.rings[0];
+                const float reach = piece.width / 2 / unit;
+                for (size_t i = 1; i < line.size() && !covers; ++i) {
+                    const auto a = line[i - 1], b = line[i];
+                    const float dx = b.X - a.X, dy = b.Y - a.Y, len2 = dx * dx + dy * dy;
+                    const float t = len2 == 0 ? 0 : std::clamp(((g.X - a.X) * dx + (g.Y - a.Y) * dy) / len2, 0.0f, 1.0f);
+                    covers = std::hypot(a.X + t * dx - g.X, a.Y + t * dy - g.Y) <= reach;
+                }
+            }
+            if (covers) {
+                const float k = piece.color.GetA() / 255.0f;
+                auto mix = [&](BYTE x, BYTE y) { return (BYTE)std::lround(x * k + y * (1 - k)); };
+                c = Gdiplus::Color(255, mix(piece.color.GetR(), c.GetR()), mix(piece.color.GetG(), c.GetG()), mix(piece.color.GetB(), c.GetB()));
+            }
+        }
+        return c;
+    }
+
     void setColors(const Look& look, CatCoatTheme base) {
         const Look* builtinBase = look.base == Base::Black ? nullptr : builtinLook(look.base);
         baseCoat = base;
         coat = builtinBase || base == CatCoatTheme::Shorthair || base == CatCoatTheme::OrangeWhite ? CatCoatTheme::ClassicBlack : base;
         colors_.clear();
         for (const auto& [key, c] : colorsOf(look)) colors_[key] = Gdiplus::Color(c.a, c.r, c.g, c.b);
+        aroundEyes_.reset();   // the fur may have changed (recolored copies keep the pieces)
     }
 
     static std::unique_ptr<Gdiplus::GraphicsPath> makePath(const Piece& piece, const std::vector<std::vector<Gdiplus::PointF>>& rings) {

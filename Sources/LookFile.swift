@@ -25,6 +25,13 @@ struct LookColor: Hashable {
         String(format: "#%02X%02X%02X", r, g, b) + (a == 255 ? "" : String(format: "%02X", a))
     }
 
+    /// This color laid over `under` (its alpha mixes it in), opaque.
+    func over(_ under: LookColor) -> LookColor {
+        let k = Double(a) / 255
+        func mix(_ x: UInt8, _ y: UInt8) -> UInt8 { UInt8((Double(x) * k + Double(y) * (1 - k)).rounded()) }
+        return LookColor(r: mix(r, under.r), g: mix(g, under.g), b: mix(b, under.b), a: 255)
+    }
+
     /// "#RRGGBB" or "#RRGGBBAA" (hex, either case).
     static func parse(_ text: String) -> LookColor? {
         let bytes = Array(text.utf8)
