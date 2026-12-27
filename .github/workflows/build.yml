@@ -177,7 +177,7 @@ jobs:
 
       - name: Check the drawing of the app that ships (stripped; every pose, GPU against Core Graphics)
         run: |
-          out="$(./Whisku.app/Contents/MacOS/Whisku --gpu-check none shared/looks/shorthair.whiskulook tests/looks/ok-everything.whiskulook)"
+          out="$(./Whisku.app/Contents/MacOS/Whisku --gpu-check none shared/looks/shorthair.whiskulook tests/looks/ok-everything.whiskulook)" || { echo "$out"; exit 1; }
           echo "$out"
           # Without Metal it prints SKIP and exits 0: fail then, so this check can't pass without drawing anything.
           grep -q "^PASS" <<<"$out"
