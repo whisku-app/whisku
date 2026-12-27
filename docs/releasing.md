@@ -44,8 +44,16 @@ A release is "newer" when its tag has larger numbers: `v1.0.1` > `v1.0.0`. KuroC
 
 The Mac program in the zip has its function names stripped (`build.sh`), so a crash log from it shows only
 addresses. `scripts/release.sh` keeps the program with the names in `dist/symbols/<version>/` on this Mac
-(with `uuids.txt`, which matches the UUIDs a crash log lists). To read a crash log line, for example:
-`atos -arch arm64 -o dist/symbols/<version>/Whisku -l <load address> <address>`.
+(with `uuids.txt`, which matches the UUIDs a crash log lists). To read a crash log line, use `lldb`, which reads
+the file itself:
+
+```bash
+lldb --batch -o "target create --arch arm64 dist/symbols/<version>/Whisku" -o "image lookup -a <file address>"
+```
+
+The file address is the crash address − the load address + 0x100000000. `atos` may show only addresses: macOS
+seems to remember a program's names by its UUID, from the first copy it read, and on this Mac that may be the
+stripped app.
 
 The signing certificate (created by `scripts/create-macos-signing-cert.sh`, backup in
 `~/Whisku-signing`) must never be uploaded. That's why the Mac build is made locally: an update
@@ -68,7 +76,9 @@ The list is in `scripts/dev-copy.sh`. Each copy is a separate app to macOS:
   commit it was built from in Settings › About.
 
 Test copies are stripped like the release, so a profiler (`sample`, Instruments) shows no function names in them.
-To profile, build the copy with the names left in: `WHISKU_NO_STRIP=1 scripts/dev.sh <copy>`.
+To profile, build the copy with the names left in: `WHISKU_NO_STRIP=1 scripts/dev.sh <copy>`. If a stripped build
+of the same code was profiled first, the names may still be missing, for the same reason as with `atos` above;
+profile the no-strip build first, or after changing the code.
 
 Run `scripts/dev.sh <copy>` again after each change. `scripts/dev.sh --stop <copy>` quits it, and
 `scripts/dev.sh --remove <copy>` moves it to the Trash and deletes its settings. A plain `./build.sh` (and
