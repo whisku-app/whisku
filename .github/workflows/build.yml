@@ -175,6 +175,9 @@ jobs:
           ./Whisku.app/Contents/MacOS/Whisku --look-selftest tests/looks
           ./Whisku.app/Contents/MacOS/Whisku --look-library-selftest tests/looks
 
+      - name: Check the drawing of the app that ships (stripped; every pose, GPU against Core Graphics)
+        run: ./Whisku.app/Contents/MacOS/Whisku --gpu-check none shared/looks/shorthair.whiskulook tests/looks/ok-everything.whiskulook
+
       - name: Upload macOS universal app artifact
         uses: actions/upload-artifact@v4
         with:

@@ -152,6 +152,7 @@ SWIFT_SOURCES=(
 COMMON_FLAGS=(
     -swift-version 5
     -O
+    -Xlinker -dead_strip    # leave out code nothing calls, as Xcode's release builds do
     -framework AppKit
     -framework SwiftUI
     -framework CoreGraphics
@@ -177,6 +178,14 @@ swiftc "${COMMON_FLAGS[@]}" -target x86_64-apple-macos13.0 "${SWIFT_SOURCES[@]}"
 echo "==> Creating Universal binary (arm64 + x86_64)..."
 lipo -create "$TMP_BIN_DIR/${APP_NAME}_arm64" "$TMP_BIN_DIR/${APP_NAME}_x86_64" -output "$MACOS_DIR/$APP_NAME"
 lipo -info "$MACOS_DIR/$APP_NAME"
+
+# Take out the function names, as Xcode's release builds do: they are about a third of the program, and only
+# crash logs need them. Every build is stripped, test copies too, so the checks test what ships.
+# WHISKU_KEEP_SYMBOLS=<file> keeps a copy with the names first (scripts/release.sh, for reading crash logs).
+if [ -n "${WHISKU_KEEP_SYMBOLS:-}" ]; then
+    cp "$MACOS_DIR/$APP_NAME" "$WHISKU_KEEP_SYMBOLS"
+fi
+strip "$MACOS_DIR/$APP_NAME"
 
 # Keep a consistent signing identity across builds so macOS keeps the Input Monitoring grant.
 # (Ported from upstream v1.3.4.) Order of preference:

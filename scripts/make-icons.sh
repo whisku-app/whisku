@@ -13,6 +13,7 @@ swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" "${SOURCES[@]}"
 # Run it under its own name in a work folder, so it leaves no settings behind in the real app's domain.
 "$WORK/make-icons" "$WORK"
 iconutil -c icns "$WORK/AppIcon.iconset" -o "$ROOT/Resources/AppIcon.icns"
+python3 -I "$ROOT/scripts/icon/pack-icns.py" "$ROOT/Resources/AppIcon.icns"   # same pixels, a smaller download
 cp "$WORK/app.ico" "$ROOT/windows/app.ico"
 defaults delete make-icons 2>/dev/null || true
 rm -f "$HOME/Library/Preferences/make-icons.plist"

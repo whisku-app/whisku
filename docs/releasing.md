@@ -42,6 +42,11 @@ A release is "newer" when its tag has larger numbers: `v1.0.1` > `v1.0.0`. KuroC
    app downloads the update instead of offering to switch to that copy. Try `scripts/release.sh --dry-run`
    first: it runs every check and the Mac build without tagging or publishing.
 
+The Mac program in the zip has its function names stripped (`build.sh`), so a crash log from it shows only
+addresses. `scripts/release.sh` keeps the program with the names in `dist/symbols/<version>/` on this Mac
+(with `uuids.txt`, which matches the UUIDs a crash log lists). To read a crash log line, for example:
+`atos -arch arm64 -o dist/symbols/<version>/Whisku -l <load address> <address>`.
+
 The signing certificate (created by `scripts/create-macos-signing-cert.sh`, backup in
 `~/Whisku-signing`) must never be uploaded. That's why the Mac build is made locally: an update
 signed any other way would make macOS forget the Input Monitoring permission, and the app refuses to
