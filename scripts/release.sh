@@ -10,12 +10,12 @@
 #   1. builds Whisku.app here, signed with "Whisku Code Signing" (the certificate never leaves
 #      this Mac; it is what lets updates keep macOS's Input Monitoring permission),
 #   2. asks the installed Whisku (or Whiskerkey, its old name) whether it would accept this build as an update,
-#   3. tags and pushes v<version>; .github/workflows/release.yml then builds and tests the Windows .exe,
+#   3. tags and pushes v<version>, and keeps the Mac program with its function names in dist/symbols/<version>/
+#      for reading crash logs (the one in the zip has them stripped); .github/workflows/release.yml then builds
+#      and tests the Windows .exe,
 #   4. downloads that .exe and publishes the release with both files (only this script creates releases),
 #   5. moves the Whisku.app it built to the Trash: a newer copy left here would make the installed
-#      app offer "switch to the copy you already downloaded" instead of downloading the update,
-#   6. keeps the Mac program with its function names in dist/symbols/<version>/, for reading crash logs
-#      (the one in the zip has them stripped).
+#      app offer "switch to the copy you already downloaded" instead of downloading the update.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -47,7 +47,7 @@ trap 'rm -rf "$KEEP_DIR"' EXIT
 uuids() { dwarfdump --uuid "$1" | awk '{print $2, $3}'; }
 
 echo "==> Building $TAG for macOS"
-WHISKU_KEEP_SYMBOLS="$KEEP_DIR/Whisku" ./build.sh
+WHISKU_NO_STRIP= WHISKU_KEEP_SYMBOLS="$KEEP_DIR/Whisku" ./build.sh
 uuids "$KEEP_DIR/Whisku" > "$KEEP_DIR/uuids.txt"
 [ "$(cat "$KEEP_DIR/uuids.txt")" = "$(uuids "$APP/Contents/MacOS/Whisku")" ] || die "the kept program's UUIDs differ from the app's"
 # Read codesign's output first, then search it: piping into `grep -q` makes codesign die of a broken
@@ -86,6 +86,7 @@ fi
 echo "==> Tagging $TAG"
 git tag -a "$TAG" -m "Whisku $TAG"
 git push -q origin "$TAG"
+mkdir -p dist/symbols && mv "$KEEP_DIR" "$SYMBOLS_DIR" && echo "==> Kept the program with its function names in $SYMBOLS_DIR"
 
 echo "==> Waiting for the Windows build"
 SHA="$(git rev-parse HEAD)"
@@ -114,5 +115,4 @@ ASSETS="$(gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name')"
 grep -qx "$(basename "$MAC_ZIP")" <<<"$ASSETS" || die "the release has no macOS zip"
 grep -qx "$WIN_ASSET" <<<"$ASSETS" || die "the release has no Windows exe"
 echo "==> Published $TAG: https://github.com/$REPO/releases/tag/$TAG"
-mkdir -p dist/symbols && mv "$KEEP_DIR" "$SYMBOLS_DIR" && echo "==> Kept the program with its function names in $SYMBOLS_DIR"
 mv "$APP" "$HOME/.Trash/Whisku-$VERSION-build-$(date +%H%M%S).app" && echo "==> Moved the local $APP build to the Trash"

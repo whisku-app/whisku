@@ -67,6 +67,9 @@ The list is in `scripts/dev-copy.sh`. Each copy is a separate app to macOS:
 - its label (DEV, ARCH, TEST or PROMO) next to its menu bar cat, a 🧪 line in its menu, and the branch and
   commit it was built from in Settings › About.
 
+Test copies are stripped like the release, so a profiler (`sample`, Instruments) shows no function names in them.
+To profile, build the copy with the names left in: `WHISKU_NO_STRIP=1 scripts/dev.sh <copy>`.
+
 Run `scripts/dev.sh <copy>` again after each change. `scripts/dev.sh --stop <copy>` quits it, and
 `scripts/dev.sh --remove <copy>` moves it to the Trash and deletes its settings. A plain `./build.sh` (and
 `scripts/release.sh`) still builds the real Whisku.app (`app.whisku`).

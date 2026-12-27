@@ -182,10 +182,13 @@ lipo -info "$MACOS_DIR/$APP_NAME"
 # Take out the function names, as Xcode's release builds do: they are about a third of the program, and only
 # crash logs need them. Every build is stripped, test copies too, so the checks test what ships.
 # WHISKU_KEEP_SYMBOLS=<file> keeps a copy with the names first (scripts/release.sh, for reading crash logs).
+# WHISKU_NO_STRIP=1 leaves the names in, for profiling a test copy: `WHISKU_NO_STRIP=1 scripts/dev.sh arch`.
 if [ -n "${WHISKU_KEEP_SYMBOLS:-}" ]; then
     cp "$MACOS_DIR/$APP_NAME" "$WHISKU_KEEP_SYMBOLS"
 fi
-strip "$MACOS_DIR/$APP_NAME"
+if [ "${WHISKU_NO_STRIP:-}" != 1 ]; then
+    strip "$MACOS_DIR/$APP_NAME"
+fi
 
 # Keep a consistent signing identity across builds so macOS keeps the Input Monitoring grant.
 # (Ported from upstream v1.3.4.) Order of preference:
