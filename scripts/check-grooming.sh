@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Plays whole grooming sessions through the cat's real motion, frame by frame (tests/grooming/main.swift): nothing jumps,
-# the paw waits for the tongue, every session ends at rest, and any input stops it. No app is launched.
+# the paw waits for the tongue, every session ends at rest, and any input stops it. It also counts the yawns
+# in many idle pauses. No app is launched.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHECK_DIR="$(mktemp -d)"

@@ -2861,6 +2861,7 @@ FramePace tickAndRender(AppState& app, bool woken = false) {
         app.breaks.step(cursor, t);
         app.physics.wantsAttention = app.claude.needsAttention() || app.breaks.isWaving(t);
         app.physics.bubblesShowing = !app.claude.alerts.empty() || app.breaks.isShowingBubble();
+        app.physics.workedHours = app.breaks.logic.workedSeconds(t) / 3600.0;
     }
     // A password field has focus: the cat hides every key and covers its eyes.
     app.physics.passwordFocused = g_passwordWatcher.isPassword.load();
@@ -5619,6 +5620,49 @@ int runGroomingSelfTest() {
         if (sawGrooming >= 0) ++groomed[sawGrooming];
         two += sawYarn + sawMosquito + (sawGrooming >= 0) > 1;
     }
+    // A two-minute pause after a mouse move: when the cat yawned in it (0 = it didn't).
+    auto yawnInPause = [](Cat& cat) {
+        const CatPhysics& p = cat.physics;
+        const double end = cat.now + 120.0;
+        cat.moveMouse();
+        double at = 0.0;
+        while (cat.now < end) {
+            if (!p.grooming.active && !p.yarn.active && !p.mosquito.active) cat.now += 0.5;   // nothing to watch: be quick
+            cat.step();
+            if (p.isYawning() && at == 0.0) at = cat.now;
+        }
+        return at;
+    };
+    // The longer you've worked, the likelier a yawn in a pause (each of these comes long after the last yawn).
+    std::string yawns;
+    const double expectedYawns[][2] = { { 0.0, 0.1 }, { 1.0, 0.3 }, { 2.0, 0.5 }, { 5.0, 0.5 } };   // hours, share of pauses
+    for (const auto& [hours, expected] : expectedYawns) {
+        Cat cat(25.0);
+        cat.physics.workedHours = hours;
+        int count = 0;
+        for (int i = 0; i < 400; ++i) {
+            count += yawnInPause(cat) > 0.0;
+            cat.now += CatPhysics::YawnRest;
+        }
+        const std::string percent = std::to_string(count / 4) + "% after " + std::to_string((int)hours) + " h";
+        check(std::fabs(count / 400.0 - expected) < 0.11, "a yawn in " + percent + " of work");
+        yawns += (yawns.empty() ? "" : ", ") + percent;
+    }
+    // Eight hours with a pause every three minutes, tired all along: never two yawns within the rest.
+    Cat tired(25.0);
+    tired.physics.workedHours = 5.0;
+    int tiredYawns = 0;
+    double lastYawn = 0.0, closest = 1e9;
+    for (int i = 0; i < 160; ++i) {
+        if (const double at = yawnInPause(tired); at > 0.0) {
+            if (tiredYawns++ > 0) closest = std::min(closest, at - lastYawn);
+            lastYawn = at;
+        }
+        tired.now += 60.0;
+    }
+    check(closest >= CatPhysics::YawnRest - 1.0, "two yawns " + std::to_string(closest) + " s apart");
+    check(tiredYawns >= 10, "only " + std::to_string(tiredYawns) + " yawns in eight tired hours");
+
     std::string shares;
     int allGrooming = 0;
     for (int m = 0; m < groom::MoveCount; ++m) {
@@ -5637,6 +5681,8 @@ int runGroomingSelfTest() {
         + std::to_string(mostEyes) + ", head " + std::to_string(mostHead) + " points, paw " + std::to_string(mostPaw) + " points\n";
     log += std::to_string(pauses) + " idle pauses: yarn " + std::to_string(yarn) + ", mosquito " + std::to_string(mosquito)
         + ", grooming " + std::to_string(allGrooming) + " (" + shares + "), two at once " + std::to_string(two) + "\n";
+    log += "a yawn in " + yawns + " of work; " + std::to_string(tiredYawns) + " in eight tired hours with 160 pauses, at least "
+        + std::to_string((int)(closest / 60.0)) + " minutes apart\n";
     bench::writeLog(L"whisku-grooming-selftest.txt", log);
     return failures.empty() ? 0 : 1;
 }

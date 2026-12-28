@@ -264,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         breaks.step()
         overlayWindow.catView.physics.wantsAttention = claude.needsAttention || breaks.isWaving
         overlayWindow.catView.physics.bubblesShowing = !claude.alerts.isEmpty || breaks.isShowingBubble
+        overlayWindow.catView.physics.workedHours = breaks.workedHours
         // A password field turns on Secure Input: the cat hides every key and covers its eyes.
         if now - lastSecureInputCheck > 0.25 {
             lastSecureInputCheck = now

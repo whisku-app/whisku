@@ -243,16 +243,18 @@ public:
 
     // Idle life (same as macOS). While you're away, each pause gets one roll 15–28 s in: a ball of yarn (10%), a
     // mosquito (5%) or one of the five ways it grooms itself (15% together, 3% each), never two of them. 5–15 s before
-    // the cat dozes off it may yawn (10%). It dozes off 60 s after your last input (or the game of yarn). After 30–40
-    // minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a minute (the same rolls again)
-    // and dozes off again. Any key, mouse move or petting ends all of it at once.
+    // the cat dozes off it may yawn: the longer you've worked since your last break, the more likely (yawnChance). It
+    // dozes off 60 s after your last input (or the game of yarn). After 30–40 minutes asleep it wakes up: a stretch and a
+    // big yawn, then it looks around for a minute (the same rolls again) and dozes off again. Any key, mouse move or
+    // petting ends all of it at once.
     static constexpr double NapWakeMin = 1800.0, NapWakeMax = 2400.0;
     static constexpr double WakeUpDuration = 3.5;       // stretch, then yawn, then eyes open
     static constexpr double LookAroundDuration = 60.0;
-    static constexpr float YarnChanceWhenIdle = 0.1f, MosquitoChanceWhenIdle = 0.05f, GroomChanceWhenIdle = 0.15f,
-                           YawnChanceBeforeDoze = 0.1f;
+    static constexpr float YarnChanceWhenIdle = 0.1f, MosquitoChanceWhenIdle = 0.05f, GroomChanceWhenIdle = 0.15f;
     static constexpr float YawnBeforeDozeMin = 5.0f, YawnBeforeDozeMax = 15.0f;   // how long before dozing off
     static constexpr float IdleYawnDuration = 1.9f;
+    /// After a yawn, none for this long: a tired cat doesn't yawn in every pause.
+    static constexpr double YawnRest = 20.0 * 60.0;
     /// The cat dozes off this long after your last input (or the last game of yarn).
     static constexpr double DozeDelay = 60.0;
     static constexpr float YarnRadius = 10.5f, YarnY = 230.0f, YarnOffstageX = 378.0f, YarnPlayDuration = 7.7f;
@@ -272,6 +274,10 @@ public:
     bool isPlayingYarn() const { return yarn.active && !yarn.escaping; }
     /// Set by the app: a Claude Code or break bubble is on screen (no yarn then).
     bool bubblesShowing = false;
+    /// Set by the app: how long you've worked since your last break (the break reminder's clock).
+    double workedHours = 0.0;
+    /// 10% when you've just started, 20% more for each hour of work, 50% at most.
+    float yawnChance() const { return (float)std::min(0.5, 0.1 + 0.2 * workedHours); }
 
     /// The grooming session going on (groom::Plan), and how far into it the cat is.
     struct Grooming {
@@ -813,7 +819,10 @@ public:
         // A yawn of its own a little before dozing off (if this stretch rolled one, and nothing else is going on).
         if (yawnLead_ >= 0.0f && activeKeys.empty() && lastAny > 0.0 && now >= dozeFrom - yawnLead_) {
             yawnLead_ = -1.0f;
-            if (!idleMomentBlocked()) idleYawnStart_ = now;
+            if (!idleMomentBlocked() && now >= yawnAgainAt_) {
+                idleYawnStart_ = now;
+                yawnAgainAt_ = now + YawnRest;
+            }
         }
         if ((activeKeys.empty() && lastAny > 0.0 && now > dozeFrom) || demoSleep) {
             float targetSleep = demoSleep ? 1.0f : std::min(1.0f, (float)((now - dozeFrom) / 35.0));
@@ -1246,6 +1255,7 @@ private:
     float yawnLead_ = -1.0f;        // yawn this long before dozing off (-1 = not this time)
     bool keysHeld_ = false;         // a key is down (held keys aren't a pause)
     double idleYawnStart_ = -100.0;
+    double yawnAgainAt_ = 0.0;      // no yawn of its own before this
     double yarnEnd_ = 0.0;
     double groomAt_ = 0.0;          // when the cat grooms itself this stretch (0 = not this time)
     int groomDemo_ = 0;             // the next one the demo shows
@@ -1303,6 +1313,7 @@ private:
 
     void startWakeUp(double now, double lookAround) {
         wakeStart_ = now;
+        yawnAgainAt_ = now + YawnRest;
         awakeUntil_ = now + WakeUpDuration + lookAround;
         napSince_ = 0.0;
         nextLookChange_ = now + WakeUpDuration;
@@ -1318,7 +1329,7 @@ private:
         yarnAt_ = roll < yarnEnds ? time : 0.0;
         mosquitoAt_ = roll >= yarnEnds && roll < mosquitoEnds ? time : 0.0;
         groomAt_ = roll >= mosquitoEnds && roll < mosquitoEnds + GroomChanceWhenIdle ? time : 0.0;
-        yawnLead_ = randRange(0.0f, 1.0f) < YawnChanceBeforeDoze ? randRange(YawnBeforeDozeMin, YawnBeforeDozeMax) : -1.0f;
+        yawnLead_ = randRange(0.0f, 1.0f) < yawnChance() ? randRange(YawnBeforeDozeMin, YawnBeforeDozeMax) : -1.0f;
     }
 
     /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off, grooming stops and the nap clock

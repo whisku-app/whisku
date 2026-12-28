@@ -227,6 +227,9 @@ final class BreakReminderCenter {
         return logic.isWaving(now: now)
     }
 
+    /// Hours of work since the last break; counted even while the reminder is off.
+    var workedHours: Double { logic.workedSeconds(now: Self.clock()) / 3600 }
+
     /// While the reminder (or its "enjoy your break") is up, it takes the space above the cat.
     var isShowingBubble: Bool { currentBubble != nil || ackShownAt != nil }
 

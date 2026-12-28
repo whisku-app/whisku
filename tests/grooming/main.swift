@@ -1,7 +1,7 @@
 import AppKit
 
 // Grooming sessions played through CatPhysics.step, as the app does. The GPU check compares still poses; this one checks
-// what happens between them.
+// what happens between them. Then many idle pauses, to count the yawns.
 
 let window = CGRect(x: 600, y: 300, width: 360, height: 320)
 var failures: [String] = []
@@ -30,6 +30,7 @@ final class Cat {
 
     func run(_ seconds: Double) { for _ in 0..<Int((seconds / dt).rounded()) { step() } }
     func moveMouse() { lastMove = now + dt }
+    func skip(_ seconds: Double) { now += seconds }
     func releaseKey() { keys = [] }
     func pressKey() { lastKey = now + dt; keys = [PhysicalKey.allCases[0]] }
 }
@@ -216,6 +217,47 @@ for i in 0..<rounds {
 }
 let demoCat = Cat()
 for move in GroomingPlan.Move.allCases { demo("demo of \(move)", demoCat) }
+
+/// A two-minute pause after a mouse move. Returns when the cat yawned in it, if it did.
+func yawnInPause(_ cat: Cat) -> Double? {
+    let p = cat.physics, end = cat.now + 120
+    cat.moveMouse()
+    var yawnedAt: Double?
+    while cat.now < end {
+        if p.grooming == nil && p.yarn == nil && p.mosquito == nil { cat.skip(0.5) }   // nothing to watch: be quick
+        cat.step()
+        if p.isYawning && yawnedAt == nil { yawnedAt = cat.now }
+    }
+    return yawnedAt
+}
+
+/// The longer you've worked, the likelier a yawn in a pause (each of these comes long after the last yawn).
+var yawns: [String] = []
+for (hours, expected) in [(0.0, 0.1), (1, 0.3), (2, 0.5), (5, 0.5)] {
+    let cat = Cat(framesPerSecond: 25), pauses = 400
+    cat.physics.workedHours = hours
+    var count = 0
+    for _ in 0..<pauses {
+        if yawnInPause(cat) != nil { count += 1 }
+        cat.skip(CatPhysics.yawnRest)
+    }
+    let share = Double(count) / Double(pauses)
+    check(abs(share - expected) < 0.11, "a yawn in \(share) of the pauses after \(hours) h of work, not \(expected)")
+    yawns.append(String(format: "%.0f%% after %.0f h", share * 100, hours))
+}
+
+/// Eight hours with a pause every three minutes, tired all along: never two yawns within the rest.
+let tiredCat = Cat(framesPerSecond: 25)
+tiredCat.physics.workedHours = 5
+var yawnTimes: [Double] = []
+for _ in 0..<160 {
+    if let at = yawnInPause(tiredCat) { yawnTimes.append(at) }
+    tiredCat.skip(60)
+}
+let closest = zip(yawnTimes, yawnTimes.dropFirst()).map { $1 - $0 }.min() ?? 0
+check(closest >= CatPhysics.yawnRest - 1, "two yawns \(closest) s apart")
+check(yawnTimes.count >= 10, "only \(yawnTimes.count) yawns in eight tired hours")
+
 let planned: [GroomingPlan.Move: Set<Int>] = [.lickLeftPaw: [3, 4, 5], .lickRightPaw: [3, 4, 5], .washLeft: [2, 3],
                                               .washRight: [2, 3], .lickChest: [2, 3, 4, 5]]
 check(counts == planned, "the sessions don't vary as planned: \(counts)")
@@ -227,3 +269,4 @@ guard failures.isEmpty else {
     exit(1)
 }
 print("PASS: \(rounds * 5) grooming sessions (five kinds), each also stopped by a mouse move, by a key press and by the next one. Biggest change between two frames: \(steps)")
+print("PASS: a yawn in \(yawns.joined(separator: ", ")) of work; \(yawnTimes.count) in eight tired hours with 160 pauses, at least \(Int(closest / 60)) minutes apart")

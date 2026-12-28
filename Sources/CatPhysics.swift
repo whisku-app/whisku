@@ -537,17 +537,19 @@ final class CatPhysics {
 
     // While you're away, each pause gets one roll 15–28 s in: a ball of yarn (10%), a mosquito (5%) or one of the
     // five ways it grooms itself (15% together, 3% each), never two of them.
-    // 5–15 s before the cat dozes off it may yawn (10%). It dozes off 60 s after your last input (or the game of
-    // yarn). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a minute
-    // (the same rolls again) and dozes off again. Any key, mouse move or petting ends all of it at once.
+    // 5–15 s before the cat dozes off it may yawn: the longer you've worked since your last break, the more likely
+    // (yawnChance). It dozes off 60 s after your last input (or the game of yarn). After 30–40 minutes asleep it wakes
+    // up: a stretch and a big yawn, then it looks around for a minute (the same rolls again) and dozes off again. Any
+    // key, mouse move or petting ends all of it at once.
     static let napWakeAfter: ClosedRange<Double> = 1800...2400
     static let wakeUpDuration: Double = 3.5        // stretch, then yawn, then eyes open
     static let lookAroundDuration: Double = 60
     static let yarnChanceWhenIdle = 0.1
     static let mosquitoChanceWhenIdle = 0.05
     static let groomChanceWhenIdle = 0.15
-    static let yawnChanceBeforeDoze = 0.1
     static let yawnBeforeDoze: ClosedRange<Double> = 5...15   // how long before dozing off
+    /// After a yawn, none for this long: a tired cat doesn't yawn in every pause.
+    static let yawnRest: CFTimeInterval = 20 * 60
     static let idleYawnDuration: CGFloat = 1.9
     /// The cat dozes off this long after your last input (or the last game of yarn).
     static let dozeDelay: CFTimeInterval = 60
@@ -589,6 +591,10 @@ final class CatPhysics {
     private(set) var playLevel: CGFloat = 0
     /// Set by the app: a Claude Code or break bubble is on screen (no yarn then).
     var bubblesShowing = false
+    /// Set by the app: how long you've worked since your last break (the break reminder's clock).
+    var workedHours = 0.0
+    /// 10% when you've just started, 20% more for each hour of work, 50% at most.
+    private var yawnChance: Double { min(0.5, 0.1 + 0.2 * workedHours) }
 
     private var idleSince: CFTimeInterval = -1     // the last activity time of this idle stretch
     private var napSince: CFTimeInterval = 0       // fully asleep since (0 = not asleep)
@@ -602,6 +608,7 @@ final class CatPhysics {
     private var yawnLead: Double?                  // yawn this long before dozing off (nil = not this time)
     private var keysHeld = false                   // a key is down (held keys aren't a pause)
     private var idleYawnStart: CFTimeInterval = -100
+    private var yawnAgainAt: CFTimeInterval = 0    // no yawn of its own before this
     private var idleDemoUntil: CFTimeInterval = 0  // a Settings demo: moving the mouse doesn't end it
     private var demoNapUntil: CFTimeInterval = 0
     private var lookAroundTarget = CGPoint.zero
@@ -632,6 +639,7 @@ final class CatPhysics {
 
     private func startWakeUp(now: CFTimeInterval, lookAround: Double) {
         wakeStart = now
+        yawnAgainAt = now + Self.yawnRest
         awakeUntil = now + Self.wakeUpDuration + lookAround
         napSince = 0
         nextLookChange = now + Self.wakeUpDuration
@@ -647,7 +655,7 @@ final class CatPhysics {
         yarnAt = roll < yarnEnds ? time : 0
         mosquitoAt = roll >= yarnEnds && roll < mosquitoEnds ? time : 0
         groomAt = roll >= mosquitoEnds && roll < mosquitoEnds + Self.groomChanceWhenIdle ? time : 0
-        yawnLead = Double.random(in: 0..<1) < Self.yawnChanceBeforeDoze ? Double.random(in: Self.yawnBeforeDoze) : nil
+        yawnLead = Double.random(in: 0..<1) < yawnChance ? Double.random(in: Self.yawnBeforeDoze) : nil
     }
 
     /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off, grooming stops and the nap clock
@@ -1582,7 +1590,10 @@ final class CatPhysics {
         // A yawn of its own a little before dozing off (if this stretch rolled one, and nothing else is going on).
         if let lead = yawnLead, activeKeys.isEmpty, lastAnyActivity > 0, now >= dozeFrom - lead {
             yawnLead = nil
-            if !idleMomentBlocked { idleYawnStart = now }
+            if !idleMomentBlocked && now >= yawnAgainAt {
+                idleYawnStart = now
+                yawnAgainAt = now + Self.yawnRest
+            }
         }
         if (activeKeys.isEmpty && lastAnyActivity > 0 && now > dozeFrom) || demoSleep {
             let targetSleep = demoSleep ? 1.0 : min(1.0, CGFloat((now - dozeFrom) / 35.0))
