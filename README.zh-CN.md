@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/whisku-icon.png" width="128" alt="Whisku 图标：天蓝色背景里的小黑猫"/>
+  <img src="assets/whisku-icon.png" width="128" alt="Whisku 图标：天蓝色背景里的花花，白底带橘色和棕色花斑的小猫"/>
 </p>
 
 <h1 align="center">Whisku</h1>
