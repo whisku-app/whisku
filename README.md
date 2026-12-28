@@ -33,7 +33,7 @@
 - **AI agent alerts.** A bubble over the cat when a [Claude Code](https://claude.com/claude-code) or [Codex](https://openai.com/codex/) session is done or needs your OK.
 - **Little habits.** It closes its eyes when you pet it, naps when you're away, gets grumpy if you keep touching its tail, and covers its eyes while you type a password.
 - **Make it yours.** Six cats to pick from, three keyboard themes, six eye colors and five sizes, in 7 languages. Or [paint your own cat](https://whisku.app/look/) on whisku.app, by hand or with your own AI, and add it to Whisku.
-- **Small.** Under 2 MB, native on both systems, and it updates itself.
+- **Small.** Under 3 MB, native on both systems, and it updates itself.
 
 | Classic black (Whisku) | Siamese | American Shorthair | Huahua |
 | :---: | :---: | :---: | :---: |
@@ -65,7 +65,7 @@ Right-click the cat, or click its icon in the menu bar or tray, for the menu. Ev
   - Codex runs a new hook only after you trust it once: **Settings → Hooks** in the ChatGPT app, or `/hooks` in the Codex CLI.
   - A Claude Code bubble shows the session's name (set one with `/rename`), or else its folder.
 - **Full screen:** the cat steps aside for full-screen videos and games. To keep it on top, turn on **Settings → General → Show over full-screen games and apps**.
-- **See every habit:** **Settings → Fun** has a **Demo** button for each one.
+- **See every habit:** pick one in **Settings → Fun** and the cat shows it to you.
 
 ## Privacy
 
