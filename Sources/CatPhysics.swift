@@ -507,11 +507,10 @@ final class CatPhysics {
     /// Demo: as if the tail were touched for 3 seconds.
     func demoGrumpyTail(at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
-        grumpyUntil = 0
+        endDemo(now: now)
         tailTouchStart = now
         lastTailTouch = now
         demoTailUntil = now + Self.grumpyAfter + 0.1
-        sleepiness = 0
     }
 
     private func updateGrumpyTail(now: CFTimeInterval, dt: CGFloat) {
@@ -610,6 +609,7 @@ final class CatPhysics {
     private var idleYawnStart: CFTimeInterval = -100
     private var yawnAgainAt: CFTimeInterval = 0    // no yawn of its own before this
     private var idleDemoUntil: CFTimeInterval = 0  // a Settings demo: moving the mouse doesn't end it
+    private var demoStart: CFTimeInterval = -100   // when the last Settings demo began
     private var demoNapUntil: CFTimeInterval = 0
     private var lookAroundTarget = CGPoint.zero
     private var nextLookChange: CFTimeInterval = 0
@@ -617,14 +617,25 @@ final class CatPhysics {
     /// Demo: a ball of yarn rolls in now.
     func demoYarn(at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
-        sleepiness = 0
+        if isPlayingYarn { return }   // already on: starting over would make the ball jump
+        endDemo(now: now)
         startYarn(now: now, demo: true)
+    }
+
+    /// Demo: the yawn before dozing off. It doesn't count for yawnRest, so a real one can still come.
+    func demoYawn(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        if now < idleYawnStart + Double(Self.idleYawnDuration) { return }   // already on
+        endDemo(now: now)
+        idleYawnStart = now
+        idleDemoUntil = now + Double(Self.idleYawnDuration)
     }
 
     /// Demo: a quick nap, then the cat wakes up (stretch and yawn) and looks around for a few seconds.
     func demoWakeUp(at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
-        yarn = nil
+        if now < demoNapUntil || now < wakeStart + Self.wakeUpDuration { return }   // already on
+        endDemo(now: now)
         demoNapUntil = now + 1.8
         idleDemoUntil = demoNapUntil + Self.wakeUpDuration + 5
     }
@@ -658,18 +669,43 @@ final class CatPhysics {
         yawnLead = Double.random(in: 0..<1) < yawnChance ? Double.random(in: Self.yawnBeforeDoze) : nil
     }
 
-    /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off, grooming stops and the nap clock
-    /// starts over.
+    /// Any input: the idle habit ends, a new idle stretch starts and the nap clock starts over.
     private func resetIdleLife(lastActivity: CFTimeInterval) {
         idleSince = lastActivity
         napSince = 0
+        endIdleHabits()
+        if lastActivity > 0 { rollIdleMoments(at: lastActivity + Double.random(in: 15...28)) }
+        else { yarnAt = 0; mosquitoAt = 0; groomAt = 0; yawnLead = nil }   // no input yet (just launched): nothing to wait from
+    }
+
+    /// Every demo in Settings › Fun does this first, so the cat shows one habit at a time.
+    private func endDemo(now: CFTimeInterval) {
+        endIdleHabits()
+        demoStart = now
+        sleepiness = 0
+        idleDemoUntil = 0
+        demoTyped = Self.demoTypingKeys.count
+        demoKeysUntil = 0
+        demoPetStart = 0
+        coverDemoUntil = 0
+        demoTailUntil = 0
+        tailTouchStart = 0
+        grumpyUntil = 0
+        if demoEarbudsUntil > 0 && !headphonesConnected {   // gone at once: taking them out needs both paws for a second
+            earbudPhase = .off
+            earbudProgress = 0
+        }
+        demoEarbudsUntil = 0
+    }
+
+    /// The yarn rolls away, a mosquito zips off, and grooming, a yawn, a demo nap and waking up stop.
+    private func endIdleHabits() {
+        demoNapUntil = 0
         awakeUntil = 0
         wakeStart = -100
         idleYawnStart = -100
         yarnEnd = 0
         stopGrooming()
-        if lastActivity > 0 { rollIdleMoments(at: lastActivity + Double.random(in: 15...28)) }
-        else { yarnAt = 0; mosquitoAt = 0; groomAt = 0; yawnLead = nil }   // no input yet (just launched): nothing to wait from
         if var ball = yarn, ball.escapeFrom == nil {
             ball.escapeFrom = ball.x
             ball.escapeAge = 0
@@ -691,10 +727,12 @@ final class CatPhysics {
 
     /// Sleep, waking up and the yarn. Returns whether the cat should be dozing now, and from when.
     private func updateIdleLife(now: CFTimeInterval, dt: CGFloat, lastActivity: CFTimeInterval, keysDown: Bool) {
-        let demo = now < idleDemoUntil && !keysDown
+        // A key ends a demo, but not the key that picked it in Settings: that one may still be down.
+        let keyEndsDemo = keysDown && now >= demoStart + 0.3
+        let demo = now < idleDemoUntil && !keyEndsDemo
         keysHeld = keysDown
         if lastActivity != idleSince && !demo { resetIdleLife(lastActivity: lastActivity) }
-        if keysDown { idleDemoUntil = 0; demoNapUntil = 0 }
+        if keyEndsDemo { idleDemoUntil = 0; demoNapUntil = 0 }
 
         // The demo nap ends with a wake-up.
         if demoNapUntil > 0 && now >= demoNapUntil {
@@ -842,18 +880,20 @@ final class CatPhysics {
 
     /// Demo: each press shows the next of the five.
     func demoGrooming(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
         let moves = GroomingPlan.Move.allCases, plan = GroomingPlan.random(moves[groomDemo % moves.count])
         groomDemo += 1
-        sleepiness = 0
+        endDemo(now: now)
         startGrooming(plan)
-        idleDemoUntil = (timestamp ?? CACurrentMediaTime()) + 0.2 + Double(plan.duration)   // 0.2: out of the pose before
+        idleDemoUntil = now + 1 + Double(plan.duration)   // 1: it waits for the habit before it to fade
     }
 
     private func updateGrooming(dt: CGFloat) {
-        // These start without a key or a mouse move, or during the demo.
-        if wantsAttention || isCheering || isEarbudGesture || angerLevel > 0.05 || coverLevel > 0.01
-            || petHeadIntensity > 0.2 || petBodyIntensity > 0.2 { stopGrooming() }
-        if let g = grooming, g.age > 0 || (groomPose.level == 0 && groomPose.raise == 0) {
+        // These start without a key or a mouse move, or during the demo. A demo that hasn't begun waits for them to fade.
+        let busy = wantsAttention || isCheering || isEarbudGesture || angerLevel > 0.05 || coverLevel > 0.01
+            || petHeadIntensity > 0.2 || petBodyIntensity > 0.2
+        if busy, let g = grooming, g.age > 0 { stopGrooming() }
+        if let g = grooming, g.age > 0 || (!busy && groomPose.level == 0 && groomPose.raise == 0) {
             let age = g.age + dt
             grooming = age < g.plan.duration ? (g.plan, age) : nil
         }
@@ -933,22 +973,32 @@ final class CatPhysics {
     private var demoKeysUntil: CFTimeInterval = 0
 
     /// Three keys held at once for a moment: one under each paw, and the hind foot on the third.
-    func demoFoot() {
+    func demoFoot(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        endDemo(now: now)
         let keys: [PhysicalKey] = [.a, .d, .j]
-        for key in keys { triggerKeyDown(key) }
+        for key in keys { triggerKeyDown(key, at: now) }
         demoKeys = keys
-        demoKeysUntil = CACurrentMediaTime() + 1.6
+        demoKeysUntil = now + 1.6
     }
 
-    /// About 2.5 seconds of stroking the cat's head, so it closes its eyes.
-    func demoPetting() {
-        for i in 0..<50 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.05) { [weak self] in
-                let x = 184 + 26 * sin(Double(i) * 0.45)
-                self?.registerPetStroke(canvasPoint: CGPoint(x: x, y: 118), delta: 14, isHead: true)
-            }
-        }
+    /// Ten quick keys, one after the other.
+    func demoTyping(at timestamp: CFTimeInterval? = nil) {
+        demoTypingStart = timestamp ?? CACurrentMediaTime()
+        endDemo(now: demoTypingStart)
+        demoTyped = 0
     }
+    private static let demoTypingKeys: [PhysicalKey] = [.w, .a, .s, .d, .f, .j, .o, .e, .space, .leftShift]
+    private var demoTypingStart: CFTimeInterval = 0
+    private var demoTyped = demoTypingKeys.count   // how many of them it has pressed
+
+    /// About 2.5 seconds of stroking the cat's head, so it closes its eyes.
+    func demoPetting(at timestamp: CFTimeInterval? = nil) {
+        let now = timestamp ?? CACurrentMediaTime()
+        endDemo(now: now)
+        demoPetStart = now
+    }
+    private var demoPetStart: CFTimeInterval = 0
 
     /// Headphones "connected" and music playing for a moment: the cat puts its AirPods in, wears them for
     /// 3 seconds, then takes them out again (or keeps them, if real headphones are connected).
@@ -956,15 +1006,19 @@ final class CatPhysics {
     /// that state, so clicking the demo again within 4 seconds "restored" the demo's pretend headphones, and
     /// the cat kept its AirPods on for good.
     func demoEarbuds(at timestamp: CFTimeInterval? = nil) {
-        demoEarbudsUntil = (timestamp ?? CACurrentMediaTime()) + CatPhysics.earbudPutOnDuration + 3
+        let now = timestamp ?? CACurrentMediaTime()
+        if now < demoEarbudsUntil || isEarbudGesture { return }   // already on
+        endDemo(now: now)
+        demoEarbudsUntil = now + CatPhysics.earbudPutOnDuration + 3
     }
     private var demoEarbudsUntil: CFTimeInterval = 0
 
     /// Settings demo: a mosquito visits now (moving the mouse doesn't send it away).
     func summonMosquito(now: CFTimeInterval = CACurrentMediaTime()) {
-        sleepiness = 0
+        if let m = mosquito, !m.fleeing { return }   // already on: starting over would make it jump
+        endDemo(now: now)
         startMosquito()
-        idleDemoUntil = max(idleDemoUntil, now + Double(Self.mosquitoFlight) + 0.5)
+        idleDemoUntil = now + Double(Self.mosquitoFlight) + 0.5
     }
 
     private func startMosquito() {
@@ -1139,7 +1193,7 @@ final class CatPhysics {
     /// Demo: the cat covers its eyes for a few seconds.
     func demoCoverEyes(at timestamp: CFTimeInterval? = nil) {
         let now = timestamp ?? CACurrentMediaTime()
-        sleepiness = 0
+        endDemo(now: now)
         coverDemoUntil = now + 3.5
         earTwitch.velocity += 14
     }
@@ -1544,16 +1598,25 @@ final class CatPhysics {
 
         let engine = InputEngine.shared
         let now = scripted?.now ?? clock ?? CACurrentMediaTime()
-        let demoKeysHeld = scripted == nil && now < demoKeysUntil   // a Demo button is "holding" keys
-        let activeKeys = hidesKeys ? [] : (scripted?.activeKeys ?? (demoKeysHeld ? Set(demoKeys) : engine.activeKeys))
-        let orderedKeys = hidesKeys ? [] : (scripted?.orderedKeys ?? (demoKeysHeld ? demoKeys : engine.pressedOrder))
+        while demoTyped < Self.demoTypingKeys.count && now >= demoTypingStart + Double(demoTyped) * 0.13 {   // the typing demo
+            triggerKeyDown(Self.demoTypingKeys[demoTyped], at: now)
+            demoTyped += 1
+        }
+        if demoPetStart > 0 {   // the petting demo strokes the head back and forth for 2.5 s
+            let t = now - demoPetStart
+            if t > 2.5 { demoPetStart = 0 }
+            else { registerPetStroke(canvasPoint: CGPoint(x: 184 + 26 * sin(t * 9), y: 118), delta: 280 * dt, isHead: true, at: now) }
+        }
+        let demoKeysHeld = now < demoKeysUntil   // the foot's demo is "holding" keys
+        let activeKeys = hidesKeys ? [] : (demoKeysHeld ? Set(demoKeys) : scripted?.activeKeys ?? engine.activeKeys)
+        let orderedKeys = hidesKeys ? [] : (demoKeysHeld ? demoKeys : scripted?.orderedKeys ?? engine.pressedOrder)
         let curMouseVel = scripted?.mouseVelocity ?? engine.mouseVelocity
         let curMouseLoc = scripted?.mouseScreenPos ?? engine.lastMouseLocation
         let curLeftMouse = scripted?.leftMouseDown ?? engine.leftMouseDown
         let curRightMouse = scripted?.rightMouseDown ?? engine.rightMouseDown
         let curLastMouseMove = scripted?.lastMouseMoveTime ?? engine.lastMouseMoveTime
         let curLastMouseClick = scripted?.lastMouseClickTime ?? engine.lastMouseClickTime
-        let curLastKeyTime = scripted?.lastKeyActivityTime ?? (demoKeysHeld ? now : engine.lastKeyActivityTime)
+        let curLastKeyTime = demoKeysHeld ? now : scripted?.lastKeyActivityTime ?? engine.lastKeyActivityTime
 
         // 1. Decay petting intensity gracefully when hand stops moving
         if now - lastPetTime > 0.28 {

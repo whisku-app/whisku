@@ -28,7 +28,7 @@ enum Id : int {
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
     IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEyesColor, IdOutlineColor, IdNoseColor, IdMouthColor, IdOutlineOff, IdNoseOff, IdMouthOff, IdResetColors, IdSaveColors, IdReturnToDefault,
     IdKeyboard, IdSize,
-    IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoGroom, IdDemoWake, IdDemoCover,
+    IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdHabit, IdHabitDemo,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
     IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
@@ -54,6 +54,8 @@ struct State {
     int stripHeight = 0;                // pixels: the tab strip
     std::vector<HWND> notes;            // grey text
     std::vector<HWND> warnings;         // orange text
+    int habit = 0;                      // Settings > Fun: the habit picked in the list (Habits)
+    HWND habitWhen = nullptr;           // the note under it
     // Live texts, updated every second.
     HWND keyboardStatus = nullptr, breakNow = nullptr, breakNext = nullptr, linkStatus = nullptr, linkReason = nullptr;
     // Typed text kept across a rebuild.
@@ -235,8 +237,12 @@ public:
 
     /// A label on the left and a drop-down list on the right.
     HWND choice(const std::wstring& label, int id, const std::vector<std::wstring>& items, int selected) {
-        make(L"STATIC", label, SS_LEFT | SS_CENTERIMAGE, left(), y_, labelWidth(), px(24));
-        HWND c = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, valueLeft(), y_, valueWidth(), px(200), id);
+        return choiceAt(label, id, items, selected, valueLeft(), valueWidth());
+    }
+
+    HWND choiceAt(const std::wstring& label, int id, const std::vector<std::wstring>& items, int selected, int x, int w) {
+        make(L"STATIC", label, SS_LEFT | SS_CENTERIMAGE, left(), y_, x - px(8) - left(), px(24));
+        HWND c = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, x, y_, w, px(200), id);
         for (auto& item : items) SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)item.c_str());
         SendMessageW(c, CB_SETCURSEL, selected, 0);
         y_ += px(32);
@@ -255,6 +261,18 @@ public:
         return c;
     }
 
+    /// A label on the left, a drop-down list on the right and a button after it (the habits and Demo). The list is wide
+    /// enough for its longest item.
+    HWND choiceThenButton(const std::wstring& label, int id, const std::vector<std::wstring>& items, int selected,
+                          const std::wstring& button, int buttonId) {
+        const int bw = buttonWidth(button), top = y_, right = left() + width() - bw - px(8);
+        int w = right - valueLeft();
+        for (const std::wstring& item : items) w = std::max(w, textWidth(item) + px(34));   // 34: the arrow and the margins
+        HWND c = choiceAt(label, id, items, selected, right - w, w);
+        make(L"BUTTON", button, BS_PUSHBUTTON | WS_TABSTOP, right + px(8), top - px(1), bw, px(26), buttonId);
+        return c;
+    }
+
     /// A label on the left and a text on the right (returned, for live updates).
     HWND value(const std::wstring& label, const std::wstring& text) {
         make(L"STATIC", label, SS_LEFT | SS_CENTERIMAGE, left(), y_, labelWidth(), px(24));
@@ -263,7 +281,7 @@ public:
         return v;
     }
 
-    /// A label on the left and a button on the right (the habits' Demo buttons).
+    /// A label on the left and a button on the right.
     HWND labelButton(const std::wstring& label, const std::wstring& button, int id) {
         int bw = buttonWidth(button);
         make(L"STATIC", label, SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, left(), y_, width() - bw - px(8), px(26));
@@ -330,9 +348,9 @@ public:
         y_ += h + px(6);
     }
 
-    /// Grey text that wraps.
-    HWND note(const std::wstring& text) {
-        int h = textHeight(text, width());
+    /// Grey text that wraps, at least `height` high.
+    HWND note(const std::wstring& text, int height = 0) {
+        int h = std::max(height, textHeight(text, width()));
         HWND n = make(L"STATIC", text, SS_LEFT | SS_NOPREFIX, left(), y_, width(), h);
         st_.notes.push_back(n);
         y_ += h + px(8);
@@ -515,6 +533,29 @@ inline void buildCat(AppState& app, Builder& b) {
     });
 }
 
+/// What the cat does by itself, for the list in Settings > Fun: its name, when it happens, and how to show it now.
+struct Habit {
+    const wchar_t* (*name)();
+    std::wstring (*when)();
+    void (*show)(AppState&);
+};
+
+inline std::wstring whenIdle(float chance) { return Loc::habitIdleWhen(std::to_wstring((int)std::lround(1.0f / chance))); }
+
+inline const Habit Habits[] = {
+    { Loc::habitTyping, [] { return std::wstring(Loc::habitTypingWhen()); }, [](AppState& app) { app.physics.demoTyping(); } },
+    { Loc::habitFoot, [] { return std::wstring(Loc::habitFootWhen()); }, [](AppState& app) { app.physics.demoFoot(app.settings); } },
+    { Loc::habitPassword, [] { return std::wstring(Loc::habitPasswordWhen()); }, [](AppState& app) { app.physics.demoCoverEyes(); } },
+    { Loc::habitPet, [] { return std::wstring(Loc::habitPetWhen()); }, [](AppState& app) { app.physics.demoPetting(); } },
+    { Loc::habitGrumpy, [] { return std::wstring(Loc::habitGrumpyWhen()); }, [](AppState& app) { app.physics.demoGrumpyTail(); } },
+    { Loc::habitEarbuds, [] { return std::wstring(Loc::habitEarbudsWhen()); }, [](AppState& app) { app.physics.demoEarbuds(); } },
+    { Loc::habitYarn, [] { return whenIdle(CatPhysics::YarnChanceWhenIdle); }, [](AppState& app) { app.physics.demoYarn(); } },
+    { Loc::habitGroom, [] { return whenIdle(CatPhysics::GroomChanceWhenIdle); }, [](AppState& app) { app.physics.demoGrooming(); } },
+    { Loc::habitMosquito, [] { return whenIdle(CatPhysics::MosquitoChanceWhenIdle); }, [](AppState& app) { app.physics.summonMosquito(); } },
+    { Loc::habitYawn, [] { return std::wstring(Loc::habitYawnWhen()); }, [](AppState& app) { app.physics.demoYawn(); } },
+    { Loc::habitWake, [] { return std::wstring(Loc::habitWakeWhen()); }, [](AppState& app) { app.physics.demoWakeUp(); } },
+};
+
 inline void buildFun(AppState& app, Builder& b) {
     b.group(Loc::bubblesAndKeyboard(), [&] {
         b.check(Loc::showKeyBubblesS(), IdKeyBubbles, app.settings.showKeyBadges);
@@ -522,17 +563,14 @@ inline void buildFun(AppState& app, Builder& b) {
         b.check(Loc::showKeyLabels(), IdKeyLabels, app.settings.showKeyLegends);
     });
     b.group(Loc::theCatSHabits(), [&] {
-        const wchar_t* demo = Loc::demo();
-        b.labelButton(Loc::typesWhenYouPress(), demo, IdDemoTyping);
-        b.labelButton(Loc::n3KeysAtOncePresses(), demo, IdDemoFoot);
-        b.labelButton(Loc::closesItsEyesWhen(), demo, IdDemoPet);
-        b.labelButton(Loc::wearsAirPodsWithHeadphones2(), demo, IdDemoEarbuds);
-        b.labelButton(Loc::aMosquitoVisitsWhileIt(), demo, IdDemoMosquito);
-        b.labelButton(Loc::getsGrumpyIfYouKeep(), demo, IdDemoGrumpy);
-        b.labelButton(Loc::playsWithABallOf(), demo, IdDemoYarn);
-        b.labelButton(Loc::groomsItself(), demo, IdDemoGroom);
-        b.labelButton(Loc::wakesUpAfterA(), demo, IdDemoWake);
-        b.labelButton(Loc::coversItsEyesWhileYou(), demo, IdDemoCover);
+        std::vector<std::wstring> names;
+        int tallest = 0;   // the note is as high as the longest one, so the window keeps its size from one habit to the next
+        for (const Habit& h : Habits) {
+            names.push_back(h.name());
+            tallest = std::max(tallest, b.textHeight(h.when(), b.width()));
+        }
+        b.choiceThenButton(Loc::pickAHabit(), IdHabit, names, state().habit, Loc::demo(), IdHabitDemo);
+        state().habitWhen = b.note(Habits[state().habit].when(), tallest);
     });
 }
 
@@ -717,7 +755,7 @@ inline void rebuild(AppState& app) {
     if (st.tabs) DestroyWindow(st.tabs);
     st.notes.clear();
     st.warnings.clear();
-    st.keyboardStatus = st.breakNow = st.breakNext = st.linkStatus = st.linkReason = nullptr;
+    st.habitWhen = st.keyboardStatus = st.breakNow = st.breakNext = st.linkStatus = st.linkReason = nullptr;
     if (st.font) DeleteObject(st.font);
     if (st.titleFont) DeleteObject(st.titleFont);
 
@@ -870,7 +908,7 @@ inline void onCommand(AppState& app, int id, int notification) {
     State& st = state();
     auto checked = [&](int i) { return SendMessageW(GetDlgItem(st.hwnd, i), BM_GETCHECK, 0, 0) == BST_CHECKED; };
     auto chosen = [&](int i) { return (int)SendMessageW(GetDlgItem(st.hwnd, i), CB_GETCURSEL, 0, 0); };
-    bool isChoice = id == IdLanguage || id == IdCoat || id == IdKeyboard || id == IdSize || id == IdBreakMinutes;
+    bool isChoice = id == IdLanguage || id == IdCoat || id == IdKeyboard || id == IdSize || id == IdHabit || id == IdBreakMinutes;
     if (isChoice && notification != CBN_SELCHANGE) return;
     if (id == IdNickname) { if (notification == EN_KILLFOCUS) saveNickname(app); return; }
     if (id == IdJoinCode) return;
@@ -940,20 +978,12 @@ inline void onCommand(AppState& app, int id, int notification) {
         case IdKeyBubbles: app.settings.showKeyBadges = checked(id); app.settings.saveToRegistry(); break;
         case IdMouseBubbles: app.settings.showMouseBadges = checked(id); app.settings.saveToRegistry(); break;
         case IdKeyLabels: app.settings.showKeyLegends = checked(id); app.settings.saveToRegistry(); break;
-        case IdDemoTyping:
-            app.demoActive = true;
-            app.demoStartTime = nowSeconds();
-            app.demoStepIdx = 0;
+        case IdHabit:
+            st.habit = std::clamp(chosen(id), 0, (int)std::size(Habits) - 1);
+            SetWindowTextW(st.habitWhen, Habits[st.habit].when().c_str());
+            Habits[st.habit].show(app);   // picking one shows it once; Demo shows it again
             break;
-        case IdDemoFoot: app.physics.demoFoot(app.settings); break;
-        case IdDemoPet: app.physics.demoPetting(); break;
-        case IdDemoEarbuds: app.physics.demoEarbuds(); break;
-        case IdDemoMosquito: app.physics.summonMosquito(); break;
-        case IdDemoGrumpy: app.physics.demoGrumpyTail(); break;
-        case IdDemoYarn: app.physics.demoYarn(); break;
-        case IdDemoGroom: app.physics.demoGrooming(); break;
-        case IdDemoWake: app.physics.demoWakeUp(); break;
-        case IdDemoCover: app.physics.demoCoverEyes(); break;
+        case IdHabitDemo: Habits[st.habit].show(app); break;
         case IdClaudeOn:
             app.claude.enabled = checked(id);
             if (!app.claude.enabled) app.claude.alerts.clear();

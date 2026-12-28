@@ -210,9 +210,6 @@ struct AppState {
     int bufH = 0;
 
     double lastTickTime = 0.0;
-    bool demoActive = false;
-    double demoStartTime = 0.0;
-    int demoStepIdx = 0;
 
     std::wstring availableUpdateVersion;
     std::wstring availableUpdateUrl;
@@ -2832,21 +2829,6 @@ FramePace tickAndRender(AppState& app, bool woken = false) {
 
     if (!app.isVisible || app.hiddenForFullScreen) return renderFriendCat(app, dt);
 
-    // Optional menu demo typing burst
-    if (app.demoActive) {
-        static const PhysicalKey demoKeys[] = {
-            PhysicalKey::W, PhysicalKey::A, PhysicalKey::S, PhysicalKey::D,
-            PhysicalKey::F, PhysicalKey::J, PhysicalKey::O, PhysicalKey::E,
-            PhysicalKey::Space, PhysicalKey::LeftShift
-        };
-        int targetIdx = (int)((now - app.demoStartTime) / 0.13);
-        while (app.demoStepIdx <= targetIdx && app.demoStepIdx < 10) {
-            app.physics.triggerKeyDown(demoKeys[app.demoStepIdx], app.settings);
-            app.demoStepIdx++;
-        }
-        if (app.demoStepIdx >= 10) app.demoActive = false;
-    }
-
     RECT wr = {};
     GetWindowRect(app.hwnd, &wr);
     int w = std::max(1, (int)(wr.right - wr.left));
@@ -2916,8 +2898,7 @@ FramePace tickAndRender(AppState& app, bool woken = false) {
         }
     }
 
-    FramePace pace = app.isDragging || app.demoActive || app.claude.isAppearing(now) ? FramePace::Full
-                                                                                       : app.physics.framePace(now);
+    FramePace pace = app.isDragging || app.claude.isAppearing(now) ? FramePace::Full : app.physics.framePace(now);
     pace = std::max(pace, renderFriendCat(app, dt));
 
     // Render 32-bit Premultiplied ARGB frame directly into DIB and present via UpdateLayeredWindow
@@ -5602,6 +5583,96 @@ int runGroomingSelfTest() {
         demo.run(1.0);
     }
 
+    // Demos of two habits, one soon after the other (picking one in Settings shows it at once): the first ends, and a moment
+    // later the cat shows only the second.
+    struct Demo { std::string name; void (*show)(Cat&); std::string part; };   // part: another habit that belongs to it
+    const Demo demos[] = {
+        { "typing", [](Cat& c) { c.physics.demoTyping(c.now); }, "" },
+        { "foot", [](Cat& c) { c.physics.demoFoot(c.settings, c.now); }, "typing" },
+        { "covered eyes", [](Cat& c) { c.physics.demoCoverEyes(c.now); }, "" },
+        { "petting", [](Cat& c) { c.physics.demoPetting(c.now); }, "" },
+        { "grumpy", [](Cat& c) { c.physics.demoGrumpyTail(c.now); }, "" },
+        { "AirPods", [](Cat& c) { c.physics.demoEarbuds(c.now); }, "" },
+        { "yarn", [](Cat& c) { c.physics.demoYarn(c.now); }, "" },
+        { "grooming", [](Cat& c) { c.physics.demoGrooming(c.now); }, "" },
+        { "mosquito", [](Cat& c) { c.physics.summonMosquito(c.now); }, "" },
+        { "yawn", [](Cat& c) { c.physics.demoYawn(c.now); }, "" },
+        { "waking up", [](Cat& c) { c.physics.demoWakeUp(c.now); }, "yawn" },
+    };
+    auto addHabits = [](const CatPhysics& p, std::set<std::string>& habits) {
+        for (const auto& [key, glow] : p.keyGlow) if (glow > 0.3f) habits.insert("typing");
+        if (p.hindFootActive.value > 0.3f) habits.insert("foot");
+        if (p.coverLevel > 0.3f) habits.insert("covered eyes");
+        if (p.petHeadIntensity > 0.3f) habits.insert("petting");
+        if (p.angerLevel > 0.3f || p.tailLash > 0.3f) habits.insert("grumpy");
+        if (p.earbudPhase != CatPhysics::EarbudPhase::Off) habits.insert("AirPods");
+        if (p.isPlayingYarn()) habits.insert("yarn");
+        if (p.groomPose.level > 0.3f) habits.insert("grooming");
+        if (p.mosquito.active && !p.mosquito.fleeing) habits.insert("mosquito");
+        if (p.isYawning()) habits.insert("yawn");
+        if (p.sleepiness > 0.5f || p.stretchLevel > 0.2f) habits.insert("waking up");
+    };
+    for (const Demo& first : demos) {
+        for (const Demo& second : demos) {
+            if (&first == &second) continue;
+            for (double wait : { 0.4, 1.2, 3.0, 5.0 }) {
+                Cat cat;
+                first.show(cat);
+                cat.run(wait);
+                second.show(cat);
+                std::set<std::string> early, seen;
+                for (int i = 0; i < 360; ++i) { cat.step(); addHabits(cat.physics, i < 54 ? early : seen); }
+                const std::string name = "demo of " + second.name + ", " + std::to_string(wait).substr(0, 3) + " s after " + first.name;
+                check(early.count(second.name) || seen.count(second.name), name + ": the cat doesn't show it");
+                seen.erase(second.name);
+                seen.erase(second.part);
+                std::string others;
+                for (const std::string& habit : seen) others += " " + habit;
+                check(seen.empty(), name + ": the cat still shows" + others);
+            }
+        }
+    }
+
+    // The same demo again while it's on: the ball and the mosquito go on from where they are.
+    {
+        Cat yarnCat, mosquitoCat;
+        for (int i = 0; i < 2; ++i) {
+            yarnCat.physics.demoYarn(yarnCat.now);
+            mosquitoCat.physics.summonMosquito(mosquitoCat.now);
+            yarnCat.run(1.5);
+            mosquitoCat.run(1.5);
+        }
+        check(yarnCat.physics.yarn.age > 2.9f, "demo of the yarn, twice: the ball starts over");
+        check(mosquitoCat.physics.mosquito.age > 2.9f, "demo of the mosquito, twice: it starts over");
+    }
+
+    // A habit picked with the keyboard: that key doesn't end the demo, nor does the mouse after it.
+    {
+        Cat cat;
+        cat.pressKey();
+        cat.step();
+        cat.physics.demoGrooming(cat.now);
+        cat.run(0.15);
+        cat.releaseKey();
+        cat.moveMouse();
+        cat.run(1.0);
+        check(cat.physics.groomPose.level > 0.3f, "demo picked with a key: the key ends it");
+    }
+
+    // The yawn's demo: a mouse move doesn't end it, a key does.
+    for (bool byKey : { false, true }) {
+        demo.physics.demoYawn(demo.now);
+        demo.run(0.7);
+        if (byKey) demo.pressKey(); else demo.moveMouse();
+        demo.run(0.3);
+        const std::string name = std::string("demo of the yawn, ") + (byKey ? "a key press" : "a mouse move");
+        check(demo.physics.isYawning() != byKey, name + (byKey ? ": it doesn't stop" : ": it stops"));
+        demo.releaseKey();
+        demo.run(1.5);
+        check(!demo.physics.isYawning(), name + ": it goes on too long");
+        checkAtRest(demo, name);
+    }
+
     // Idle pauses, half a minute each: how often each habit comes, and never two in one pause.
     const int pauses = 3000;
     int yarn = 0, mosquito = 0, groomed[groom::MoveCount] = {}, two = 0;
@@ -6775,6 +6846,8 @@ int runSettingsSelfTest() {
         std::wstring tag = std::wstring(code) == L"zh-Hans" ? L"zh" : code;
         l10n::set(choice.language);
         std::string t8 = catlink::narrow(tag);
+        for (int i = 0; i < (int)std::size(ui::Habits); ++i)   // the picture of Fun shows the longest name
+            if (wcslen(ui::Habits[i].name()) > wcslen(ui::Habits[ui::state().habit].name())) ui::state().habit = i;
         ui::open(app, ui::General);
         pump(300);
         HWND w = ui::state().hwnd;
@@ -6796,6 +6869,23 @@ int runSettingsSelfTest() {
             saveWindowPng(w, L"whisku-settings-" + std::to_wstring(t) + L"-" + tag + L".png");
         }
         check(ui::tallestPage() < MulDiv(860, (int)ui::state().dpi, 96), "every tab fits on a 1080p screen (" + t8 + ")");
+        {
+            HWND list = GetDlgItem(w, ui::IdHabit);
+            COMBOBOXINFO info = { sizeof(info) };
+            GetComboBoxInfo(list, &info);
+            HDC dc = GetDC(list);
+            HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(list, WM_GETFONT, 0, 0));
+            LONG longest = 0;
+            for (const ui::Habit& habit : ui::Habits) {
+                SIZE size = {};
+                GetTextExtentPoint32W(dc, habit.name(), (int)wcslen(habit.name()), &size);
+                longest = std::max(longest, size.cx);
+            }
+            SelectObject(dc, old);
+            ReleaseDC(list, dc);
+            const LONG room = info.rcItem.right - info.rcItem.left;
+            check(room >= longest, "Fun: every habit's name fits in the closed list (" + t8 + ", " + std::to_string(longest) + " of " + std::to_string(room) + " px)");
+        }
         wchar_t address[64] = {};
         GetWindowTextW(GetDlgItem(w, ui::IdSupportAddress), address, 64);
         check(std::wstring(address).find(ui::SupportAddress) != std::wstring::npos, "about: shows the support address (" + t8 + ")");
@@ -6860,20 +6950,22 @@ int runSettingsSelfTest() {
         SendMessageW(GetDlgItem(w, ui::IdFullScreenOverlay), BM_CLICK, 0, 0);
         ui::showTab(ui::Fun);
         SendMessageW(GetDlgItem(w, ui::IdKeyBubbles), BM_CLICK, 0, 0);
-        SendMessageW(GetDlgItem(w, ui::IdDemoFoot), BM_CLICK, 0, 0);
-        SendMessageW(GetDlgItem(w, ui::IdDemoPet), BM_CLICK, 0, 0);
-        SendMessageW(GetDlgItem(w, ui::IdDemoEarbuds), BM_CLICK, 0, 0);
-        SendMessageW(GetDlgItem(w, ui::IdDemoGrumpy), BM_CLICK, 0, 0);
-        SendMessageW(GetDlgItem(w, ui::IdDemoYarn), BM_CLICK, 0, 0);
-        SendMessageW(GetDlgItem(w, ui::IdDemoGroom), BM_CLICK, 0, 0);
-        SendMessageW(GetDlgItem(w, ui::IdDemoWake), BM_CLICK, 0, 0);
-        SendMessageW(GetDlgItem(w, ui::IdDemoCover), BM_CLICK, 0, 0);
+        for (int i = 0; i < (int)std::size(ui::Habits); ++i) {   // each habit: pick it, read its note, show it
+            HWND list = GetDlgItem(w, ui::IdHabit);
+            SendMessageW(list, CB_SETCURSEL, i, 0);
+            SendMessageW(w, WM_COMMAND, MAKEWPARAM(ui::IdHabit, CBN_SELCHANGE), (LPARAM)list);
+            wchar_t note[256] = {};
+            GetWindowTextW(ui::state().habitWhen, note, 256);
+            check(ui::Habits[i].when() == note, "Fun: the note follows the habit picked (" + catlink::narrow(ui::Habits[i].name()) + ")");
+            if (ui::Habits[i].name == &Loc::habitYarn) check(app.physics.isPlayingYarn(), "Fun: picking a habit shows it at once");
+            SendMessageW(GetDlgItem(w, ui::IdHabitDemo), BM_CLICK, 0, 0);
+        }
         app.settings.saveToRegistry();
         CatSettings loaded;
         loaded.footEasterEgg = loaded.petInteraction = loaded.earbudAnimation = loaded.mosquitoVisits = false;
         loaded.loadFromRegistry();
         check(loaded.footEasterEgg && loaded.petInteraction && loaded.earbudAnimation && loaded.mosquitoVisits,
-              "Fun: the demo buttons run, and the cat's habits are always on");
+              "Fun: the demos run, and the cat's habits are always on");
         {   // Grumpy tail: warning, last warning, grumpy (tail tucked, petting calms it faster), calm again
             CatPhysics p;
             InputEngine eng; eng.externalFeed = true;

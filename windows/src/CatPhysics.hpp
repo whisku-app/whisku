@@ -363,43 +363,72 @@ public:
     static constexpr float MosquitoSwatAges[2] = { 2.88f, 3.88f };
     static constexpr float MosquitoSwatDuration = 0.42f;
 
-    // Demos (Settings › Fun): show a habit on demand.
+    // Demos (Settings › Fun): show a habit on demand. Each one ends the demo before it (endDemo).
+
+    /// Ten quick keys, one after the other.
+    void demoTyping(double at = -1.0) {
+        demoTypingStart_ = at >= 0.0 ? at : nowSeconds();
+        endDemo(demoTypingStart_);
+        demoTyped_ = 0;
+    }
 
     /// Three keys held at once for a moment: one under each paw, and the hind foot on the third.
-    void demoFoot(const CatSettings& settings) {
+    void demoFoot(const CatSettings& settings, double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        endDemo(now);
         demoKeys_ = { PhysicalKey::A, PhysicalKey::D, PhysicalKey::J };
         demoActiveKeys_ = std::unordered_set<PhysicalKey>(demoKeys_.begin(), demoKeys_.end());
-        for (PhysicalKey k : demoKeys_) triggerKeyDown(k, settings);
-        demoKeysUntil_ = nowSeconds() + 1.6;
+        for (PhysicalKey k : demoKeys_) triggerKeyDown(k, settings, now);
+        demoKeysUntil_ = now + 1.6;
     }
 
     /// About 2.5 seconds of stroking the cat's head, so it closes its eyes.
-    void demoPetting() { demoPetStart_ = nowSeconds(); }
+    void demoPetting(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        endDemo(now);
+        demoPetStart_ = now;
+    }
 
     /// Headphones "connected" and music playing for a moment: the AirPods go in, stay for 3 seconds, and
     /// come out again (unless real headphones are connected).
-    void demoEarbuds() { demoEarbudsUntil_ = nowSeconds() + EarbudPutOnDuration + 3.0; }
+    void demoEarbuds(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        if (now < demoEarbudsUntil_ || isEarbudGesture()) return;   // already on
+        endDemo(now);
+        demoEarbudsUntil_ = now + EarbudPutOnDuration + 3.0;
+    }
 
     /// A ball of yarn rolls in now.
     void demoYarn(double at = -1.0) {
         double now = at >= 0.0 ? at : nowSeconds();
-        sleepiness = 0.0f;
+        if (isPlayingYarn()) return;   // already on: starting over would make the ball jump
+        endDemo(now);
         startYarn(now, true);
     }
 
     /// Each press shows the next of the five ways it grooms itself.
     void demoGrooming(double at = -1.0) {
         double now = at >= 0.0 ? at : nowSeconds();
-        sleepiness = 0.0f;
+        endDemo(now);
         startGrooming(groom::Plan::random((groom::Move)groomDemo_, rng()));
         groomDemo_ = (groomDemo_ + 1) % groom::MoveCount;
-        idleDemoUntil_ = now + 0.2 + grooming.plan.duration();   // 0.2: out of the pose before
+        idleDemoUntil_ = now + 1.0 + grooming.plan.duration();   // 1: it waits for the habit before it to fade
+    }
+
+    /// The yawn before dozing off. It doesn't count for YawnRest, so a real one can still come.
+    void demoYawn(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        if (now < idleYawnStart_ + IdleYawnDuration) return;   // already on
+        endDemo(now);
+        idleYawnStart_ = now;
+        idleDemoUntil_ = now + IdleYawnDuration;
     }
 
     /// A quick nap, then the cat wakes up (stretch and yawn) and looks around for a few seconds.
     void demoWakeUp(double at = -1.0) {
         double now = at >= 0.0 ? at : nowSeconds();
-        yarn = YarnBall();
+        if (now < demoNapUntil_ || now < wakeStart_ + WakeUpDuration) return;   // already on
+        endDemo(now);
         demoNapUntil_ = now + 1.8;
         idleDemoUntil_ = demoNapUntil_ + WakeUpDuration + 5.0;
     }
@@ -407,11 +436,10 @@ public:
     /// As if the tail were touched for 3 seconds: warning, last warning, then grumpy.
     void demoGrumpyTail(double at = -1.0) {
         double now = at >= 0.0 ? at : nowSeconds();
-        grumpyUntil_ = 0.0;
+        endDemo(now);
         tailTouchStart_ = now;
         lastTailTouch_ = now;
         demoTailUntil_ = now + GrumpyAfter + 0.1;
-        sleepiness = 0.0f;
     }
 
     /// The pointer moved over the tail. A pause longer than a stroke gap starts the 3 seconds over.
@@ -442,10 +470,12 @@ public:
     }
 
     /// Settings demo: a mosquito visits now (moving the mouse doesn't send it away).
-    void summonMosquito() {
-        sleepiness = 0.0f;
+    void summonMosquito(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        if (mosquito.active && !mosquito.fleeing) return;   // already on: starting over would make it jump
+        endDemo(now);
         startMosquito();
-        idleDemoUntil_ = std::max(idleDemoUntil_, nowSeconds() + MosquitoFlight + 0.5);
+        idleDemoUntil_ = now + MosquitoFlight + 0.5;
     }
 
     static Pt mosquitoPath(float t, Pt hc) {
@@ -492,7 +522,7 @@ public:
     /// The cat covers its eyes for a few seconds.
     void demoCoverEyes(double at = -1.0) {
         double now = at >= 0.0 ? at : nowSeconds();
-        sleepiness = 0.0f;
+        endDemo(now);
         coverDemoUntil_ = now + 3.5;
         earTwitch.velocity += 14.0f;
     }
@@ -658,9 +688,9 @@ public:
         return 1.0f + 2.4f * t * t * t + 1.4f * t * t;
     }
 
-    void triggerKeyDown(PhysicalKey key, const CatSettings& settings) {
+    void triggerKeyDown(PhysicalKey key, const CatSettings& settings, double at = -1.0) {
         if (hidesKeys()) return;   // a password field: the cat doesn't see which key
-        double now = nowSeconds();
+        double now = at >= 0.0 ? at : nowSeconds();
         PhysicalKey vk = visualKeyOf(key);
         keyGlow[vk] = 1.0f;
 
@@ -713,9 +743,9 @@ public:
         }
     }
 
-    void registerPetStroke(Pt canvasPoint, float delta, bool isHead, const CatSettings& settings) {
+    void registerPetStroke(Pt canvasPoint, float delta, bool isHead, const CatSettings& settings, double at = -1.0) {
         if (!settings.petInteraction) return;
-        double now = nowSeconds();
+        double now = at >= 0.0 ? at : nowSeconds();
         if (now < grumpyUntil_) {
             // Grumpy: no happy eyes, but petting calms it down faster (~280 points of stroking a second).
             grumpyUntil_ -= (double)delta / 280.0 * GrumpyPetCalming;
@@ -776,13 +806,15 @@ public:
         time += dt;
 
         double now = clock >= 0.0 ? clock : nowSeconds();
-        const bool demoKeysHeld = now < demoKeysUntil_;   // a Demo button is "holding" keys
+        while (demoTyped_ < std::size(DemoTypingKeys) && now >= demoTypingStart_ + demoTyped_ * 0.13)   // the typing demo
+            triggerKeyDown(DemoTypingKeys[demoTyped_++], settings, now);
+        const bool demoKeysHeld = now < demoKeysUntil_;   // the foot's demo is "holding" keys
         const auto& activeKeys = hidesKeys() ? noKeys_ : (demoKeysHeld ? demoActiveKeys_ : engine.activeKeys);
         const auto& orderedKeys = hidesKeys() ? noKeyOrder_ : (demoKeysHeld ? demoKeys_ : engine.pressedOrder);
         if (demoPetStart_ > 0.0) {   // the petting demo strokes the head back and forth for 2.5 s
             double t = now - demoPetStart_;
             if (t > 2.5) demoPetStart_ = 0.0;
-            else registerPetStroke({ 184.0f + 26.0f * (float)std::sin(t * 9.0), 118.0f }, 280.0f * dt, true, settings);
+            else registerPetStroke({ 184.0f + 26.0f * (float)std::sin(t * 9.0), 118.0f }, 280.0f * dt, true, settings, now);
         }
 
         // 1. Petting decay & sparkles
@@ -1237,6 +1269,12 @@ private:
     double passwordSince_ = 0.0;
     double coverDemoUntil_ = 0.0;
     double demoKeysUntil_ = 0.0;
+    static constexpr PhysicalKey DemoTypingKeys[] = {
+        PhysicalKey::W, PhysicalKey::A, PhysicalKey::S, PhysicalKey::D, PhysicalKey::F,
+        PhysicalKey::J, PhysicalKey::O, PhysicalKey::E, PhysicalKey::Space, PhysicalKey::LeftShift
+    };
+    double demoTypingStart_ = 0.0;
+    size_t demoTyped_ = std::size(DemoTypingKeys);   // how many of them it has pressed
     double demoPetStart_ = 0.0;
     double demoEarbudsUntil_ = 0.0;
     double tailTouchStart_ = 0.0;   // 0 = not being touched
@@ -1263,6 +1301,7 @@ private:
     Spring1D groomEyes_{0.0f}, groomEar_{0.0f};
     double idleDemoUntil_ = 0.0;    // a Settings demo: moving the mouse doesn't end it
     double demoNapUntil_ = 0.0;
+    double demoStart_ = -100.0;   // when the last Settings demo began
     Pt lookAroundTarget_ = { 0.0f, 0.0f };
     double nextLookChange_ = 0.0;
     double earbudPhaseStart_ = 0.0;
@@ -1332,18 +1371,43 @@ private:
         yawnLead_ = randRange(0.0f, 1.0f) < yawnChance() ? randRange(YawnBeforeDozeMin, YawnBeforeDozeMax) : -1.0f;
     }
 
-    /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off, grooming stops and the nap clock
-    /// starts over.
+    /// Any input: the idle habit ends, a new idle stretch starts and the nap clock starts over.
     void resetIdleLife(double lastActivity) {
         idleSince_ = lastActivity;
         napSince_ = 0.0;
+        endIdleHabits();
+        if (lastActivity > 0.0) rollIdleMoments(lastActivity + randRange(15.0f, 28.0f));
+        else { yarnAt_ = mosquitoAt_ = groomAt_ = 0.0; yawnLead_ = -1.0f; }   // no input yet (just launched): nothing to wait from
+    }
+
+    /// Every demo in Settings › Fun does this first, so the cat shows one habit at a time.
+    void endDemo(double now) {
+        endIdleHabits();
+        demoStart_ = now;
+        sleepiness = 0.0f;
+        idleDemoUntil_ = 0.0;
+        demoTyped_ = std::size(DemoTypingKeys);
+        demoKeysUntil_ = 0.0;
+        demoPetStart_ = 0.0;
+        coverDemoUntil_ = 0.0;
+        demoTailUntil_ = 0.0;
+        tailTouchStart_ = 0.0;
+        grumpyUntil_ = 0.0;
+        if (demoEarbudsUntil_ > 0.0 && !headphonesConnected_) {   // gone at once: taking them out needs both paws for a second
+            earbudPhase = EarbudPhase::Off;
+            earbudProgress = 0.0f;
+        }
+        demoEarbudsUntil_ = 0.0;
+    }
+
+    /// The yarn rolls away, a mosquito zips off, and grooming, a yawn, a demo nap and waking up stop.
+    void endIdleHabits() {
+        demoNapUntil_ = 0.0;
         awakeUntil_ = 0.0;
         wakeStart_ = -100.0;
         idleYawnStart_ = -100.0;
         yarnEnd_ = 0.0;
         grooming.active = false;
-        if (lastActivity > 0.0) rollIdleMoments(lastActivity + randRange(15.0f, 28.0f));
-        else { yarnAt_ = mosquitoAt_ = groomAt_ = 0.0; yawnLead_ = -1.0f; }   // no input yet (just launched): nothing to wait from
         if (yarn.active && !yarn.escaping) {
             yarn.escaping = true;
             yarn.escapeFrom = yarn.x;
@@ -1391,10 +1455,12 @@ private:
 
     /// Sleep, waking up, the yarn, a mosquito, grooming and a yawn.
     void updateIdleLife(double now, float dt, double lastActivity, bool keysDown, bool mosquitoVisits) {
-        bool demo = now < idleDemoUntil_ && !keysDown;
+        // A key ends a demo, but not the key that picked it in Settings: that one may still be down.
+        bool keyEndsDemo = keysDown && now >= demoStart_ + 0.3;
+        bool demo = now < idleDemoUntil_ && !keyEndsDemo;
         keysHeld_ = keysDown;
         if (lastActivity != idleSince_ && !demo) resetIdleLife(lastActivity);
-        if (keysDown) { idleDemoUntil_ = 0.0; demoNapUntil_ = 0.0; }
+        if (keyEndsDemo) { idleDemoUntil_ = 0.0; demoNapUntil_ = 0.0; }
 
         // The demo nap ends with a wake-up.
         if (demoNapUntil_ > 0.0 && now >= demoNapUntil_) {
@@ -1458,10 +1524,11 @@ private:
     }
 
     void updateGrooming(float dt) {
-        // These start without a key or a mouse move, or during the demo.
-        if (wantsAttention || isCheering() || isEarbudGesture() || angerLevel > 0.05f || coverLevel > 0.01f
-            || petHeadIntensity > 0.2f || petBodyIntensity > 0.2f) grooming.active = false;
-        if (grooming.active && (grooming.age > 0.0f || (groomPose.level == 0.0f && groomPose.raise == 0.0f))) {
+        // These start without a key or a mouse move, or during the demo. A demo that hasn't begun waits for them to fade.
+        const bool busy = wantsAttention || isCheering() || isEarbudGesture() || angerLevel > 0.05f || coverLevel > 0.01f
+            || petHeadIntensity > 0.2f || petBodyIntensity > 0.2f;
+        if (busy && grooming.age > 0.0f) grooming.active = false;
+        if (grooming.active && (grooming.age > 0.0f || (!busy && groomPose.level == 0.0f && groomPose.raise == 0.0f))) {
             grooming.age += dt;
             grooming.active = grooming.age < grooming.plan.duration();
         }

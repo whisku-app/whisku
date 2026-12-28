@@ -315,18 +315,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             if info["menu"] != nil { Self.devLog("menu: " + app.buildMenu().items.map { $0.isSeparatorItem ? "—" : $0.title }.joined(separator: " | ")); return }
             if let demo = info["demo"] as? String, let physics = app.overlayWindow?.catView.physics {
                 // Run a habit's demo and take pictures of the cat (its own window) every 0.2 s for 3 s.
-                switch demo {
-                case "typing": app.runDemoBurst()
-                case "foot": physics.demoFoot()
-                case "pet": physics.demoPetting()
-                case "earbuds": physics.demoEarbuds()
-                case "grumpy": physics.demoGrumpyTail()
-                case "yarn": physics.demoYarn()
-                case "groom": physics.demoGrooming()
-                case "wake": physics.demoWakeUp()
-                case "password": physics.demoCoverEyes()
-                default: app.runMosquitoDemo()
-                }
+                Habit(rawValue: demo)?.show(physics)
                 if let folder = info["snap"] as? String, let number = app.overlayWindow?.windowNumber {
                     try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
                     for i in 0..<15 {
@@ -1037,17 +1026,70 @@ private struct CatTab: View {
     }
 }
 
+/// What the cat does by itself, for the list in Settings › Fun: its name, when it happens, and how to show it now.
+private enum Habit: String, CaseIterable {
+    case typing, foot, password, pet, grumpy, earbuds, yarn, groom, mosquito, yawn, wake
+
+    var name: String {
+        switch self {
+        case .typing: return Loc.habitTyping
+        case .foot: return Loc.habitFoot + " 🐾"
+        case .password: return Loc.habitPassword + " 🙈"
+        case .pet: return Loc.habitPet
+        case .grumpy: return Loc.habitGrumpy + " 💢"
+        case .earbuds: return Loc.habitEarbuds + " 🎧"
+        case .yarn: return Loc.habitYarn + " 🧶"
+        case .groom: return Loc.habitGroom
+        case .mosquito: return Loc.habitMosquito + " 🦟"
+        case .yawn: return Loc.habitYawn + " 🥱"
+        case .wake: return Loc.habitWake
+        }
+    }
+
+    var when: String {
+        func idle(_ chance: Double) -> String { Loc.habitIdleWhen(Int((1 / chance).rounded())) }
+        switch self {
+        case .typing: return Loc.habitTypingWhen
+        case .foot: return Loc.habitFootWhen
+        case .password: return Loc.habitPasswordWhen
+        case .pet: return Loc.habitPetWhen
+        case .grumpy: return Loc.habitGrumpyWhen
+        case .earbuds: return Loc.habitEarbudsWhen
+        case .yarn: return idle(CatPhysics.yarnChanceWhenIdle)
+        case .groom: return idle(CatPhysics.groomChanceWhenIdle)
+        case .mosquito: return idle(CatPhysics.mosquitoChanceWhenIdle)
+        case .yawn: return Loc.habitYawnWhen
+        case .wake: return Loc.habitWakeWhen
+        }
+    }
+
+    func show(_ physics: CatPhysics) {
+        switch self {
+        case .typing: physics.demoTyping()
+        case .foot: physics.demoFoot()
+        case .password: physics.demoCoverEyes()
+        case .pet: physics.demoPetting()
+        case .grumpy: physics.demoGrumpyTail()
+        case .earbuds: physics.demoEarbuds()
+        case .yarn: physics.demoYarn()
+        case .groom: physics.demoGrooming()
+        case .mosquito: physics.summonMosquito()
+        case .yawn: physics.demoYawn()
+        case .wake: physics.demoWakeUp()
+        }
+    }
+}
+
 private struct FunTab: View {
     @ObservedObject var model: SettingsModel
-    private var physics: CatPhysics? { model.app?.overlayWindow?.catView.physics }
+    @State private var habit = Habit.typing
 
     private func toggle(_ title: String, _ key: ReferenceWritableKeyPath<CatSettings, Bool>) -> some View {
         Toggle(title, isOn: model.binding({ model.settings[keyPath: key] }, { model.settings[keyPath: key] = $0 }))
     }
 
-    /// A habit the cat always has, with a button that shows it.
-    private func habit(_ title: String, demo: @escaping () -> Void) -> some View {
-        LabeledContent(title) { Button(Loc.demo, action: demo) }
+    private func show(_ habit: Habit) {
+        if let physics = model.app?.overlayWindow?.catView.physics { habit.show(physics) }
     }
 
     var body: some View {
@@ -1057,17 +1099,22 @@ private struct FunTab: View {
                 toggle(Loc.showMouseClickBubbles, \.showMouseBadges)
                 toggle(Loc.showKeyLabels, \.showKeyLegends)
             }
-            Section(Loc.theCatSHabits) {
-                habit(Loc.typesWhenYouPress) { model.app?.runDemoBurst() }
-                habit(Loc.n3KeysAtOnce) { physics?.demoFoot() }
-                habit(Loc.closesItsEyesWhen) { physics?.demoPetting() }
-                habit(Loc.wearsAirPodsWithHeadphones) { physics?.demoEarbuds() }
-                habit(Loc.aMosquitoVisitsWhile) { model.app?.runMosquitoDemo() }
-                habit(Loc.getsGrumpyIfYou) { physics?.demoGrumpyTail() }
-                habit(Loc.playsWithABall) { physics?.demoYarn() }
-                habit(Loc.groomsItself) { physics?.demoGrooming() }
-                habit(Loc.wakesUpAfterA) { physics?.demoWakeUp() }
-                habit(Loc.coversItsEyesWhile) { physics?.demoCoverEyes() }
+            Section {
+                LabeledContent(Loc.pickAHabit) {
+                    HStack {
+                        Picker(Loc.pickAHabit, selection: $habit) {
+                            ForEach(Habit.allCases, id: \.self) { Text($0.name) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .onChange(of: habit) { show($0) }   // picking one shows it once; Demo shows it again
+                        Button(Loc.demo) { show(habit) }
+                    }
+                }
+            } header: {
+                Text(Loc.theCatSHabits)
+            } footer: {   // always as high as two lines, so the window keeps its size from one habit to the next
+                Text(habit.when).frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
             }
         }
     }

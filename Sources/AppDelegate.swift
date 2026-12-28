@@ -543,10 +543,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SettingsWindow.shared.languageChanged()
     }
 
-    func runMosquitoDemo() {
-        overlayWindow.catView.physics.summonMosquito()
-    }
-
     func setScale(_ scale: CGFloat) {
         overlayWindow.applyScale(scale)
         catLink.applyScale(scale)
@@ -825,15 +821,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func resetPosition() {
         overlayWindow.resetPosition()
         catLink.resetPosition()
-    }
-
-    func runDemoBurst() {
-        let keys: [PhysicalKey] = [.w, .a, .s, .d, .f, .j, .o, .e, .space, .leftShift]
-        for (idx, k) in keys.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.13) { [weak self] in
-                self?.overlayWindow.catView.physics.triggerKeyDown(k)
-            }
-        }
     }
 
     @objc func relaunchApp() {

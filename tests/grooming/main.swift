@@ -218,6 +218,92 @@ for i in 0..<rounds {
 let demoCat = Cat()
 for move in GroomingPlan.Move.allCases { demo("demo of \(move)", demoCat) }
 
+/// Demos of two habits, one soon after the other (picking one in Settings shows it at once): the first ends, and a moment
+/// later the cat shows only the second.
+let demos: [(name: String, show: (Cat) -> Void)] = [
+    ("typing", { $0.physics.demoTyping(at: $0.now) }), ("foot", { $0.physics.demoFoot(at: $0.now) }),
+    ("covered eyes", { $0.physics.demoCoverEyes(at: $0.now) }), ("petting", { $0.physics.demoPetting(at: $0.now) }),
+    ("grumpy", { $0.physics.demoGrumpyTail(at: $0.now) }), ("AirPods", { $0.physics.demoEarbuds(at: $0.now) }),
+    ("yarn", { $0.physics.demoYarn(at: $0.now) }), ("grooming", { $0.physics.demoGrooming(at: $0.now) }),
+    ("mosquito", { $0.physics.summonMosquito(now: $0.now) }), ("yawn", { $0.physics.demoYawn(at: $0.now) }),
+    ("waking up", { $0.physics.demoWakeUp(at: $0.now) }),
+]
+func habits(_ p: CatPhysics) -> Set<String> {
+    var habits: Set<String> = []
+    if p.keyGlow.values.contains(where: { $0 > 0.3 }) { habits.insert("typing") }
+    if p.hindFootActive.value > 0.3 { habits.insert("foot") }
+    if p.coverLevel > 0.3 { habits.insert("covered eyes") }
+    if p.petHeadIntensity > 0.3 { habits.insert("petting") }
+    if p.angerLevel > 0.3 || p.tailLash > 0.3 { habits.insert("grumpy") }
+    if p.earbudPhase != .off { habits.insert("AirPods") }
+    if p.isPlayingYarn { habits.insert("yarn") }
+    if p.groomPose.level > 0.3 { habits.insert("grooming") }
+    if let m = p.mosquito, !m.fleeing { habits.insert("mosquito") }
+    if p.isYawning { habits.insert("yawn") }
+    if p.sleepiness > 0.5 || p.stretchLevel > 0.2 { habits.insert("waking up") }
+    return habits
+}
+let partOf = ["foot": "typing", "waking up": "yawn"]   // the foot presses keys, waking up has a yawn
+for first in demos {
+    for second in demos where second.name != first.name {
+        for wait in [0.4, 1.2, 3.0, 5.0] {
+            let cat = Cat()
+            first.show(cat)
+            cat.run(wait)
+            second.show(cat)
+            var early: Set<String> = [], seen: Set<String> = []
+            for i in 0..<360 {
+                cat.step()
+                if i < 54 { early.formUnion(habits(cat.physics)) } else { seen.formUnion(habits(cat.physics)) }
+            }
+            let name = "demo of \(second.name), \(wait) s after \(first.name)"
+            check(early.union(seen).contains(second.name), "\(name): the cat doesn't show it")
+            seen.subtract([second.name, partOf[second.name] ?? ""])
+            check(seen.isEmpty, "\(name): the cat still shows \(seen.sorted())")
+        }
+    }
+}
+
+/// The same demo again while it's on: the ball and the mosquito go on from where they are.
+do {
+    let yarnCat = Cat(), mosquitoCat = Cat()
+    for _ in 0..<2 {
+        yarnCat.physics.demoYarn(at: yarnCat.now)
+        mosquitoCat.physics.summonMosquito(now: mosquitoCat.now)
+        yarnCat.run(1.5)
+        mosquitoCat.run(1.5)
+    }
+    check((yarnCat.physics.yarn?.age ?? 0) > 2.9, "demo of the yarn, twice: the ball starts over")
+    check((mosquitoCat.physics.mosquito?.age ?? 0) > 2.9, "demo of the mosquito, twice: it starts over")
+}
+
+/// A habit picked with the keyboard: that key doesn't end the demo, nor does the mouse after it.
+do {
+    let cat = Cat()
+    cat.pressKey()
+    cat.step()
+    cat.physics.demoGrooming(at: cat.now)
+    cat.run(0.15)
+    cat.releaseKey()
+    cat.moveMouse()
+    cat.run(1)
+    check(cat.physics.groomPose.level > 0.3, "demo picked with a key: the key ends it")
+}
+
+/// The yawn's demo: a mouse move doesn't end it, a key does.
+for byKey in [false, true] {
+    demoCat.physics.demoYawn(at: demoCat.now)
+    demoCat.run(0.7)
+    if byKey { demoCat.pressKey() } else { demoCat.moveMouse() }
+    demoCat.run(0.3)
+    let name = "demo of the yawn, \(byKey ? "a key press" : "a mouse move")"
+    check(demoCat.physics.isYawning != byKey, "\(name): \(byKey ? "it doesn't stop" : "it stops")")
+    demoCat.releaseKey()
+    demoCat.run(1.5)
+    check(!demoCat.physics.isYawning, "\(name): it goes on too long")
+    checkAtRest(demoCat, name)
+}
+
 /// A two-minute pause after a mouse move. Returns when the cat yawned in it, if it did.
 func yawnInPause(_ cat: Cat) -> Double? {
     let p = cat.physics, end = cat.now + 120
