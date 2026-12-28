@@ -705,9 +705,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// At launch, and each time Settings opens (after the folder is read again): wear the chosen look as its file is now
-    /// (an AI agent may have changed it), or another if it's gone or no longer valid (LookLibrary.preferred). The four
-    /// built-in cats are saved as looks at the first start (an update from 1.5 keeps the cat and eye color worn so far),
-    /// and again whenever the folder has no looks.
+    /// (an AI agent may have changed it), or another if it's gone or no longer valid (LookLibrary.preferred). Someone new
+    /// to Whisku starts with Huahua. The four built-in cats are saved as looks at the first start (an update from 1.5
+    /// keeps the cat and eye color worn so far), and again whenever the folder has no looks.
     /// `notifyFriend`: tell Cat Link if the base cat or eye color changed (from Settings; at launch Cat Link sends them
     /// when it starts).
     func applySelectedLook(notifyFriend: Bool = false) {
@@ -721,7 +721,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         library.makeExtraLooks(again: wasEmpty)   // TenMillion and Huahua, once (again if the folder was empty)
         library.findBuiltinLooks()
-        if library.selected.flatMap({ library.look($0) }) == nil { library.selected = library.preferred(for: settings.coatTheme) }
+        if library.selected.flatMap({ library.look($0) }) == nil {
+            library.selected = library.preferred(for: settings.coatTheme, firstStart: settings.isFirstStart)
+        }
         if let file = library.selected, let look = library.look(file) {
             // Colors picked but not saved stay on the cat (only for this look; wear lays them on).
             if ColorDraft.shared.file != nil && ColorDraft.shared.file != file { ColorDraft.shared.clear() }

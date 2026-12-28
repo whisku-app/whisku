@@ -62,10 +62,13 @@ struct CatSettings {
     EyeColorTheme eyeTheme = EyeColorTheme::NeonChartreuse;
     int posX = -99999;
     int posY = -99999;
+    bool isFirstStart = false;   // nothing of Whisku's is saved on this PC yet: someone new to it
 
     void loadFromRegistry() {
         HKEY hKey = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Whisku", 0, KEY_READ, &hKey) != ERROR_SUCCESS) return;
+        const LSTATUS opened = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Whisku", 0, KEY_READ, &hKey);
+        isFirstStart = opened == ERROR_FILE_NOT_FOUND;
+        if (opened != ERROR_SUCCESS) return;
         auto readDword = [&](const wchar_t* name, DWORD defVal) -> DWORD {
             DWORD val = defVal, sz = sizeof(val);
             if (RegQueryValueExW(hKey, name, nullptr, nullptr, (LPBYTE)&val, &sz) == ERROR_SUCCESS) return val;

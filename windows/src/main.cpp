@@ -2151,9 +2151,11 @@ inline bool returnToDefault(const std::wstring& file) {
     return true;
 }
 
-/// The look to wear when the worn one is gone: a plain look on `coat`'s base (its built-in look, unless that was
-/// deleted), else any look on that base, else the first in the list. "" if there's none.
-inline std::wstring preferred(CatCoatTheme coat) {
+/// The look to wear when none is chosen, or the worn one is gone: Huahua for someone new to Whisku (`firstStart`); else a
+/// plain look on `coat`'s base (its built-in look, unless that was deleted), else any look on that base, else the first in
+/// the list. "" if there's none.
+inline std::wstring preferred(CatCoatTheme coat, bool firstStart = false) {
+    if (const std::wstring huahua = builtinFileFor(L"look:Huahua"); firstStart && find(huahua)) return huahua;
     const Entry* onBase = nullptr;
     for (const auto& e : entries()) {
         const look::Look* l = find(e.file);
@@ -2313,9 +2315,9 @@ void setLook(AppState& app, const std::wstring& file) {
 }
 
 /// At launch, and each time Settings opens: read the folder again, then wear the chosen look as its file is now (an AI
-/// agent may have changed it), or another if it's gone or no longer valid (looks::preferred). The four built-in cats are
-/// saved as looks at the first start (an update from 1.5 keeps the cat and eye color worn so far), and again whenever
-/// the folder has no looks.
+/// agent may have changed it), or another if it's gone or no longer valid (looks::preferred). Someone new to Whisku starts
+/// with Huahua. The four built-in cats are saved as looks at the first start (an update from 1.5 keeps the cat and eye
+/// color worn so far), and again whenever the folder has no looks.
 /// A changed base cat or eye color is saved and sent to Cat Link (wearSettings); `notifyFriend` false (at launch, Reset)
 /// also saves the settings when nothing changed.
 void applySelectedLook(AppState& app, bool notifyFriend = false) {
@@ -2330,7 +2332,7 @@ void applySelectedLook(AppState& app, bool notifyFriend = false) {
     }
     looks::makeExtraLooks(wasEmpty);   // TenMillion and Huahua, once (again if the folder was empty)
     looks::findBuiltinLooks();
-    if (!looks::find(looks::selected())) looks::setSelected(looks::preferred(app.settings.coatTheme));
+    if (!looks::find(looks::selected())) looks::setSelected(looks::preferred(app.settings.coatTheme, app.settings.isFirstStart));
     if (const look::Look* l = looks::find(looks::selected())) {
         wear(app, *l);
         if (!notifyFriend) app.settings.saveToRegistry();
@@ -4767,6 +4769,9 @@ std::string lookLibrarySelfTest(const std::wstring& fixtures, int& failures) {
         expect(looks::entries().size() == before + extraCount && allBuiltin && looks::isBuiltin(black) && looks::isBuiltin(siameseFile)
                && !looks::isBuiltin(L"a-mochi.whiskulook"),
                "the extra looks are saved and, like the four cats, count as built-in (no Delete); others don't");
+        const look::Look* firstCat = looks::find(looks::preferred(CatCoatTheme::ClassicBlack, true));
+        expect(firstCat && firstCat->name == looks::localName("Huahua") && looks::preferred(CatCoatTheme::ClassicBlack) == black
+               && looks::preferred(CatCoatTheme::Siamese) == siameseFile, "someone new to Whisku starts with Huahua; others keep their cat");
         looks::makeExtraLooks(false);
         expect(looks::entries().size() == before + extraCount, "they're saved only once");
         if (!extraFiles.empty()) {
@@ -6975,6 +6980,7 @@ int runSettingsSelfTest() {
         loaded.loadFromRegistry();
         check(loaded.footEasterEgg && loaded.petInteraction && loaded.earbudAnimation && loaded.mosquitoVisits,
               "Fun: the demos run, and the cat's habits are always on");
+        check(!loaded.isFirstStart, "once Whisku has saved something, it isn't a first start");
         {   // Grumpy tail: warning, last warning, grumpy (tail tucked, petting calms it faster), calm again
             CatPhysics p;
             InputEngine eng; eng.externalFeed = true;

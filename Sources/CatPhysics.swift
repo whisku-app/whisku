@@ -116,6 +116,9 @@ enum EyeColorTheme: String, CaseIterable {
 final class CatSettings {
     static let shared = CatSettings()
 
+    /// Whisku has never run on this Mac before: every version saves the day's count as it starts (InputEngine).
+    let isFirstStart: Bool
+
     var showKeyBadges: Bool {
         didSet { UserDefaults.standard.set(showKeyBadges, forKey: "Whisku.ShowKeyBadges") }
     }
@@ -158,6 +161,7 @@ final class CatSettings {
 
     private init() {
         let d = UserDefaults.standard
+        isFirstStart = d.object(forKey: "Whisku.StatsDay") == nil
         showKeyBadges = d.object(forKey: "Whisku.ShowKeyBadges") as? Bool ?? true
         showMouseBadges = d.object(forKey: "Whisku.ShowMouseBadges") as? Bool ?? true
         showKeyLegends = d.object(forKey: "Whisku.ShowKeyLegends") as? Bool ?? true

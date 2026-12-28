@@ -207,9 +207,11 @@ final class LookLibrary {
         }
     }
 
-    /// The look to wear when the worn one is gone: a plain look on `coat`'s base (its built-in look, unless that was
-    /// deleted), else any look on that base, else the first in the list.
-    func preferred(for coat: CatCoatTheme) -> String? {
+    /// The look to wear when none is chosen, or the worn one is gone: Huahua for someone new to Whisku (`firstStart`);
+    /// else a plain look on `coat`'s base (its built-in look, unless that was deleted), else any look on that base, else
+    /// the first in the list.
+    func preferred(for coat: CatCoatTheme, firstStart: Bool = false) -> String? {
+        if firstStart, let huahua = builtinFiles["look:Huahua"], looks[huahua] != nil { return huahua }
         let onBase = entries.filter { looks[$0.file]?.base == coat.lookBase }
         return (onBase.first { looks[$0.file]?.parts.isEmpty == true } ?? onBase.first ?? entries.first)?.file
     }
@@ -609,6 +611,9 @@ final class LookLibrary {
                    && extraFiles.allSatisfy(fresh.isBuiltin) && fresh.isBuiltin(black) && fresh.isBuiltin(siameseFile)
                    && !fresh.isBuiltin("a-mochi.whiskulook"),
                    "the extra looks are saved and, like the four cats, count as built-in (no Delete); others don't")
+            expect(fresh.preferred(for: .classicBlack, firstStart: true).flatMap { fresh.look($0) }?.name == localName(of: "Huahua")
+                   && fresh.preferred(for: .classicBlack) == black && fresh.preferred(for: .siamese) == siameseFile,
+                   "someone new to Whisku starts with Huahua; others keep their cat")
             fresh.makeExtraLooks(again: false)
             expect(fresh.entries.count == before + BuiltinLooks.extras.count, "they're saved only once")
             if let file = extraFiles.first, let original = fm.contents(atPath: builtins.appendingPathComponent(file).path) {
