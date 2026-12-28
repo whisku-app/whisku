@@ -32,12 +32,12 @@
 - **休息提醒**：工作满一小时（或你设定的时间）后，它会招手提醒你休息。
 - **AI 助手提醒**：[Claude Code](https://claude.com/claude-code) 或 [Codex](https://openai.com/codex/) 的会话完成或等你确认时，小猫头上弹出气泡。
 - **小习惯**：摸它会闭眼，你离开时它会打盹，一直摸它的尾巴会生气，你输入密码时它会捂住眼睛。
-- **按你的喜好**：4 款猫咪皮肤、3 种键盘配色、6 种瞳色、5 档大小，支持 7 种语言。还可以在 whisku.app 上[画一只自己的猫](https://whisku.app/zh/look/)，自己动手或让你的 AI 来画，再导入 Whisku。
+- **按你的喜好**：6 款猫咪皮肤、3 种键盘配色、6 种瞳色、5 档大小，支持 7 种语言。还可以在 whisku.app 上[画一只自己的猫](https://whisku.app/zh/look/)，自己动手或让你的 AI 来画，再导入 Whisku。
 - **小巧**：不到 2 MB，在两个系统上都是原生程序，会自动更新。
 
-| 经典小黑猫（Whisku） | 暹罗猫 | 美短 | 橘白猫 |
+| 经典小黑猫（Whisku） | 暹罗猫 | 美短 | 花花 |
 | :---: | :---: | :---: | :---: |
-| <img src="assets/coat-classicBlack.webp" width="200" alt="经典小黑猫"/> | <img src="assets/coat-siamese.webp" width="200" alt="暹罗猫"/> | <img src="assets/coat-shorthair.webp" width="200" alt="美国短毛猫"/> | <img src="assets/coat-orangeWhite.webp" width="200" alt="橘白猫"/> |
+| <img src="assets/coat-classicBlack.webp" width="200" alt="经典小黑猫"/> | <img src="assets/coat-siamese.webp" width="200" alt="暹罗猫"/> | <img src="assets/coat-shorthair.webp" width="200" alt="美国短毛猫"/> | <img src="assets/coat-huahua.webp" width="200" alt="花花：白底带橘色和棕色花斑的小猫"/> |
 
 ## 安装
 
