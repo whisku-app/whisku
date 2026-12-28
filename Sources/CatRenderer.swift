@@ -203,6 +203,12 @@ enum CatRenderer {
         // 8. Front Arms / Paws (over torso & keyboard/mouse with crisp separation outlines / Siamese chocolate socks!)
         drawFrontPaws(in: ctx, seatX: seatX, seatY: seatY, breath: breath, physics: physics, coat: coat)
 
+        // 8a. Grooming: the tongue, over the paw or the chest it licks
+        if physics.groomPose.tongue > 0.02 {
+            drawGroomTongue(in: ctx, from: physics.mouthCanvasPoint, to: physics.groomTongueTip,
+                            bend: -physics.groomPose.side * physics.groomPose.stroke * 1.2)
+        }
+
         // 8b. AirPods (in the ears, or held on top of the paws while putting them on / taking them off)
         if let pose = physics.earbudPose {
             drawEarbuds(in: ctx, physics: physics, pose: pose, behindHead: false)
@@ -1242,9 +1248,11 @@ enum CatRenderer {
         let fold = physics.earFold.value
         let twitch = physics.earTwitch.value * 0.045
 
-        let flat = max(0, min(1, physics.angerLevel))
-        drawEar3D(in: ctx, isLeft: true, yawRad: yawRad, pitchRad: pitchRad, fold: fold, twitch: twitch, flat: flat, coat: coat)
-        drawEar3D(in: ctx, isLeft: false, yawRad: yawRad, pitchRad: pitchRad, fold: fold, twitch: -twitch, flat: flat, coat: coat)
+        for isLeft in [true, false] {
+            let press = physics.groomEarPress(isLeft: isLeft)   // the paw washing over this ear
+            drawEar3D(in: ctx, isLeft: isLeft, yawRad: yawRad, pitchRad: pitchRad, fold: fold + press * 0.8,
+                      twitch: isLeft ? twitch : -twitch, flat: max(0, min(1, max(physics.angerLevel, press * 0.4))), coat: coat)
+        }
 
         ctx.restoreGState()
     }
@@ -1492,7 +1500,13 @@ enum CatRenderer {
         let hunt = max(0, min(1, physics.huntIntensity.value))
 
         // Subtle feline eye angle (straightens slightly when wide-eyed hunting!)
-        ctx.rotate(by: sign * (0.06 * (1.0 - hunt * 0.6)))
+        let washing = physics.groomEyeClosure   // grooming: closing to a short round arc (0…1)
+        ctx.rotate(by: sign * (0.06 * (1.0 - hunt * 0.6) * (1 - washing)))
+        if washing > 0.97 {
+            drawGroomingArc(in: ctx, color: closedColor, shown: 1)
+            ctx.restoreGState()
+            return
+        }
 
         // Eyes grow rounder & slightly larger in full hunting focus!
         let rx: CGFloat = 12.0 + hunt * 1.1
@@ -1531,6 +1545,19 @@ enum CatRenderer {
                                 width: 2 * rx + 4, height: 2 * ry * (1 - closure)))
         }
 
+        if washing > 0 {   // the whole outline shrinks onto the arc, so it's never a jump from open to closed
+            let opening = CGMutablePath(), turn = CGFloat.pi / 24
+            func outline(_ a: CGFloat) -> CGPoint {   // a: around the eye, 0…2π
+                let x = 9 * cos(a)
+                return CGPoint(x: rx * cos(a) + (x - rx * cos(a)) * washing,
+                               y: ry * sin(a) + (groomingArcY(x) - ry * sin(a)) * washing)
+            }
+            opening.addLines(between: (0..<48).map { outline(CGFloat($0) * turn) })
+            opening.closeSubpath()
+            ctx.addPath(opening)
+            ctx.clip()
+        }
+
         // Luminous chartreuse iris; as the lid closes (asleep) the sliver left turns to the closed eyes' color.
         let shut: CGFloat = { let t = max(0, min(1, (closure - 0.75) / 0.2)); return t * t * (3 - 2 * t) }()
         func irisColor(_ c: NSColor) -> NSColor {   // only where the closed color differs (else every color stays as it was)
@@ -1547,7 +1574,8 @@ enum CatRenderer {
         let normalW: CGFloat = 5.0 * pScale
         let normalH: CGFloat = 13.5 * min(1.12, pScale)
         let huntDiameter: CGFloat = 18.8 // huge round boba pupil leaving an electric chartreuse ring!
-        let pupilW = normalW + (huntDiameter - normalW) * hunt
+        // Gone just before grooming eyes shut, so it never cuts their line in two.
+        let pupilW = (normalW + (huntDiameter - normalW) * hunt) * (1 - CatPhysics.smoothstep(0.45, 0.78, washing))
         let pupilH = normalH + (huntDiameter - normalH) * hunt
         let pupilRect = CGRect(x: px - pupilW * 0.5, y: py - pupilH * 0.5, width: pupilW, height: pupilH)
         // Photo-sampled hazel: #DAB257 outside, a narrow #8D9180 ring by the pupil.
@@ -1579,7 +1607,21 @@ enum CatRenderer {
         }
 
         ctx.restoreGState()
+        drawGroomingArc(in: ctx, color: closedColor, shown: CatPhysics.smoothstep(0.75, 0.97, washing))
         ctx.restoreGState()
+    }
+
+    /// The closed eye of a grooming cat, eye-local: a round arc, 18 wide and 5 deep.
+    private static func groomingArcY(_ x: CGFloat) -> CGFloat { 3.5 - 5 * (x / 9) * (x / 9) }
+    /// `shown` 0…1: the line growing to its full width as the lids meet.
+    private static func drawGroomingArc(in ctx: Canvas, color: NSColor, shown: CGFloat) {
+        guard shown > 0.01 else { return }
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(2.6 * shown)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: -9, y: groomingArcY(-9)))
+        ctx.addQuadCurve(to: CGPoint(x: 9, y: groomingArcY(9)), control: CGPoint(x: 0, y: 8.5))
+        ctx.strokePath()
     }
 
     private static func drawWhiskers3D(
@@ -1661,7 +1703,16 @@ enum CatRenderer {
             return CGPoint(x: shoulder.x + (paw.x - shoulder.x) * k + sign * 12 * cover,
                            y: shoulder.y + (paw.y - shoulder.y) * k)
         }
-        let leftRoot = coverRoot(leftShoulder, paw: lPos, sign: -1), rightRoot = coverRoot(rightShoulder, paw: rPos, sign: 1)
+        // Grooming: one paw rises to the mouth and the ear on a slim arm too. It starts at the side of the chest and bends
+        // little: with the elbow out, as when covering, an arm this short folds over itself.
+        let groomLeft = physics.groomRaise(isLeft: true), groomRight = physics.groomRaise(isLeft: false)
+        func groomElbow(_ mid: CGPoint, root: CGPoint, paw: CGPoint, sign: CGFloat, _ raise: CGFloat) -> CGPoint {
+            let elbow = CGPoint(x: (sign < 0 ? min(root.x, paw.x) : max(root.x, paw.x)) - sign * 6, y: (root.y + paw.y) * 0.5 + 6)
+            return CGPoint(x: mid.x + (elbow.x - mid.x) * raise, y: mid.y + (elbow.y - mid.y) * raise)
+        }
+        var leftRoot = coverRoot(leftShoulder, paw: lPos, sign: -1), rightRoot = coverRoot(rightShoulder, paw: rPos, sign: 1)
+        leftRoot.x -= 16 * groomLeft
+        rightRoot.x += 16 * groomRight
 
         // Left arm
         let sits = frontLegsSitting(physics)
@@ -1669,23 +1720,24 @@ enum CatRenderer {
             drawIdleFrontLeg(in: ctx, top: idleLegTop(seatX: seatX, seatY: seatY, sign: -1), bottom: idleLegBottom(seatX: seatX, seatY: seatY, sign: -1),
                              isLeft: true, coat: coat)
         } else {
-            let mid = coverElbow(physics.isEarbudGesture
+            let mid = groomElbow(coverElbow(physics.isEarbudGesture
                 ? CGPoint(x: min(leftShoulder.x, lPos.x) - 22, y: (leftShoulder.y + lPos.y) * 0.5)
                 : CGPoint(
                     x: (leftShoulder.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 8 : 4),
                     y: (leftShoulder.y + lPos.y) * 0.5 - 6
-                ), shoulder: leftRoot, paw: lPos, sign: -1)
+                ), shoulder: leftRoot, paw: lPos, sign: -1), root: leftRoot, paw: lPos, sign: -1, groomLeft)
             drawLimb(
                 in: ctx,
                 start: leftRoot,
                 control: mid,
                 end: lPos,
-                startWidth: armWidth,
+                startWidth: armWidth - 4.5 * groomLeft * (1 - cover),
                 endWidth: pawWidth,
                 outlineOnLeftSide: false,
                 outlineAlpha: 0.78,
                 coat: coat,
-                coverOutline: cover,
+                coverOutline: max(cover, groomLeft),
+                wrist: groomLeft * -physics.groomPose.wrist,
                 palm: physics.swattingLeftPaw == true ? CatPhysics.smoothstep(8, 30, lDist) : 0,
                 look: (front: .leftArmFront, back: .leftArmBack, innerIsLeftEdge: false),
                 frontArm: true
@@ -1697,12 +1749,12 @@ enum CatRenderer {
             drawIdleFrontLeg(in: ctx, top: idleLegTop(seatX: seatX, seatY: seatY, sign: 1), bottom: idleLegBottom(seatX: seatX, seatY: seatY, sign: 1),
                              isLeft: false, coat: coat)
         } else {
-            let mid = coverElbow(physics.isEarbudGesture
+            let mid = groomElbow(coverElbow(physics.isEarbudGesture
                 ? CGPoint(x: max(rightShoulder.x, rPos.x) + 22, y: (rightShoulder.y + rPos.y) * 0.5)
                 : CGPoint(
                     x: (rightShoulder.x + rPos.x) * 0.5 + 4,
                     y: (rightShoulder.y + rPos.y) * 0.5 - 6
-                ), shoulder: rightRoot, paw: rPos, sign: 1)
+                ), shoulder: rightRoot, paw: rPos, sign: 1), root: rightRoot, paw: rPos, sign: 1, groomRight)
             // Waving: the palm turns to the viewer as the paw rises (0 at rest, 1 raised; CatPhysics's wave raises
             // the paw to y = 146).
             let rest = CatPhysics.rightPawRest
@@ -1713,12 +1765,13 @@ enum CatRenderer {
                 start: rightRoot,
                 control: mid,
                 end: rPos,
-                startWidth: armWidth,
+                startWidth: armWidth - 4.5 * groomRight * (1 - cover),
                 endWidth: pawWidth,
                 outlineOnLeftSide: true,
                 outlineAlpha: 0.78,
                 coat: coat,
-                coverOutline: cover,
+                coverOutline: max(cover, groomRight),
+                wrist: groomRight * physics.groomPose.wrist,
                 palm: max(CatPhysics.smoothstep(0.35, 0.85, raised),
                           physics.swattingLeftPaw == false ? CatPhysics.smoothstep(8, 30, rDist) : 0),
                 look: (front: .rightArmFront, back: .rightArmBack, innerIsLeftEdge: true),
@@ -1979,6 +2032,7 @@ enum CatRenderer {
         outlineAlpha: CGFloat,
         coat: CatCoatTheme,
         coverOutline: CGFloat = 0,
+        wrist: CGFloat = 0,   // the paw turned from where the forearm points (radians)
         palm: CGFloat = 0,
         look lookParts: (front: LookPart, back: LookPart, innerIsLeftEdge: Bool)? = nil,
         frontArm: Bool = false
@@ -2109,7 +2163,7 @@ enum CatRenderer {
             let tan = quadTangent(start, control, end, t: 1)
             let len = max(0.001, hypot(tan.x, tan.y))
             let dir = CGPoint(x: tan.x / len, y: tan.y / len)
-            let angle = atan2(dir.y, dir.x) + .pi / 2   // turns local "up" (-y) to the paw's direction
+            let angle = atan2(dir.y, dir.x) + .pi / 2 + wrist   // turns local "up" (-y) to the paw's direction
             // Both sides have the outline round the toe end; only the front has the two toe lines.
             ctx.saveGState()
             ctx.setAlpha(notCovering)
@@ -2189,8 +2243,8 @@ enum CatRenderer {
             ctx.setStrokeColor(line.withAlphaComponent(lineAlpha).cgColor)
             // The toes point the way the paw points (along the forearm), as on every other paw.
             let tan = quadTangent(start, control, end, t: 1)
-            let len = max(0.001, hypot(tan.x, tan.y))
-            let dir = CGPoint(x: tan.x / len, y: tan.y / len), perp = CGPoint(x: -dir.y, y: dir.x)
+            let points = atan2(tan.y, tan.x) + wrist
+            let dir = CGPoint(x: cos(points), y: sin(points)), perp = CGPoint(x: -dir.y, y: dir.x)
             // The outline goes round the toe end only (as on the sitting paw), not across the wrist.
             strokeToeEnd(in: ctx, pawRect: pawRect, end: end, angle: atan2(dir.y, dir.x) + .pi / 2, pawR: pawR)
             for k in [-1.0, 1.0] as [CGFloat] {
@@ -2447,6 +2501,33 @@ enum CatRenderer {
 
         // Front wing
         wing(-2.6 + flap * 0.35, alpha: 0.72)
+        ctx.restoreGState()
+    }
+
+    /// A small pink tongue from the mouth to the fur it licks: a rounded tip with a crease down the middle. `bend` (canvas
+    /// points) bows it as it drags along the fur.
+    private static func drawGroomTongue(in ctx: Canvas, from mouth: CGPoint, to tip: CGPoint, bend: CGFloat) {
+        let dx = tip.x - mouth.x, dy = tip.y - mouth.y, length = hypot(dx, dy) + 2
+        let half = min(3.9, 1.6 + length * 0.35)
+        ctx.saveGState()
+        ctx.translateBy(x: mouth.x, y: mouth.y)
+        ctx.rotate(by: atan2(dy, dx) - .pi / 2)
+        // Narrow at the lips, widest near the tip.
+        let path = CGMutablePath(), bow = bend * min(1, length / 10)
+        path.move(to: CGPoint(x: -half * 0.55, y: 0))
+        path.addCurve(to: CGPoint(x: 0, y: length), control1: CGPoint(x: -half * 1.25 + bow, y: length * 0.45), control2: CGPoint(x: -half * 1.1, y: length))
+        path.addCurve(to: CGPoint(x: half * 0.55, y: 0), control1: CGPoint(x: half * 1.1, y: length), control2: CGPoint(x: half * 1.25 + bow, y: length * 0.45))
+        path.addQuadCurve(to: CGPoint(x: -half * 0.55, y: 0), control: CGPoint(x: 0, y: -1.4))
+        path.closeSubpath()
+        ctx.setFillColor(rgb(0xF08FA4).cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.setStrokeColor(rgb(0xD4677F).cgColor)
+        ctx.setLineWidth(0.9)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: 0, y: 0.8))
+        ctx.addQuadCurve(to: CGPoint(x: bow * 0.6, y: length * 0.6), control: CGPoint(x: bow * 0.3, y: length * 0.35))
+        ctx.strokePath()
         ctx.restoreGState()
     }
 

@@ -126,6 +126,12 @@ public:
         // 8. Front Paws (Idle Sitting & Dynamic Reaching)
         drawFrontPaws(g, seatX, seatY, breath, physics, coat);
 
+        // 8a. Grooming: the tongue, over the paw or the chest it licks
+        if (physics.groomPose.tongue > 0.02f) {
+            drawGroomTongue(g, physics.mouthCanvasPoint(), physics.groomTongueTip(),
+                            -physics.groomPose.side * physics.groomPose.stroke * 1.2f);
+        }
+
         // 8b. AirPods (in the ears, or held on top of the paws while putting them on / taking them off)
         if (hasEarbuds) drawEarbuds(g, physics, earbudPose, false);
 
@@ -849,6 +855,30 @@ public:
         g.Restore(st);
     }
 
+    /// A small pink tongue from the mouth to the fur it licks: a rounded tip with a crease down the middle. `bend` (canvas
+    /// points) bows it as it drags along the fur.
+    template <class G> static void drawGroomTongue(G& g, Pt mouth, Pt tip, float bend) {
+        using namespace Gdiplus;
+        const float dx = tip.x - mouth.x, dy = tip.y - mouth.y, length = std::hypot(dx, dy) + 2.0f;
+        const float half = std::min(3.9f, 1.6f + length * 0.35f), bow = bend * std::min(1.0f, length / 10.0f);
+        GraphicsState st = g.Save();
+        g.TranslateTransform(mouth.x, mouth.y);
+        g.RotateTransform(std::atan2(dy, dx) * RadToDeg - 90.0f);
+        GraphicsPath path;   // narrow at the lips, widest near the tip
+        path.AddBezier(PointF(-half * 0.55f, 0.0f), PointF(-half * 1.25f + bow, length * 0.45f), PointF(-half * 1.1f, length), PointF(0.0f, length));
+        path.AddBezier(PointF(0.0f, length), PointF(half * 1.1f, length), PointF(half * 1.25f + bow, length * 0.45f), PointF(half * 0.55f, 0.0f));
+        addQuadBezier(path, { half * 0.55f, 0.0f }, { 0.0f, -1.4f }, { -half * 0.55f, 0.0f });
+        path.CloseFigure();
+        SolidBrush pink(rgb(0xF08FA4));
+        g.FillPath(&pink, &path);
+        GraphicsPath crease;
+        addQuadBezier(crease, { 0.0f, 0.8f }, { bow * 0.3f, length * 0.35f }, { bow * 0.6f, length * 0.6f });
+        Pen pen(rgb(0xD4677F), 0.9f);
+        pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound);
+        g.DrawPath(&pen, &crease);
+        g.Restore(st);
+    }
+
     /// The 💢 anger mark, drawn as four small red curved strokes (no emoji font needed).
     template <class G> static void drawAngerMark(G& g, Pt center, float size, float alpha) {
         using namespace Gdiplus;
@@ -931,9 +961,11 @@ private:
         float fold = physics.earFold.value;
         float twitch = physics.earTwitch.value * 0.045f;
 
-        float flat = std::clamp(physics.angerLevel, 0.0f, 1.0f);   // grumpy airplane ears
-        drawEar3D(g, true, yawRad, pitchRad, fold, twitch, flat, coat);
-        drawEar3D(g, false, yawRad, pitchRad, fold, -twitch, flat, coat);
+        for (bool isLeft : { true, false }) {
+            const float press = physics.groomEarPress(isLeft);   // the paw washing over this ear
+            const float flat = std::clamp(std::max(physics.angerLevel, press * 0.4f), 0.0f, 1.0f);   // grumpy airplane ears
+            drawEar3D(g, isLeft, yawRad, pitchRad, fold + press * 0.8f, isLeft ? twitch : -twitch, flat, coat);
+        }
         g.Restore(st);
     }
 
@@ -1318,7 +1350,13 @@ private:
         }
 
         float hunt = std::clamp(physics.huntIntensity.value, 0.0f, 1.0f);
-        g.RotateTransform(sign * (0.06f * (1.0f - hunt * 0.6f)) * RadToDeg);
+        const float washing = physics.groomEyeClosure();   // grooming: closing to a short round arc (0…1)
+        g.RotateTransform(sign * (0.06f * (1.0f - hunt * 0.6f) * (1.0f - washing)) * RadToDeg);
+        if (washing > 0.97f) {
+            drawGroomingArc(g, closedCol, 1.0f);
+            g.Restore(st);
+            return;
+        }
 
         float rx = 12.0f + hunt * 1.1f;
         float ry = 10.8f + hunt * 1.8f;
@@ -1352,6 +1390,18 @@ private:
             g.SetClip(opening, CombineModeIntersect);
         }
 
+        if (washing > 0.0f) {   // the whole outline shrinks onto the arc, so it's never a jump from open to closed
+            PointF outline[48];
+            for (int i = 0; i < 48; ++i) {   // around the eye
+                const float a = i * 3.14159265f / 24.0f, x = 9.0f * std::cos(a);
+                const float ex = rx * std::cos(a), ey = ry * std::sin(a);
+                outline[i] = PointF(ex + (x - ex) * washing, ey + (groomingArcY(x) - ey) * washing);
+            }
+            GraphicsPath opening;
+            opening.AddPolygon(outline, 48);
+            g.SetClip(&opening, CombineModeIntersect);
+        }
+
         // As the lid closes (asleep) the sliver left turns to the closed eyes' color.
         const float shutT = std::clamp((closure - 0.75f) / 0.2f, 0.0f, 1.0f), shut = shutT * shutT * (3 - 2 * shutT);
         const bool closedDiffers = closedCol.GetValue() != eyeCol.GetValue();   // else every color stays as it was
@@ -1367,7 +1417,8 @@ private:
         float normalW = 5.0f * pScale;
         float normalH = 13.5f * std::min(1.12f, pScale);
         float huntDiam = 18.8f;
-        float pupilW = normalW + (huntDiam - normalW) * hunt;
+        // Gone just before grooming eyes shut, so it never cuts their line in two.
+        float pupilW = (normalW + (huntDiam - normalW) * hunt) * (1.0f - CatPhysics::smoothstep(0.45f, 0.78f, washing));
         float pupilH = normalH + (huntDiam - normalH) * hunt;
 
         // Reference iris colors, blended only in a narrow ring around the moving pupil.
@@ -1392,7 +1443,21 @@ private:
         }
 
         g.Restore(cs);
+        drawGroomingArc(g, closedCol, CatPhysics::smoothstep(0.75f, 0.97f, washing));
         g.Restore(st);
+    }
+
+    /// The closed eye of a grooming cat, eye-local: a round arc, 18 wide and 5 deep.
+    static float groomingArcY(float x) { return 3.5f - 5.0f * (x / 9.0f) * (x / 9.0f); }
+    /// `shown` 0…1: the line growing to its full width as the lids meet.
+    template <class G> static void drawGroomingArc(G& g, Gdiplus::Color color, float shown) {
+        using namespace Gdiplus;
+        if (shown <= 0.01f) return;
+        GraphicsPath arc;
+        addQuadBezier(arc, { -9.0f, groomingArcY(-9.0f) }, { 0.0f, 8.5f }, { 9.0f, groomingArcY(9.0f) });
+        Pen pen(color, 2.6f * shown);
+        pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound);
+        g.DrawPath(&pen, &arc);
     }
 
     template <class G> static void drawWhiskers3D(G& g, float yawRad, float pitchRad, const CatPhysics& physics, CatCoatTheme coat) {
@@ -1451,7 +1516,16 @@ private:
             float k = 0.32f * cover;
             return { sh.x + (paw.x - sh.x) * k + sign * 12.0f * cover, sh.y + (paw.y - sh.y) * k };
         };
+        // Grooming: one paw rises to the mouth and the ear on a slim arm too. It starts at the side of the chest and bends
+        // little: with the elbow out, as when covering, an arm this short folds over itself.
+        const float groomLeft = physics.groomRaise(true), groomRight = physics.groomRaise(false);
+        auto groomElbow = [](Pt mid, Pt root, Pt paw, float sign, float raise) -> Pt {
+            const Pt elbow{ (sign < 0 ? std::min(root.x, paw.x) : std::max(root.x, paw.x)) - sign * 6.0f, (root.y + paw.y) * 0.5f + 6.0f };
+            return { mid.x + (elbow.x - mid.x) * raise, mid.y + (elbow.y - mid.y) * raise };
+        };
         Pt leftRoot = coverRoot(leftShoulder, lPos, -1.0f), rightRoot = coverRoot(rightShoulder, rPos, 1.0f);
+        leftRoot.x -= 16.0f * groomLeft;
+        rightRoot.x += 16.0f * groomRight;
 
         const auto sits = frontLegsSitting(physics);
         if (sits.first) {
@@ -1461,9 +1535,10 @@ private:
                 ? Pt{ std::min(leftShoulder.x, lPos.x) - 22.0f, (leftShoulder.y + lPos.y) * 0.5f }
                 : Pt{ (leftShoulder.x + lPos.x) * 0.5f - (physics.leftPawOnMouse ? 8.0f : 4.0f),
                       (leftShoulder.y + lPos.y) * 0.5f - 6.0f };
-            drawLimb(g, leftRoot, coverElbow(mid, leftRoot, lPos, -1.0f), lPos, armWidth, pawWidth, false, 0.78f, coat, cover,
+            mid = groomElbow(coverElbow(mid, leftRoot, lPos, -1.0f), leftRoot, lPos, -1.0f, groomLeft);
+            drawLimb(g, leftRoot, mid, lPos, armWidth - 4.5f * groomLeft * (1.0f - cover), pawWidth, false, 0.78f, coat, std::max(cover, groomLeft),
                      physics.swattingPaw() == 1 ? CatPhysics::smoothstep(8.0f, 30.0f, lDist) : 0.0f,
-                     LimbLook{ look::Part::LeftArmFront, look::Part::LeftArmBack, false }, true);
+                     LimbLook{ look::Part::LeftArmFront, look::Part::LeftArmBack, false }, true, groomLeft * -physics.groomPose.wrist);
         }
 
         if (sits.second) {
@@ -1479,8 +1554,9 @@ private:
                 ? std::max(0.0f, std::min(1.0f, (rest.y - rPos.y) / (rest.y - 146.0f))) : 0.0f;
             float palm = std::max(CatPhysics::smoothstep(0.35f, 0.85f, raised),
                                   physics.swattingPaw() == 0 ? CatPhysics::smoothstep(8.0f, 30.0f, rDist) : 0.0f);
-            drawLimb(g, rightRoot, coverElbow(mid, rightRoot, rPos, 1.0f), rPos, armWidth, pawWidth, true, 0.78f, coat, cover, palm,
-                     LimbLook{ look::Part::RightArmFront, look::Part::RightArmBack, true }, true);
+            mid = groomElbow(coverElbow(mid, rightRoot, rPos, 1.0f), rightRoot, rPos, 1.0f, groomRight);
+            drawLimb(g, rightRoot, mid, rPos, armWidth - 4.5f * groomRight * (1.0f - cover), pawWidth, true, 0.78f, coat, std::max(cover, groomRight), palm,
+                     LimbLook{ look::Part::RightArmFront, look::Part::RightArmBack, true }, true, groomRight * physics.groomPose.wrist);
         }
     }
 
@@ -1832,8 +1908,9 @@ private:
     }
 
     /// `frontArm`: a front arm (fillArm's two layers, the sitting legs' lines); otherwise the hind leg, as it was.
+    /// `wrist`: the paw turned from where the forearm points (radians).
     template <class G> static void drawLimb(G& g, Pt start, Pt ctrl, Pt end, float startW, float endW, bool outlineOnLeft, float outlineAlpha, CatCoatTheme coat, float coverOutline = 0.0f, float palm = 0.0f,
-                         std::optional<LimbLook> limbLook = std::nullopt, bool frontArm = false) {
+                         std::optional<LimbLook> limbLook = std::nullopt, bool frontArm = false, float wrist = 0.0f) {
         using namespace Gdiplus;
         constexpr int steps = 14;
         std::vector<PointF> leftEdge, rightEdge;
@@ -1956,14 +2033,18 @@ private:
             g.DrawLines(&op, outerEdge.data() + 3, (INT)outerEdge.size() - 4);
         }
 
+        auto pawDirection = [&] {
+            const Pt tan = quadTangent(start, ctrl, end, 1.0f);
+            const float angle = std::atan2(tan.y, tan.x) + wrist;
+            return Pt{ std::cos(angle), std::sin(angle) };
+        };
+
         // The paw, pointing the way the forearm ends: its front (outline + two toe lines, as when sitting) or,
         // while waving or swatting (`palm`), its back (one pad, its narrow tip toward the toes). While it covers
         // its eyes, the cover lines below take over, cross-fading with these.
         float notCovering = 1.0f - std::min(1.0f, coverOutline * 1.4f);
         if (notCovering > 0.001f) {
-            Pt tan = quadTangent(start, ctrl, end, 1.0f);
-            float len = std::max(0.001f, std::hypot(tan.x, tan.y));
-            Pt dir{ tan.x / len, tan.y / len }, perp{ -dir.y, dir.x };
+            const Pt dir = pawDirection(), perp{ -dir.y, dir.x };
             // Both sides have the outline round the toe end; only the front has the two toe lines.
             Color base = pawLineColor(coat);
             Pen outline(Color((BYTE)(base.GetA() * notCovering), base.GetR(), base.GetG(), base.GetB()), 1.3f);
@@ -2025,9 +2106,7 @@ private:
                 }
             }
             // The toes point the way the paw points (along the forearm), as on every other paw.
-            Pt tan = quadTangent(start, ctrl, end, 1.0f);
-            float len = std::max(0.001f, std::hypot(tan.x, tan.y));
-            Pt dir{ tan.x / len, tan.y / len }, perp{ -dir.y, dir.x };
+            const Pt dir = pawDirection(), perp{ -dir.y, dir.x };
             strokeToeEnd(g, cp, pawRect, end, dir, pawR);   // the outline goes round the toe end only, not across the wrist
             for (float k : { -1.0f, 1.0f }) {
                 PointF tip(end.x + dir.x * pawR * 0.80f + perp.x * k * pawR * 0.34f,

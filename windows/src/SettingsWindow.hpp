@@ -28,7 +28,7 @@ enum Id : int {
     IdRestartAdmin, IdRunAsAdmin, IdLanguage, IdStartWithWindows, IdAlwaysOnTop, IdFullScreenOverlay, IdClickThrough, IdMoveToCorner,
     IdCoat, IdImportLook, IdDeleteLook, IdMakeLook, IdEyesColor, IdOutlineColor, IdNoseColor, IdMouthColor, IdOutlineOff, IdNoseOff, IdMouthOff, IdResetColors, IdSaveColors, IdReturnToDefault,
     IdKeyboard, IdSize,
-    IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoWake, IdDemoCover,
+    IdKeyBubbles, IdMouseBubbles, IdKeyLabels, IdDemoTyping, IdDemoFoot, IdDemoPet, IdDemoEarbuds, IdDemoMosquito, IdDemoGrumpy, IdDemoYarn, IdDemoGroom, IdDemoWake, IdDemoCover,
     IdClaudeOn, IdClaudeSound, IdTryDone, IdTryNeeds, IdSetUpHooks, IdCopyHooks, IdSetUpCodex, IdCopyCodex,
     IdBreakMinutes, IdBreakPreview,
     IdCreateCode, IdJoinCode, IdJoin, IdReconnect, IdCopyCode, IdDisconnect, IdPause, IdShowFriend, IdNickname,
@@ -530,6 +530,7 @@ inline void buildFun(AppState& app, Builder& b) {
         b.labelButton(Loc::aMosquitoVisitsWhileIt(), demo, IdDemoMosquito);
         b.labelButton(Loc::getsGrumpyIfYouKeep(), demo, IdDemoGrumpy);
         b.labelButton(Loc::playsWithABallOf(), demo, IdDemoYarn);
+        b.labelButton(Loc::groomsItself(), demo, IdDemoGroom);
         b.labelButton(Loc::wakesUpAfterA(), demo, IdDemoWake);
         b.labelButton(Loc::coversItsEyesWhileYou(), demo, IdDemoCover);
     });
@@ -950,6 +951,7 @@ inline void onCommand(AppState& app, int id, int notification) {
         case IdDemoMosquito: app.physics.summonMosquito(); break;
         case IdDemoGrumpy: app.physics.demoGrumpyTail(); break;
         case IdDemoYarn: app.physics.demoYarn(); break;
+        case IdDemoGroom: app.physics.demoGrooming(); break;
         case IdDemoWake: app.physics.demoWakeUp(); break;
         case IdDemoCover: app.physics.demoCoverEyes(); break;
         case IdClaudeOn:

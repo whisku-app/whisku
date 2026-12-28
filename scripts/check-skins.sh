@@ -51,7 +51,7 @@ for name,source in [('LegacyRenderer',subprocess.check_output(['git','-C',str(ro
 PY
 swiftc -module-cache-path "$CHECK_DIR/cache" \
  "$ROOT/Sources/Localization.swift" "$ROOT/Sources/Strings.swift" "$ROOT/Sources/KeyMap.swift" "$ROOT/Sources/InputEngine.swift" "$CHECK_DIR/CoatPatterns.swift" "$ROOT/Sources/LookFile.swift" "$ROOT/Sources/BuiltinLooks.swift" "$ROOT/Sources/LookPaint.swift" "$ROOT/Sources/Canvas.swift" "$ROOT/Sources/GPUCanvas.swift" "$ROOT/Sources/LookPictures.swift" "$ROOT/Sources/LookFallback.swift" \
- "$CHECK_DIR/CatPhysics.swift" "$CHECK_DIR/LegacyRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
+ "$CHECK_DIR/CatPhysics.swift" "$ROOT/Sources/Grooming.swift" "$CHECK_DIR/LegacyRenderer.swift" "$CHECK_DIR/CurrentRenderer.swift" \
  "$ROOT/tests/skins/main.swift" -o "$CHECK_DIR/check" \
  -framework AppKit -framework CoreGraphics -framework QuartzCore -framework IOKit -framework ApplicationServices
 "$CHECK_DIR/check" "${1:-$CHECK_DIR}"

@@ -533,9 +533,10 @@ final class CatPhysics {
         tailTuck = grumpy ? min(1, tailTuck + dt * 2.5) : max(0, tailTuck - dt * 2.0)
     }
 
-    // MARK: Idle life: a ball of yarn, a mosquito, a yawn, and waking up from a long nap
+    // MARK: Idle life: a ball of yarn, a mosquito, grooming, a yawn, and waking up from a long nap
 
-    // While you're away, each pause gets one roll 15–28 s in: a ball of yarn (10%) or a mosquito (3%), never both.
+    // While you're away, each pause gets one roll 15–28 s in: a ball of yarn (10%), a mosquito (5%) or one of the
+    // five ways it grooms itself (15% together, 3% each), never two of them.
     // 5–15 s before the cat dozes off it may yawn (10%). It dozes off 60 s after your last input (or the game of
     // yarn). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a minute
     // (the same rolls again) and dozes off again. Any key, mouse move or petting ends all of it at once.
@@ -543,7 +544,8 @@ final class CatPhysics {
     static let wakeUpDuration: Double = 3.5        // stretch, then yawn, then eyes open
     static let lookAroundDuration: Double = 60
     static let yarnChanceWhenIdle = 0.1
-    static let mosquitoChanceWhenIdle = 0.03
+    static let mosquitoChanceWhenIdle = 0.05
+    static let groomChanceWhenIdle = 0.15
     static let yawnChanceBeforeDoze = 0.1
     static let yawnBeforeDoze: ClosedRange<Double> = 5...15   // how long before dozing off
     static let idleYawnDuration: CGFloat = 1.9
@@ -596,6 +598,7 @@ final class CatPhysics {
     private var yarnAt: CFTimeInterval = 0         // when the yarn rolls in this stretch (0 = not this time)
     private var yarnEnd: CFTimeInterval = 0
     private var mosquitoAt: CFTimeInterval = 0     // when a mosquito comes this stretch (0 = not this time)
+    private var groomAt: CFTimeInterval = 0        // when the cat grooms itself this stretch (0 = not this time)
     private var yawnLead: Double?                  // yawn this long before dozing off (nil = not this time)
     private var keysHeld = false                   // a key is down (held keys aren't a pause)
     private var idleYawnStart: CFTimeInterval = -100
@@ -636,16 +639,19 @@ final class CatPhysics {
         if lookAround > 20 { rollIdleMoments(at: now + Self.wakeUpDuration + Double.random(in: 10...min(40, lookAround - 10))) }
     }
 
-    /// One roll for this stretch: the yarn or a mosquito at `time` (or neither), and whether the cat yawns before it
-    /// dozes off.
+    /// One roll for this stretch: the yarn, a mosquito or grooming at `time` (or nothing), and whether the cat yawns
+    /// before it dozes off.
     private func rollIdleMoments(at time: CFTimeInterval) {
         let roll = Double.random(in: 0..<1)
-        yarnAt = roll < Self.yarnChanceWhenIdle ? time : 0
-        mosquitoAt = roll >= Self.yarnChanceWhenIdle && roll < Self.yarnChanceWhenIdle + Self.mosquitoChanceWhenIdle ? time : 0
+        let yarnEnds = Self.yarnChanceWhenIdle, mosquitoEnds = yarnEnds + Self.mosquitoChanceWhenIdle
+        yarnAt = roll < yarnEnds ? time : 0
+        mosquitoAt = roll >= yarnEnds && roll < mosquitoEnds ? time : 0
+        groomAt = roll >= mosquitoEnds && roll < mosquitoEnds + Self.groomChanceWhenIdle ? time : 0
         yawnLead = Double.random(in: 0..<1) < Self.yawnChanceBeforeDoze ? Double.random(in: Self.yawnBeforeDoze) : nil
     }
 
-    /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off and the nap clock starts over.
+    /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off, grooming stops and the nap clock
+    /// starts over.
     private func resetIdleLife(lastActivity: CFTimeInterval) {
         idleSince = lastActivity
         napSince = 0
@@ -653,8 +659,9 @@ final class CatPhysics {
         wakeStart = -100
         idleYawnStart = -100
         yarnEnd = 0
+        stopGrooming()
         if lastActivity > 0 { rollIdleMoments(at: lastActivity + Double.random(in: 15...28)) }
-        else { yarnAt = 0; mosquitoAt = 0; yawnLead = nil }   // no input yet (just launched): nothing to wait from
+        else { yarnAt = 0; mosquitoAt = 0; groomAt = 0; yawnLead = nil }   // no input yet (just launched): nothing to wait from
         if var ball = yarn, ball.escapeFrom == nil {
             ball.escapeFrom = ball.x
             ball.escapeAge = 0
@@ -668,9 +675,9 @@ final class CatPhysics {
         }
     }
 
-    /// Something else is going on: no yarn, mosquito or yawn starts now.
+    /// Something else is going on: no yarn, mosquito, grooming or yawn starts now.
     private var idleMomentBlocked: Bool {
-        keysHeld || wantsAttention || bubblesShowing || isCheering || isGrumpy || isEarbudGesture || mosquito != nil || yarn != nil
+        keysHeld || wantsAttention || bubblesShowing || isCheering || isGrumpy || isEarbudGesture || mosquito != nil || yarn != nil || grooming != nil
             || sleepiness > 0.3 || angerLevel > 0.05 || coverLevel > 0.01 || stretchLevel > 0.001 || wakeDrowsy > 0.001
     }
 
@@ -695,7 +702,7 @@ final class CatPhysics {
                 startWakeUp(now: now, lookAround: Self.lookAroundDuration)
             }
         }
-        // Time for the yarn, or a mosquito?
+        // Time for the yarn, a mosquito or grooming?
         if yarnAt > 0 && now >= yarnAt {
             yarnAt = 0
             if !idleMomentBlocked { startYarn(now: now, demo: false) }
@@ -703,6 +710,10 @@ final class CatPhysics {
         if mosquitoAt > 0 && now >= mosquitoAt {
             mosquitoAt = 0
             if !idleMomentBlocked && CatSettings.shared.mosquitoVisits { startMosquito() }
+        }
+        if groomAt > 0 && now >= groomAt {
+            groomAt = 0
+            if !idleMomentBlocked { startGrooming(.random(GroomingPlan.Move.allCases.randomElement()!)) }
         }
 
         // Wake-up poses, and a yawn of its own before dozing off.
@@ -736,6 +747,7 @@ final class CatPhysics {
             if done { yarnEnd = min(yarnEnd, now) }
         }
         playLevel += ((isPlayingYarn ? 1 : 0) - playLevel) * min(1, dt * 4)
+        updateGrooming(dt: dt)
     }
 
     static func yarnScriptX(age: CGFloat) -> CGFloat {
@@ -796,6 +808,115 @@ final class CatPhysics {
         if !rightPawTyping && !wantsAttention, let p = yarnPawTarget() {
             rightPaw.target = p
         }
+    }
+
+    // MARK: Grooming
+
+    /// The session going on: its plan (GroomingPlan) and how far into it the cat is.
+    private(set) var grooming: (plan: GroomingPlan, age: CGFloat)?
+    private(set) var groomPose = GroomPose()
+    /// The eyes closing to a round arc, and the ear under the paw: springs, so they never jump.
+    private var groomEyes = Spring1D(0), groomEar = Spring1D(0)
+
+    /// 0…1: how far the eyes are closed for grooming.
+    var groomEyeClosure: CGFloat { max(0, min(1, groomEyes.value)) }
+    /// 0…1: how far a paw is raised to groom.
+    func groomRaise(isLeft: Bool) -> CGFloat { (groomPose.side < 0) == isLeft ? groomPose.raise : 0 }
+    /// How much more an ear is folded, under the paw that wipes over it.
+    func groomEarPress(isLeft: Bool) -> CGFloat { (groomPose.side < 0) == isLeft ? groomEar.value : 0 }
+
+    /// If the cat is still grooming, it gets out of that pose first (updateGrooming).
+    func startGrooming(_ plan: GroomingPlan) { grooming = (plan, 0) }
+
+    private func stopGrooming() { grooming = nil }
+
+    private var groomDemo = 0
+
+    /// Demo: each press shows the next of the five.
+    func demoGrooming(at timestamp: CFTimeInterval? = nil) {
+        let moves = GroomingPlan.Move.allCases, plan = GroomingPlan.random(moves[groomDemo % moves.count])
+        groomDemo += 1
+        sleepiness = 0
+        startGrooming(plan)
+        idleDemoUntil = (timestamp ?? CACurrentMediaTime()) + 0.2 + Double(plan.duration)   // 0.2: out of the pose before
+    }
+
+    private func updateGrooming(dt: CGFloat) {
+        // These start without a key or a mouse move, or during the demo.
+        if wantsAttention || isCheering || isEarbudGesture || angerLevel > 0.05 || coverLevel > 0.01
+            || petHeadIntensity > 0.2 || petBodyIntensity > 0.2 { stopGrooming() }
+        if let g = grooming, g.age > 0 || (groomPose.level == 0 && groomPose.raise == 0) {
+            let age = g.age + dt
+            grooming = age < g.plan.duration ? (g.plan, age) : nil
+        }
+        if let g = grooming, g.age > 0 {
+            groomPose = g.plan.pose(at: g.age)
+        } else {   // stopped, or the next one is waiting: out of the pose in a moment
+            groomPose.level = max(0, groomPose.level - dt * 7)
+            groomPose.raise = max(0, groomPose.raise - dt * 7)
+            groomPose.tongue = max(0, groomPose.tongue - dt * 14)
+            groomPose.eyes = 0; groomPose.ear = 0
+        }
+        groomEyes.target = groomPose.eyes
+        groomEyes.step(dt: dt, stiffness: 340, damping: 36)   // open again within 0.3 s; any stiffer is unstable at 25 fps
+        groomEar.target = groomPose.ear
+        groomEar.step(dt: dt, stiffness: 300, damping: 17)   // springs back with a small wobble
+    }
+
+    /// Where the raised paw goes. It waits still by the mouth for the head to lick it; then it goes up past the cheek to
+    /// the foot of the ear, and comes down another way, close over the eye.
+    private var groomPawPoint: CGPoint {
+        let side = groomPose.side, isLeft = side < 0
+        let seat = CatPhysics.seatAnchor.x + bodyShiftX.value
+        let mouth = CGPoint(x: seat + side * (13 + groomPose.spot), y: 161 - groomPose.spot * 1.5)
+        guard groomPose.reach > 0 else { return mouth }
+        let foot = earFootPoint(isLeft: isLeft), eye = eyeCanvasPoint(isLeft: isLeft)
+        let ear = CGPoint(x: foot.x + side * 3, y: foot.y)
+        func curve(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ t: CGFloat) -> CGPoint {
+            let u = 1 - t
+            return CGPoint(x: u * u * a.x + 2 * u * t * b.x + t * t * c.x, y: u * u * a.y + 2 * u * t * b.y + t * t * c.y)
+        }
+        return groomPose.wipe > 0
+            ? curve(ear, CGPoint(x: eye.x - side * 5, y: eye.y + 2), mouth, groomPose.wipe)
+            : curve(mouth, CGPoint(x: ear.x + side * 12, y: 148), ear, groomPose.reach)
+    }
+
+    /// The middle of an ear's base, a little up the ear.
+    private func earFootPoint(isLeft: Bool) -> CGPoint {
+        let e = earCornersNow(isLeft: isLeft)
+        func at(_ inner: CGFloat, _ outer: CGFloat, _ tip: CGFloat) -> CGFloat { inner * 0.4 + outer * 0.45 + tip * 0.15 }
+        return headCanvasPoint(x: at(e.inner.x, e.outer.x, e.tip.x), y: at(e.inner.y, e.outer.y, e.tip.y), z: at(e.inner.z, e.outer.z, e.tip.z))
+    }
+
+    /// The tip of the tongue: it lies on the fur it licks (the paw, or a spot on the chest) and is drawn along it, while
+    /// the head moves up ahead of it.
+    var groomTongueTip: CGPoint {
+        let mouth = mouthCanvasPoint, side = groomPose.side, isLeft = side < 0
+        let fur: CGPoint
+        if groomPose.raise > 0 {
+            let paw = isLeft ? leftPaw.point : rightPaw.point
+            fur = CGPoint(x: paw.x - side * 3, y: paw.y - 5.5 - groomPose.stroke * 2)
+        } else {
+            fur = CGPoint(x: CatPhysics.seatAnchor.x + bodyShiftX.value + side * (11 + groomPose.spot * 3),
+                          y: 192 - groomPose.stroke * 9)
+        }
+        let dx = fur.x - mouth.x, dy = fur.y - mouth.y, length = max(0.001, hypot(dx, dy))
+        let reach = min(12, length) / length * groomPose.tongue
+        return CGPoint(x: mouth.x + dx * reach, y: mouth.y + dy * reach)
+    }
+
+    private func applyGroomingPaw() {
+        guard grooming != nil else { return }
+        if leftPawOnMouse {   // only in a demo, which a mouse move doesn't end: the paw stays off the mouse
+            leftPaw.target = CatPhysics.leftPawRest
+            leftPawOnMouse = false
+        }
+        guard groomPose.raise > 0.001 else { return }
+        let isLeft = groomPose.side < 0
+        guard !(isLeft ? leftPawTyping : rightPawTyping) else { return }
+        let rest = isLeft ? CatPhysics.leftPawRest : CatPhysics.rightPawRest, p = groomPawPoint
+        let target = CGPoint(x: rest.x + (p.x - rest.x) * groomPose.raise, y: rest.y + (p.y - rest.y) * groomPose.raise)
+        if isLeft { leftPaw.target = target; leftPawOnMouse = false } else { rightPaw.target = target }
     }
 
     // MARK: Demos (Settings › Fun): show a habit on demand
@@ -1051,10 +1172,14 @@ final class CatPhysics {
     }
 
     /// Canvas point at the middle of an eye, as CatRenderer.drawEye3D places it.
-    func eyeCanvasPoint(isLeft: Bool) -> CGPoint {
-        let sign: CGFloat = isLeft ? -1 : 1
-        let p = CatRenderer.projectHead3D(x: sign * 17.2, y: -2, z: 27.5,
-                                          yawRad: headYaw.value * 0.5, pitchRad: headPitch.value * 0.36).pt
+    func eyeCanvasPoint(isLeft: Bool) -> CGPoint { headCanvasPoint(x: isLeft ? -17.2 : 17.2, y: -2, z: 27.5) }
+
+    /// Canvas point just under the mouth, where the tongue comes out.
+    var mouthCanvasPoint: CGPoint { headCanvasPoint(x: 0, y: 13, z: 29) }
+
+    /// Canvas point of a spot on the head (head-local 3D), following its turn, nod and tilt.
+    private func headCanvasPoint(x: CGFloat, y: CGFloat, z: CGFloat) -> CGPoint {
+        let p = CatRenderer.projectHead3D(x: x, y: y, z: z, yawRad: headYaw.value * 0.5, pitchRad: headPitch.value * 0.36).pt
         let a = headTilt.value, hc = headCenter
         return CGPoint(x: hc.x + p.x * cos(a) - p.y * sin(a), y: hc.y + p.x * sin(a) + p.y * cos(a))
     }
@@ -1224,7 +1349,8 @@ final class CatPhysics {
     /// Same inputs as the renderer's ear drawing (see CatRenderer.drawEarsLayer).
     private func earCornersNow(isLeft: Bool) -> (inner: CatRenderer.EarPoint, outer: CatRenderer.EarPoint, tip: CatRenderer.EarPoint, angle: CGFloat) {
         let twitch = earTwitch.value * 0.045
-        return CatRenderer.earCorners(isLeft: isLeft, fold: earFold.value, twitch: isLeft ? twitch : -twitch, flat: angerLevel)
+        return CatRenderer.earCorners(isLeft: isLeft, fold: earFold.value + groomEarPress(isLeft: isLeft) * 0.8, twitch: isLeft ? twitch : -twitch,
+                                       flat: max(angerLevel, groomEarPress(isLeft: isLeft) * 0.4))
     }
 
     /// An AirPod held in a paw sits at the paw's inner top, so the paw stays outside the bud
@@ -1374,7 +1500,7 @@ final class CatPhysics {
         if !keyGlow.isEmpty || !floatingKeycaps.isEmpty || sparkles.contains(where: { !$0.isSleepZ && $0.note == nil }) {
             return .full
         }
-        if isBlinking || yarn != nil || mosquito != nil || isCheering || isEarbudGesture || tailTouchStart > 0
+        if isBlinking || yarn != nil || mosquito != nil || grooming != nil || groomPose.level > 0.01 || groomEyeClosure > 0.01 || isCheering || isEarbudGesture || tailTouchStart > 0
             || now < grumpyUntil || angerLevel > 0.01 || tailWarning > 0
             || petHeadIntensity > 0.01 || petBodyIntensity > 0.01 { return .full }
         if fastestMotion() > Self.gentleMotion { return .full }
@@ -1451,8 +1577,8 @@ final class CatPhysics {
         updateIdleLife(now: now, dt: dt, lastActivity: lastAnyActivity, keysDown: !activeKeys.isEmpty)
         let demoSleep = now < demoNapUntil
         // Dozing starts 60 s after the last input or the last game of yarn (playing resets the clock), not while a
-        // mosquito is around, and not before the cat is done waking up.
-        let dozeFrom = max(lastAnyActivity + Self.dozeDelay, max(awakeUntil, max(yarnEnd > 0 ? yarnEnd + Self.dozeDelay : 0, yarn != nil || mosquito != nil ? now + 1 : 0)))
+        // mosquito is around or it grooms itself, and not before the cat is done waking up.
+        let dozeFrom = max(lastAnyActivity + Self.dozeDelay, max(awakeUntil, max(yarnEnd > 0 ? yarnEnd + Self.dozeDelay : 0, yarn != nil || mosquito != nil || grooming != nil ? now + 1 : 0)))
         // A yawn of its own a little before dozing off (if this stretch rolled one, and nothing else is going on).
         if let lead = yawnLead, activeKeys.isEmpty, lastAnyActivity > 0, now >= dozeFrom - lead {
             yawnLead = nil
@@ -1630,6 +1756,7 @@ final class CatPhysics {
         updateClaudeReactions(now: now, dt: dt)
         applyMosquitoSwat()
         applyIdleLifePaws()
+        applyGroomingPaw()
         applyCoverEyesPaws()
 
         // Hind foot target (3rd simultaneous key!)
@@ -1673,6 +1800,14 @@ final class CatPhysics {
             bodySquash.target -= 0.08 * stretchLevel
             headOffsetY.target += 10 * stretchLevel - 4 * yawnLevel
             earFold.target += 0.12 * stretchLevel + 0.3 * yawnLevel
+        }
+        if groomPose.level > 0 {   // grooming: the head goes to the fur, the weight to the other leg, the shoulders round
+            let g = groomPose
+            headOffsetY.target += (g.drop - headOffsetY.target) * g.level
+            earFold.target += (0.25 - earFold.target) * g.level
+            bodyShiftX.target += (g.side * g.lean - bodyShiftX.target) * g.level
+            bodyTilt.target += (g.side * g.lean * 0.005 - bodyTilt.target) * g.level
+            bodySquash.target -= 0.055 * g.hunch * g.level
         }
         if isPlayingYarn {   // lean toward the ball, ears forward
             bodyShiftX.target = 7
@@ -1760,8 +1895,10 @@ final class CatPhysics {
             headYaw.target *= 1 - coverLevel
             headPitch.target += (0.22 - headPitch.target) * coverLevel
         }
-        let headStiff: CGFloat = 88 + hunt * 75
-        let headDamp: CGFloat = 14.5 + hunt * 4.5
+        headYaw.target += (groomPose.side * groomPose.yaw - headYaw.target) * groomPose.level
+        headPitch.target += (groomPose.pitch - headPitch.target) * groomPose.level
+        let headStiff: CGFloat = 88 + hunt * 75 + groomPose.level * 130   // quick enough to follow each lick
+        let headDamp: CGFloat = 14.5 + hunt * 4.5 + groomPose.level * 9.5
         headYaw.step(dt: dt, stiffness: headStiff, damping: headDamp)
         headPitch.step(dt: dt, stiffness: headStiff, damping: headDamp)
 
@@ -1769,6 +1906,7 @@ final class CatPhysics {
         if now - lastPetTime > 0.28 {
             headTilt.target = bodyTilt.target * 0.45 + headYaw.value * (0.11 + hunt * 0.05) - headYaw.value * headPitch.value * 0.04
         }
+        headTilt.target += (groomPose.side * groomPose.tilt - headTilt.target) * groomPose.level
         headTilt.step(dt: dt, stiffness: 130, damping: 16)
 
         // Eyes lead slightly ahead of the 2.5D head turn
@@ -1854,6 +1992,19 @@ final class CatPhysics {
 // MARK: - Still pictures (`--look-preview`)
 
 extension CatPhysics {
+    /// The cat at one moment of a grooming session.
+    func setGroomingPicture(_ plan: GroomingPlan, at age: CGFloat) {
+        let g = plan.pose(at: age)
+        groomPose = g
+        groomEyes.value = g.eyes; groomEar.value = g.ear
+        headYaw.value = g.side * g.yaw; headPitch.value = g.pitch; headTilt.value = g.side * g.tilt; headOffsetY.value = g.drop
+        bodyShiftX.value = g.side * g.lean; bodyTilt.value = g.side * g.lean * 0.005; bodySquash.value = 1 - 0.055 * g.hunch
+        earFold.value = 0.25
+        guard g.raise > 0 else { return }
+        let paw = groomPawPoint
+        if g.side < 0 { leftPaw.x.value = paw.x; leftPaw.y.value = paw.y } else { rightPaw.x.value = paw.x; rightPaw.y.value = paw.y }
+    }
+
     /// Sets states the live cat only reaches over time (napping, grumpy, covering its eyes...) for one still picture.
     func setPictureState(sleepiness: CGFloat = 0, anger: CGFloat = 0, tailTuck: CGFloat = 0, cover: CGFloat = 0,
                          leftTyping: Bool = false, rightTyping: Bool = false, leftOnMouse: Bool = false) {

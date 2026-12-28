@@ -11,6 +11,7 @@
 #include <algorithm>
 #include "KeyMap.hpp"
 #include "InputEngine.hpp"
+#include "Grooming.hpp"
 
 enum class CatCoatTheme : int {
     ClassicBlack = 0,
@@ -240,15 +241,16 @@ public:
     float tailTuck = 0.0f;
     bool isGrumpy() const { return nowSeconds() < grumpyUntil_; }
 
-    // Idle life (same as macOS). While you're away, each pause gets one roll 15–28 s in: a ball of yarn (10%) or a
-    // mosquito (3%), never both. 5–15 s before the cat dozes off it may yawn (10%). It dozes off 60 s after your last
-    // input (or the game of yarn). After 30–40 minutes asleep it wakes up: a stretch and a big yawn, then it looks
-    // around for a minute (the same rolls again) and dozes off again. Any key, mouse move or petting ends all of it
-    // at once.
+    // Idle life (same as macOS). While you're away, each pause gets one roll 15–28 s in: a ball of yarn (10%), a
+    // mosquito (5%) or one of the five ways it grooms itself (15% together, 3% each), never two of them. 5–15 s before
+    // the cat dozes off it may yawn (10%). It dozes off 60 s after your last input (or the game of yarn). After 30–40
+    // minutes asleep it wakes up: a stretch and a big yawn, then it looks around for a minute (the same rolls again)
+    // and dozes off again. Any key, mouse move or petting ends all of it at once.
     static constexpr double NapWakeMin = 1800.0, NapWakeMax = 2400.0;
     static constexpr double WakeUpDuration = 3.5;       // stretch, then yawn, then eyes open
     static constexpr double LookAroundDuration = 60.0;
-    static constexpr float YarnChanceWhenIdle = 0.1f, MosquitoChanceWhenIdle = 0.03f, YawnChanceBeforeDoze = 0.1f;
+    static constexpr float YarnChanceWhenIdle = 0.1f, MosquitoChanceWhenIdle = 0.05f, GroomChanceWhenIdle = 0.15f,
+                           YawnChanceBeforeDoze = 0.1f;
     static constexpr float YawnBeforeDozeMin = 5.0f, YawnBeforeDozeMax = 15.0f;   // how long before dozing off
     static constexpr float IdleYawnDuration = 1.9f;
     /// The cat dozes off this long after your last input (or the last game of yarn).
@@ -270,6 +272,55 @@ public:
     bool isPlayingYarn() const { return yarn.active && !yarn.escaping; }
     /// Set by the app: a Claude Code or break bubble is on screen (no yarn then).
     bool bubblesShowing = false;
+
+    /// The grooming session going on (groom::Plan), and how far into it the cat is.
+    struct Grooming {
+        bool active = false;
+        groom::Plan plan;
+        float age = 0.0f;
+    };
+    Grooming grooming;
+    groom::Pose groomPose;
+    /// 0…1: how far the eyes are closed for grooming.
+    float groomEyeClosure() const { return std::clamp(groomEyes_.value, 0.0f, 1.0f); }
+    /// 0…1: how far a paw is raised to groom.
+    float groomRaise(bool isLeft) const { return (groomPose.side < 0.0f) == isLeft ? groomPose.raise : 0.0f; }
+    /// How much more an ear is folded, under the paw that wipes over it.
+    float groomEarPress(bool isLeft) const { return (groomPose.side < 0.0f) == isLeft ? groomEar_.value : 0.0f; }
+
+    /// If the cat is still grooming, it gets out of that pose first (updateGrooming).
+    void startGrooming(groom::Plan plan) { grooming = { true, std::move(plan), 0.0f }; }
+
+    /// The tip of the tongue: it lies on the fur it licks (the paw, or a spot on the chest) and is drawn along it, while
+    /// the head moves up ahead of it.
+    Pt groomTongueTip() const {
+        const Pt mouth = mouthCanvasPoint();
+        const float side = groomPose.side;
+        Pt fur;
+        if (groomPose.raise > 0.0f) {
+            const Pt paw = side < 0.0f ? leftPaw.point() : rightPaw.point();
+            fur = { paw.x - side * 3.0f, paw.y - 5.5f - groomPose.stroke * 2.0f };
+        } else {
+            fur = { SeatAnchor.x + bodyShiftX.value + side * (11.0f + groomPose.spot * 3.0f), 192.0f - groomPose.stroke * 9.0f };
+        }
+        const float dx = fur.x - mouth.x, dy = fur.y - mouth.y, length = std::max(0.001f, std::hypot(dx, dy));
+        const float reach = std::min(12.0f, length) / length * groomPose.tongue;
+        return { mouth.x + dx * reach, mouth.y + dy * reach };
+    }
+
+    /// The cat at one moment of a grooming session, for a still picture.
+    void setGroomingPicture(const groom::Plan& plan, float age) {
+        const groom::Pose g = plan.pose(age);
+        groomPose = g;
+        groomEyes_.value = g.eyes; groomEar_.value = g.ear;
+        headYaw.value = g.side * g.yaw; headPitch.value = g.pitch; headTilt.value = g.side * g.tilt; headOffsetY.value = g.drop;
+        bodyShiftX.value = g.side * g.lean; bodyTilt.value = g.side * g.lean * 0.005f; bodySquash.value = 1.0f - 0.055f * g.hunch;
+        earFold.value = 0.25f;
+        if (g.raise <= 0.0f) return;
+        const Pt paw = groomPawPoint();
+        Spring2D& raised = g.side < 0.0f ? leftPaw : rightPaw;
+        raised.x.value = paw.x; raised.y.value = paw.y;
+    }
 
     float effectiveEyeClosure() const {
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
@@ -328,6 +379,15 @@ public:
         double now = at >= 0.0 ? at : nowSeconds();
         sleepiness = 0.0f;
         startYarn(now, true);
+    }
+
+    /// Each press shows the next of the five ways it grooms itself.
+    void demoGrooming(double at = -1.0) {
+        double now = at >= 0.0 ? at : nowSeconds();
+        sleepiness = 0.0f;
+        startGrooming(groom::Plan::random((groom::Move)groomDemo_, rng()));
+        groomDemo_ = (groomDemo_ + 1) % groom::MoveCount;
+        idleDemoUntil_ = now + 0.2 + grooming.plan.duration();   // 0.2: out of the pose before
     }
 
     /// A quick nap, then the cat wakes up (stretch and yawn) and looks around for a few seconds.
@@ -438,16 +498,16 @@ public:
     }
 
     /// Canvas point at the middle of an eye, as CatRenderer::drawEye3D places it.
-    Pt eyeCanvasPoint(bool isLeft) const {
-        float sign = isLeft ? -1.0f : 1.0f;
-        float yaw = headYaw.value * 0.50f, pitch = headPitch.value * 0.36f;
-        float x = sign * 17.2f, y = -2.0f, z = 27.5f;
-        float x1 = x * std::cos(yaw) + z * std::sin(yaw);
-        float z1 = -x * std::sin(yaw) + z * std::cos(yaw);
-        float y2 = y * std::cos(pitch) + z1 * std::sin(pitch);
-        float a = headTilt.value;
-        Pt hc = headCenter();
-        return { hc.x + x1 * std::cos(a) - y2 * std::sin(a), hc.y + x1 * std::sin(a) + y2 * std::cos(a) };
+    Pt eyeCanvasPoint(bool isLeft) const { return headCanvasPoint(isLeft ? -17.2f : 17.2f, -2.0f, 27.5f); }
+
+    /// Canvas point just under the mouth, where the tongue comes out.
+    Pt mouthCanvasPoint() const { return headCanvasPoint(0.0f, 13.0f, 29.0f); }
+
+    /// Canvas point of a spot on the head (head-local 3D), following its turn, nod and tilt.
+    Pt headCanvasPoint(float x, float y, float z) const {
+        const Pt p = project3D(x, y, z, headYaw.value * 0.50f, headPitch.value * 0.36f), hc = headCenter();
+        const float c = std::cos(headTilt.value), s = std::sin(headTilt.value);
+        return { hc.x + p.x * c - p.y * s, hc.y + p.x * s + p.y * c };
     }
 
     // Petting must be deliberate: ~1 s of stroking (and some distance) before the cat reacts.
@@ -539,7 +599,9 @@ public:
 
     EarCorners earCornersNow(bool isLeft) const {
         float twitch = earTwitch.value * 0.045f;
-        return earCorners(isLeft, earFold.value, isLeft ? twitch : -twitch, std::clamp(angerLevel, 0.0f, 1.0f));
+        const float press = groomEarPress(isLeft);   // the paw washing over this ear
+        return earCorners(isLeft, earFold.value + press * 0.8f, isLeft ? twitch : -twitch,
+                          std::clamp(std::max(angerLevel, press * 0.4f), 0.0f, 1.0f));
     }
 
     /// 2.5D projection on the head sphere (same as the renderer), also returning depth.
@@ -694,7 +756,7 @@ public:
         // in headphones would otherwise keep it up as long as it plays.
         if (!keyGlow.empty() || !floatingKeycaps.empty()) return FramePace::Full;
         for (const auto& s : sparkles) if (!s.isSleepZ && s.note.empty()) return FramePace::Full;
-        if (isBlinking_ || yarn.active || mosquito.active || isCheering() || isEarbudGesture() || tailTouchStart_ > 0.0
+        if (isBlinking_ || yarn.active || mosquito.active || grooming.active || groomPose.level > 0.01f || groomEyeClosure() > 0.01f || isCheering() || isEarbudGesture() || tailTouchStart_ > 0.0
             || now < grumpyUntil_ || angerLevel > 0.01f || tailWarning_ > 0
             || petHeadIntensity > 0.01f || petBodyIntensity > 0.01f) return FramePace::Full;
         if (fastestMotion() > GentleMotion) return FramePace::Full;
@@ -745,9 +807,9 @@ public:
         updateIdleLife(now, dt, lastAny, !activeKeys.empty(), settings.mosquitoVisits);
         bool demoSleep = now < demoNapUntil_;
         // Dozing starts 60 s after the last input or the last game of yarn (playing resets the clock), not while a
-        // mosquito is around, and not before the cat is done waking up.
+        // mosquito is around or it grooms itself, and not before the cat is done waking up.
         double dozeFrom = std::max(lastAny + DozeDelay, std::max(awakeUntil_, std::max(yarnEnd_ > 0.0 ? yarnEnd_ + DozeDelay : 0.0,
-                                                                                  yarn.active || mosquito.active ? now + 1.0 : 0.0)));
+                                                                                  yarn.active || mosquito.active || grooming.active ? now + 1.0 : 0.0)));
         // A yawn of its own a little before dozing off (if this stretch rolled one, and nothing else is going on).
         if (yawnLead_ >= 0.0f && activeKeys.empty() && lastAny > 0.0 && now >= dozeFrom - yawnLead_) {
             yawnLead_ = -1.0f;
@@ -908,6 +970,7 @@ public:
         updateClaudeReactions(now, dt);
         applyMosquitoSwat();
         applyIdleLifePaws();
+        applyGroomingPaw();
         applyCoverEyesPaws();
 
         if (footKey != PhysicalKey::None) {
@@ -947,6 +1010,14 @@ public:
             bodySquash.target -= 0.08f * stretchLevel;
             headOffsetY.target += 10.0f * stretchLevel - 4.0f * yawnLevel;
             earFold.target += 0.12f * stretchLevel + 0.3f * yawnLevel;
+        }
+        if (groomPose.level > 0.0f) {   // grooming: the head goes to the fur, the weight to the other leg, the shoulders round
+            const groom::Pose& g = groomPose;
+            headOffsetY.target += (g.drop - headOffsetY.target) * g.level;
+            earFold.target += (0.25f - earFold.target) * g.level;
+            bodyShiftX.target += (g.side * g.lean - bodyShiftX.target) * g.level;
+            bodyTilt.target += (g.side * g.lean * 0.005f - bodyTilt.target) * g.level;
+            bodySquash.target -= 0.055f * g.hunch * g.level;
         }
         if (isPlayingYarn()) {   // lean toward the ball, ears forward
             bodyShiftX.target = 7.0f;
@@ -1027,14 +1098,17 @@ public:
             headYaw.target *= 1.0f - coverLevel;
             headPitch.target += (0.22f - headPitch.target) * coverLevel;
         }
-        float headStiff = 88.0f + hunt * 75.0f;
-        float headDamp  = 14.5f + hunt * 4.5f;
+        headYaw.target += (groomPose.side * groomPose.yaw - headYaw.target) * groomPose.level;
+        headPitch.target += (groomPose.pitch - headPitch.target) * groomPose.level;
+        float headStiff = 88.0f + hunt * 75.0f + groomPose.level * 130.0f;   // quick enough to follow each lick
+        float headDamp  = 14.5f + hunt * 4.5f + groomPose.level * 9.5f;
         headYaw.step(dt, headStiff, headDamp);
         headPitch.step(dt, headStiff, headDamp);
 
         if (now - lastPetTime_ > 0.28) {
             headTilt.target = bodyTilt.target * 0.45f + headYaw.value * (0.11f + hunt * 0.05f) - headYaw.value * headPitch.value * 0.04f;
         }
+        headTilt.target += (groomPose.side * groomPose.tilt - headTilt.target) * groomPose.level;
         headTilt.step(dt, 130.0f, 16.0f);
 
         eyeGaze.setTarget(followsMosquito ? mosquitoLook : facesViewer ? Pt{ 0.0f, -0.05f }
@@ -1173,6 +1247,10 @@ private:
     bool keysHeld_ = false;         // a key is down (held keys aren't a pause)
     double idleYawnStart_ = -100.0;
     double yarnEnd_ = 0.0;
+    double groomAt_ = 0.0;          // when the cat grooms itself this stretch (0 = not this time)
+    int groomDemo_ = 0;             // the next one the demo shows
+    /// The eyes closing to a round arc, and the ear under the paw: springs, so they never jump.
+    Spring1D groomEyes_{0.0f}, groomEar_{0.0f};
     double idleDemoUntil_ = 0.0;    // a Settings demo: moving the mouse doesn't end it
     double demoNapUntil_ = 0.0;
     Pt lookAroundTarget_ = { 0.0f, 0.0f };
@@ -1232,16 +1310,19 @@ private:
         if (lookAround > 20.0) rollIdleMoments(now + WakeUpDuration + randRange(10.0f, (float)std::min(40.0, lookAround - 10.0)));
     }
 
-    /// One roll for this stretch: the yarn or a mosquito at `time` (or neither), and whether the cat yawns before it
-    /// dozes off.
+    /// One roll for this stretch: the yarn, a mosquito or grooming at `time` (or nothing), and whether the cat yawns
+    /// before it dozes off.
     void rollIdleMoments(double time) {
         float roll = randRange(0.0f, 1.0f);
-        yarnAt_ = roll < YarnChanceWhenIdle ? time : 0.0;
-        mosquitoAt_ = roll >= YarnChanceWhenIdle && roll < YarnChanceWhenIdle + MosquitoChanceWhenIdle ? time : 0.0;
+        const float yarnEnds = YarnChanceWhenIdle, mosquitoEnds = yarnEnds + MosquitoChanceWhenIdle;
+        yarnAt_ = roll < yarnEnds ? time : 0.0;
+        mosquitoAt_ = roll >= yarnEnds && roll < mosquitoEnds ? time : 0.0;
+        groomAt_ = roll >= mosquitoEnds && roll < mosquitoEnds + GroomChanceWhenIdle ? time : 0.0;
         yawnLead_ = randRange(0.0f, 1.0f) < YawnChanceBeforeDoze ? randRange(YawnBeforeDozeMin, YawnBeforeDozeMax) : -1.0f;
     }
 
-    /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off and the nap clock starts over.
+    /// Any input: a new idle stretch starts. The yarn rolls away, a mosquito zips off, grooming stops and the nap clock
+    /// starts over.
     void resetIdleLife(double lastActivity) {
         idleSince_ = lastActivity;
         napSince_ = 0.0;
@@ -1249,8 +1330,9 @@ private:
         wakeStart_ = -100.0;
         idleYawnStart_ = -100.0;
         yarnEnd_ = 0.0;
+        grooming.active = false;
         if (lastActivity > 0.0) rollIdleMoments(lastActivity + randRange(15.0f, 28.0f));
-        else { yarnAt_ = mosquitoAt_ = 0.0; yawnLead_ = -1.0f; }   // no input yet (just launched): nothing to wait from
+        else { yarnAt_ = mosquitoAt_ = groomAt_ = 0.0; yawnLead_ = -1.0f; }   // no input yet (just launched): nothing to wait from
         if (yarn.active && !yarn.escaping) {
             yarn.escaping = true;
             yarn.escapeFrom = yarn.x;
@@ -1263,10 +1345,10 @@ private:
         }
     }
 
-    /// Something else is going on: no yarn, mosquito or yawn starts now.
+    /// Something else is going on: no yarn, mosquito, grooming or yawn starts now.
     bool idleMomentBlocked() const {
         return keysHeld_ || wantsAttention || bubblesShowing || isCheering() || isGrumpy() || isEarbudGesture() || mosquito.active || yarn.active
-            || sleepiness > 0.3f || angerLevel > 0.05f || coverLevel > 0.01f || stretchLevel > 0.001f || wakeDrowsy_ > 0.001f;
+            || grooming.active || sleepiness > 0.3f || angerLevel > 0.05f || coverLevel > 0.01f || stretchLevel > 0.001f || wakeDrowsy_ > 0.001f;
     }
 
     void updateCoverEyes(double now, float dt) {
@@ -1296,7 +1378,7 @@ private:
         leftPawTyping = leftPawOnMouse = rightPawTyping = false;
     }
 
-    /// Sleep, waking up, the yarn, a mosquito and a yawn.
+    /// Sleep, waking up, the yarn, a mosquito, grooming and a yawn.
     void updateIdleLife(double now, float dt, double lastActivity, bool keysDown, bool mosquitoVisits) {
         bool demo = now < idleDemoUntil_ && !keysDown;
         keysHeld_ = keysDown;
@@ -1317,7 +1399,7 @@ private:
                 startWakeUp(now, LookAroundDuration);
             }
         }
-        // Time for the yarn, or a mosquito?
+        // Time for the yarn, a mosquito or grooming?
         if (yarnAt_ > 0.0 && now >= yarnAt_) {
             yarnAt_ = 0.0;
             if (!idleMomentBlocked()) startYarn(now, false);
@@ -1325,6 +1407,11 @@ private:
         if (mosquitoAt_ > 0.0 && now >= mosquitoAt_) {
             mosquitoAt_ = 0.0;
             if (!idleMomentBlocked() && mosquitoVisits) startMosquito();
+        }
+        if (groomAt_ > 0.0 && now >= groomAt_) {
+            groomAt_ = 0.0;
+            const int move = std::uniform_int_distribution<int>(0, groom::MoveCount - 1)(rng());
+            if (!idleMomentBlocked()) startGrooming(groom::Plan::random((groom::Move)move, rng()));
         }
 
         // Wake-up poses, and a yawn of its own before dozing off.
@@ -1356,6 +1443,68 @@ private:
             if (done) { yarn.active = false; yarnEnd_ = std::min(yarnEnd_, now); }
         }
         playLevel += ((isPlayingYarn() ? 1.0f : 0.0f) - playLevel) * std::min(1.0f, dt * 4.0f);
+        updateGrooming(dt);
+    }
+
+    void updateGrooming(float dt) {
+        // These start without a key or a mouse move, or during the demo.
+        if (wantsAttention || isCheering() || isEarbudGesture() || angerLevel > 0.05f || coverLevel > 0.01f
+            || petHeadIntensity > 0.2f || petBodyIntensity > 0.2f) grooming.active = false;
+        if (grooming.active && (grooming.age > 0.0f || (groomPose.level == 0.0f && groomPose.raise == 0.0f))) {
+            grooming.age += dt;
+            grooming.active = grooming.age < grooming.plan.duration();
+        }
+        if (grooming.active && grooming.age > 0.0f) {
+            groomPose = grooming.plan.pose(grooming.age);
+        } else {   // stopped, or the next one is waiting: out of the pose in a moment
+            groomPose.level = std::max(0.0f, groomPose.level - dt * 7.0f);
+            groomPose.raise = std::max(0.0f, groomPose.raise - dt * 7.0f);
+            groomPose.tongue = std::max(0.0f, groomPose.tongue - dt * 14.0f);
+            groomPose.eyes = groomPose.ear = 0.0f;
+        }
+        groomEyes_.target = groomPose.eyes;
+        groomEyes_.step(dt, 340.0f, 36.0f);   // open again within 0.3 s; any stiffer is unstable at 25 fps
+        groomEar_.target = groomPose.ear;
+        groomEar_.step(dt, 300.0f, 17.0f);    // springs back with a small wobble
+    }
+
+    /// Where the raised paw goes. It waits still by the mouth for the head to lick it; then it goes up past the cheek to
+    /// the foot of the ear, and comes down another way, close over the eye.
+    Pt groomPawPoint() const {
+        const float side = groomPose.side;
+        const bool isLeft = side < 0.0f;
+        const float seat = SeatAnchor.x + bodyShiftX.value;
+        const Pt mouth{ seat + side * (13.0f + groomPose.spot), 161.0f - groomPose.spot * 1.5f };
+        if (groomPose.reach <= 0.0f) return mouth;
+        const Pt foot = earFootPoint(isLeft), eye = eyeCanvasPoint(isLeft);
+        const Pt ear{ foot.x + side * 3.0f, foot.y };
+        auto curve = [](Pt a, Pt b, Pt c, float t) {
+            const float u = 1.0f - t;
+            return Pt{ u * u * a.x + 2.0f * u * t * b.x + t * t * c.x, u * u * a.y + 2.0f * u * t * b.y + t * t * c.y };
+        };
+        return groomPose.wipe > 0.0f
+            ? curve(ear, { eye.x - side * 5.0f, eye.y + 2.0f }, mouth, groomPose.wipe)
+            : curve(mouth, { ear.x + side * 12.0f, 148.0f }, ear, groomPose.reach);
+    }
+
+    /// The middle of an ear's base, a little up the ear.
+    Pt earFootPoint(bool isLeft) const {
+        const EarCorners e = earCornersNow(isLeft);
+        auto at = [](float inner, float outer, float tip) { return inner * 0.4f + outer * 0.45f + tip * 0.15f; };
+        return headCanvasPoint(at(e.inner.x, e.outer.x, e.tip.x), at(e.inner.y, e.outer.y, e.tip.y), at(e.inner.z, e.outer.z, e.tip.z));
+    }
+
+    void applyGroomingPaw() {
+        if (!grooming.active) return;
+        if (leftPawOnMouse) {   // only in a demo, which a mouse move doesn't end: the paw stays off the mouse
+            leftPaw.setTarget(LeftPawRest);
+            leftPawOnMouse = false;
+        }
+        if (groomPose.raise <= 0.001f) return;
+        const bool isLeft = groomPose.side < 0.0f;
+        if (isLeft ? leftPawTyping : rightPawTyping) return;
+        const Pt rest = isLeft ? LeftPawRest : RightPawRest, p = groomPawPoint();
+        (isLeft ? leftPaw : rightPaw).setTarget({ rest.x + (p.x - rest.x) * groomPose.raise, rest.y + (p.y - rest.y) * groomPose.raise });
     }
 
 public:
@@ -1592,11 +1741,11 @@ private:
         }
     }
 
-    static float randRange(float a, float b) {
-        static thread_local std::mt19937 rng{ std::random_device{}() };
-        std::uniform_real_distribution<float> dist(a, b);
-        return dist(rng);
+    static std::mt19937& rng() {
+        static thread_local std::mt19937 generator{ std::random_device{}() };
+        return generator;
     }
+    static float randRange(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng()); }
 
     void spawnFloatingKeycap(const std::wstring& label, Pt pt, double now) {
         if (label.empty()) return;

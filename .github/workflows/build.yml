@@ -75,7 +75,7 @@ jobs:
           start "" /wait Whisku.exe --look-preview ..\tests\looks\ok-colors-shorthair-fur.whiskulook look-preview-shorthair-fur.png
           dir look-preview-*.png
 
-      # Look paint from CPU pictures (Windows' way since 12-24) against paint as GDI+ vectors, in the 8 preview poses
+      # Look paint from CPU pictures (Windows' way since 12-24) against paint as GDI+ vectors, in the preview and grooming poses
       # (head lines past the face map's rim included): must pass.
       - name: Check the look pictures against GDI+ vectors
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -142,6 +142,9 @@ jobs:
 
       - name: Check covered eye pixels
         run: bash scripts/check-eye-closure.sh
+
+      - name: Check the grooming, frame by frame
+        run: bash scripts/check-grooming.sh
 
       - name: Check the GPU drawing against Core Graphics (skips without Metal)
         run: bash scripts/check-gpu.sh

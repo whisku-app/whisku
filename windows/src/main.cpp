@@ -3380,6 +3380,28 @@ bool pngEncoder(CLSID& clsid) {
     return false;
 }
 
+/// One still pose of the cat, for pictures and checks.
+struct PreviewPose { const wchar_t* name; std::function<void(CatPhysics&)> set; };
+
+/// Grooming, the same on every run: for the preview sheet and the GPU check (as the Mac's GPUCompare).
+std::vector<PreviewPose> groomingPoses() {
+    std::mt19937 dice(1);
+    auto pose = [](const wchar_t* name, groom::Plan plan, groom::Action action, float u) {
+        return PreviewPose{ name, [=](CatPhysics& p) {
+            p.leftPaw.x.value = CatPhysics::LeftPawRest.x; p.leftPaw.y.value = CatPhysics::LeftPawRest.y;
+            p.rightPaw.x.value = CatPhysics::RightPawRest.x; p.rightPaw.y.value = CatPhysics::RightPawRest.y;
+            p.setGroomingPicture(plan, plan.timeInto(action, u)); } };
+    };
+    const groom::Plan paw = groom::Plan::random(groom::Move::LickRightPaw, dice), face = groom::Plan::random(groom::Move::WashLeft, dice),
+                      chest = groom::Plan::random(groom::Move::LickChest, dice);
+    return {
+        pose(L"Licking its paw", paw, groom::Action::Lick, 0.5f),
+        pose(L"Washing its ear", face, groom::Action::ReachEar, 0.9f),
+        pose(L"Wiping over its eye", face, groom::Action::Wipe, 0.5f),
+        pose(L"Licking its chest", chest, groom::Action::Lick, 0.3f),
+    };
+}
+
 /// `Whiskerkey.exe --render-preview out.png`: drives the real physics + renderer through the fork's
 /// features (resting paws, scroll paw, AirPods on/off, petting with AirPods, a friend's cat label).
 int renderPreviewSheet(const std::wstring& outPath) {
@@ -3612,6 +3634,15 @@ int renderPreviewSheet(const std::wstring& outPath) {
             snap(p, st, L"yarn " + std::to_wstring(age).substr(0, 4) + L" s");
         }
     }
+    for (CatCoatTheme coat : { CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::Shorthair, CatCoatTheme::OrangeWhite }) {
+        CatSettings cs = st; cs.coatTheme = coat;
+        cs.eyeTheme = defaultEyeFor(coat);
+        for (const PreviewPose& pose : groomingPoses()) {
+            CatPhysics p;
+            pose.set(p);
+            snap(p, cs, std::wstring(L"grooming: ") + pose.name);
+        }
+    }
     {   // Waking up: stretch and yawn (black, Siamese, orange tabby)
         for (CatCoatTheme coat : { CatCoatTheme::ClassicBlack, CatCoatTheme::Siamese, CatCoatTheme::OrangeWhite }) {
             CatSettings cs = st; cs.coatTheme = coat;
@@ -3672,7 +3703,6 @@ void writeToCaller(const std::string& utf8);
 std::optional<std::wstring> stringArgument(const wchar_t* flag);
 
 /// The eight look-preview poses (the same as the Mac's LookPreview).
-struct PreviewPose { const wchar_t* name; std::function<void(CatPhysics&)> set; };
 std::vector<PreviewPose> previewPoses() {
     auto rest = [](CatPhysics& p) {
         p.leftPaw.x.value = CatPhysics::LeftPawRest.x; p.leftPaw.y.value = CatPhysics::LeftPawRest.y;
@@ -3840,7 +3870,9 @@ int runGpuCheck() {
         std::vector<BYTE> a((size_t)W * H * 4), b((size_t)W * H * 4), a0(a.size()), b0(b.size());
         CLSID png;
         const bool canSave = pngEncoder(png);
-        const auto poses = previewPoses();
+        // The preview's poses, and grooming (the raised paw, the tongue, and the head bent further than anywhere else).
+        auto poses = previewPoses();
+        for (const auto& pose : groomingPoses()) poses.push_back(pose);
         bool stopped = false;   // the GPU stopped: nothing more to compare
         // One pose drawn both ways: GDI+ into ga, the GPU into gb (both W × H premultiplied BGRA). False: the GPU stopped.
         auto drawBoth = [&](const CatPhysics& p, const CatSettings& st, const look::Paint* paint, std::vector<BYTE>& ga, std::vector<BYTE>& gb) {
@@ -5364,6 +5396,251 @@ int runFramePaceSelfTest() {
     return failures == 0 ? 0 : 1;
 }
 
+/// `Whisku.exe --grooming-selftest`: whole grooming sessions played through the cat's real motion, frame by frame (the
+/// same checks as the Mac's tests/grooming): nothing jumps, the paw waits for the tongue, every session ends at rest, and
+/// a key or a mouse move stops it. Writes whisku-grooming-selftest.txt; exit code 0 = pass.
+int runGroomingSelfTest() {
+    using groom::Action;
+    std::vector<std::string> failures;
+    auto check = [&](bool ok, const std::string& what) { if (!ok) failures.push_back(what); };
+    auto distance = [](Pt a, Pt b) { return std::hypot(a.x - b.x, a.y - b.y); };
+
+    // A cat whose mouse just stopped: its own idle habits start 15 s later at the earliest, after any session here.
+    struct Cat {
+        CatPhysics physics;
+        InputEngine engine;
+        CatSettings settings;
+        double dt, now = 1000.0;
+        explicit Cat(double framesPerSecond = 60.0) : dt(1.0 / framesPerSecond) {
+            engine.externalFeed = true;
+            engine.kpmOverride = 0;
+            engine.lastMouseMoveTime = now;
+            engine.lastCursorPos = { 780, 490 };   // on the cat, as in the Mac's check
+            run(1.0);
+        }
+        void step() {
+            now += dt;
+            const RECT window = { 600, 300, 960, 620 };
+            physics.step((float)dt, window, engine, settings, now);
+        }
+        void run(double seconds) { for (int i = 0, n = (int)std::lround(seconds / dt); i < n; ++i) step(); }
+        void moveMouse() { engine.lastMouseMoveTime = now + dt; }
+        void pressKey() { engine.lastKeyActivityTime = now + dt; engine.activeKeys = { PhysicalKey::A }; engine.pressedOrder = { PhysicalKey::A }; }
+        void releaseKey() { engine.activeKeys.clear(); engine.pressedOrder.clear(); }
+    };
+    // What a viewer sees in one frame.
+    struct Frame {
+        float eyes, ear, tongue, level, raise;
+        Pt mouth, paw, eye;
+        Frame(const CatPhysics& p, bool left)
+            : eyes(p.groomEyeClosure()), ear(p.groomEarPress(left)), tongue(p.groomPose.tongue), level(p.groomPose.level),
+              raise(p.groomRaise(left)), mouth(p.mouthCanvasPoint()),
+              paw(left ? p.leftPaw.point() : p.rightPaw.point()), eye(p.eyeCanvasPoint(left)) {}
+    };
+    // The biggest change from one frame to the next. A jump would be the whole way at once: 1 for the eyes, 80 points
+    // for the paw.
+    float mostEyes = 0.0f, mostHead = 0.0f, mostPaw = 0.0f;
+    auto checkNoJump = [&](const Frame& a, const Frame& b, const std::string& name, float pawLimit = 14.0f) {
+        const float eyes = std::fabs(b.eyes - a.eyes), head = distance(a.mouth, b.mouth), paw = distance(a.paw, b.paw);
+        mostEyes = std::max(mostEyes, eyes); mostHead = std::max(mostHead, head); mostPaw = std::max(mostPaw, paw);
+        check(eyes < 0.2f, name + ": the eyes jump by " + std::to_string(eyes));
+        check(head < 4.0f, name + ": the head jumps by " + std::to_string(head) + " points");
+        check(paw < pawLimit, name + ": the paw jumps by " + std::to_string(paw) + " points");
+        const float pose = std::max(std::fabs(b.level - a.level), std::fabs(b.raise - a.raise)), tongue = std::fabs(b.tongue - a.tongue);
+        check(pose < 0.2f, name + ": the pose jumps by " + std::to_string(pose));
+        check(tongue < 0.4f, name + ": the tongue jumps by " + std::to_string(tongue));
+    };
+    auto checkAtRest = [&](const Cat& cat, const std::string& name) {
+        const CatPhysics& p = cat.physics;
+        check(!p.grooming.active, name + ": still grooming");
+        check(p.groomPose.level == 0.0f && p.groomPose.raise == 0.0f && p.groomPose.tongue == 0.0f, name + ": still in the pose");
+        check(p.groomEyeClosure() < 0.05f, name + ": the eyes are still " + std::to_string(p.groomEyeClosure()) + " closed");
+    };
+
+    // A whole session: its frames, step by step.
+    auto play = [&](const groom::Plan& plan, const std::string& name) {
+        Cat cat;
+        const CatPhysics& p = cat.physics;
+        const bool left = plan.steps[0].side < 0.0f;
+        std::vector<std::vector<Frame>> steps(plan.steps.size());
+        Frame last(p, left);
+        cat.physics.startGrooming(plan);
+        while (p.grooming.active) {
+            size_t i = 0;
+            for (float end = plan.steps[0].duration; p.grooming.age >= end && i + 1 < plan.steps.size(); end += plan.steps[i].duration) ++i;
+            const Frame frame(p, left);
+            checkNoJump(last, frame, name);
+            steps[i].push_back(frame);
+            last = frame;
+            cat.step();
+        }
+        for (int k = 0; k < 30; ++k) {
+            const Frame frame(p, left);
+            checkNoJump(last, frame, name);
+            last = frame;
+            cat.step();
+        }
+        checkAtRest(cat, name + ", after the session");
+        check(distance(last.paw, left ? CatPhysics::LeftPawRest : CatPhysics::RightPawRest) < 3.0f, name + ": the paw doesn't come back to the desk");
+
+        // The frame of a step in which the paw is nearest to the eye's height.
+        auto atEye = [](const std::vector<Frame>& frames) {
+            return *std::min_element(frames.begin(), frames.end(), [](const Frame& a, const Frame& b) {
+                return std::fabs(a.paw.y - a.eye.y) < std::fabs(b.paw.y - b.eye.y); });
+        };
+        for (size_t i = 0; i < plan.steps.size(); ++i) {
+            const auto& frames = steps[i];
+            if (frames.empty()) { check(false, name + ": step " + std::to_string(i) + " never ran"); continue; }
+            const Frame& first = frames.front(), & end = frames.back();
+            if (plan.steps[i].action == Action::Lick) {
+                float tongue = 0.0f, top = 1e9f, bottom = -1e9f, pawMoves = 0.0f;
+                for (const Frame& f : frames) {
+                    tongue = std::max(tongue, f.tongue);
+                    top = std::min(top, f.mouth.y); bottom = std::max(bottom, f.mouth.y);
+                    pawMoves = std::max(pawMoves, distance(f.paw, first.paw));
+                }
+                check(tongue > 0.95f && end.tongue < 0.05f, name + ": the tongue isn't out for the lick and back after it");
+                check(first.eyes > 0.6f, name + ": a lick with open eyes");
+                check(bottom - top > 2.0f, name + ": the head hardly moves in a lick");
+                // Once the paw has arrived, only the head moves.
+                check(plan.move == groom::Move::LickChest || i < 2 || pawMoves < 3.5f, name + ": the paw moves while the head licks it");
+            } else if (plan.steps[i].action == Action::ReachEar) {
+                check(end.paw.y < end.eye.y - 6.0f && end.ear > 0.7f, name + ": the paw doesn't reach the ear and fold it");
+            } else if (plan.steps[i].action == Action::Wipe) {
+                check(end.paw.y > end.eye.y + 8.0f && end.ear < 0.25f, name + ": the wipe doesn't end below the eye with the ear up again");
+                // Up past the cheek, down over the eye: at the eye's height the paw is closer to the nose on the way down.
+                const Frame up = atEye(steps[i - 1]), down = atEye(frames);
+                check(std::fabs(up.paw.x - up.mouth.x) - std::fabs(down.paw.x - down.mouth.x) > 3.0f, name + ": the paw comes down the way it went up");
+            }
+        }
+    };
+
+    // The same at the fewest frames a second the motion ever takes: a spring that's too stiff would never settle.
+    auto playSlowly = [&](const groom::Plan& plan, const std::string& name) {
+        Cat cat(25.0);
+        cat.physics.startGrooming(plan);
+        cat.run(plan.duration() + 0.5);
+        checkAtRest(cat, name + ", at 25 fps");
+    };
+
+    // Grooming stops at once, and the cat is out of the pose within 0.3 s without a jump.
+    auto interrupt = [&](const groom::Plan& plan, double time, bool byKey, std::string name) {
+        Cat cat;
+        const bool left = plan.steps[0].side < 0.0f;
+        name += (byKey ? ", a key press at " : ", a mouse move at ") + std::to_string(time) + " s";
+        cat.physics.startGrooming(plan);
+        cat.run(time);
+        Frame last(cat.physics, left);
+        if (byKey) cat.pressKey(); else cat.moveMouse();
+        cat.step();
+        check(!cat.physics.grooming.active, name + ": it doesn't stop");
+        for (int k = 0; k < 18; ++k) {
+            const Frame frame(cat.physics, left);
+            checkNoJump(last, frame, name, byKey ? 35.0f : 25.0f);   // to the desk, or on to the key, at typing speed
+            last = frame;
+            cat.step();
+        }
+        checkAtRest(cat, name);
+    };
+
+    // The next one asked for in the middle of this one (Demo pressed twice): the cat gets out of this pose without a jump,
+    // then plays the next one to its end.
+    auto startNext = [&](const groom::Plan& plan, const groom::Plan& next, double time, std::string name) {
+        Cat cat;
+        const CatPhysics& p = cat.physics;
+        name += ", the next one at " + std::to_string(time) + " s";
+        cat.physics.startGrooming(plan);
+        cat.run(time);
+        cat.physics.startGrooming(next);
+        Frame lastLeft(p, true), lastRight(p, false);
+        float played = 0.0f;
+        for (int k = 0, n = (int)((next.duration() + 0.7f) * 60.0f); k < n; ++k) {
+            cat.step();
+            const Frame left(p, true), right(p, false);
+            checkNoJump(lastLeft, left, name, 25.0f);
+            checkNoJump(lastRight, right, name, 25.0f);
+            lastLeft = left; lastRight = right;
+            if (p.grooming.active) played = p.grooming.age;
+        }
+        check(played > next.duration() - 0.05f, name + ": it doesn't play to its end");
+        checkAtRest(cat, name);
+    };
+
+    std::mt19937 dice(7);
+    const char* names[groom::MoveCount] = { "lick left paw", "lick right paw", "wash left", "wash right", "lick chest" };
+    const int rounds = 16;
+    for (int i = 0; i < rounds; ++i) {
+        for (int m = 0; m < groom::MoveCount; ++m) {
+            const groom::Plan plan = groom::Plan::random((groom::Move)m, dice);
+            const std::string name = std::string(names[m]) + " " + std::to_string(i);
+            play(plan, name);
+            playSlowly(plan, name);
+            for (bool byKey : { false, true })
+                interrupt(plan, std::uniform_real_distribution<double>(0.1, plan.duration() - 0.1)(dice), byKey, name);
+            const int then = std::uniform_int_distribution<int>(0, groom::MoveCount - 1)(dice);
+            startNext(plan, groom::Plan::random((groom::Move)then, dice),
+                      std::uniform_real_distribution<double>(0.1, plan.duration() - 0.1)(dice), name + ", then " + names[then]);
+        }
+    }
+
+    // The Settings demo: each press shows the next of the five; a mouse move doesn't end it and the other paw stays off the
+    // mouse; a key press does end it.
+    Cat demo;
+    for (int m = 0; m < groom::MoveCount; ++m) {
+        const std::string name = std::string("demo of ") + names[m];
+        demo.physics.demoGrooming(demo.now);
+        check(demo.physics.grooming.plan.move == (groom::Move)m, name + ": out of turn");
+        demo.run(0.8);
+        demo.moveMouse();
+        demo.run(0.5);
+        check(demo.physics.grooming.active && !demo.physics.leftPawOnMouse, name + ": the mouse gets in the way");
+        demo.pressKey();
+        demo.step();
+        check(!demo.physics.grooming.active, name + ": a key press doesn't stop it");
+        demo.releaseKey();
+        demo.run(1.0);
+    }
+
+    // Idle pauses, half a minute each: how often each habit comes, and never two in one pause.
+    const int pauses = 3000;
+    int yarn = 0, mosquito = 0, groomed[groom::MoveCount] = {}, two = 0;
+    Cat idle(10.0);
+    for (int i = 0; i < pauses; ++i) {
+        idle.moveMouse();
+        bool sawYarn = false, sawMosquito = false;
+        int sawGrooming = -1;
+        for (int k = 0; k < 300; ++k) {
+            idle.step();
+            sawYarn = sawYarn || idle.physics.isPlayingYarn();
+            sawMosquito = sawMosquito || (idle.physics.mosquito.active && !idle.physics.mosquito.fleeing);
+            if (idle.physics.grooming.active) sawGrooming = (int)idle.physics.grooming.plan.move;
+        }
+        yarn += sawYarn; mosquito += sawMosquito;
+        if (sawGrooming >= 0) ++groomed[sawGrooming];
+        two += sawYarn + sawMosquito + (sawGrooming >= 0) > 1;
+    }
+    std::string shares;
+    int allGrooming = 0;
+    for (int m = 0; m < groom::MoveCount; ++m) {
+        allGrooming += groomed[m];
+        shares += std::string(m ? ", " : "") + names[m] + " " + std::to_string(groomed[m]);
+        check(groomed[m] > pauses * 0.015 && groomed[m] < pauses * 0.045, std::string(names[m]) + " isn't about 3% of the pauses");
+    }
+    check(yarn > pauses * 0.075 && yarn < pauses * 0.125, "the yarn isn't about 10% of the pauses");
+    check(mosquito > pauses * 0.03 && mosquito < pauses * 0.07, "the mosquito isn't about 5% of the pauses");
+    check(two == 0, "two habits in one pause, " + std::to_string(two) + " times");
+
+    std::string log;
+    for (size_t i = 0; i < failures.size() && i < 20; ++i) log += "FAIL  " + failures[i] + "\n";
+    log += (failures.empty() ? "PASS  " : std::to_string(failures.size()) + " failures in ") + std::to_string(rounds * groom::MoveCount)
+        + " grooming sessions (five kinds), each also stopped by a mouse move, by a key press and by the next one. Biggest change between two frames: eyes "
+        + std::to_string(mostEyes) + ", head " + std::to_string(mostHead) + " points, paw " + std::to_string(mostPaw) + " points\n";
+    log += std::to_string(pauses) + " idle pauses: yarn " + std::to_string(yarn) + ", mosquito " + std::to_string(mosquito)
+        + ", grooming " + std::to_string(allGrooming) + " (" + shares + "), two at once " + std::to_string(two) + "\n";
+    bench::writeLog(L"whisku-grooming-selftest.txt", log);
+    return failures.empty() ? 0 : 1;
+}
+
 /// `Whisku.exe --placement-selftest`: where the cats go when a monitor is unplugged and plugged back in.
 /// Fake monitors first, then real windows on this PC's monitors. Writes whisku-placement-selftest.txt.
 int runPlacementSelfTest() {
@@ -6542,6 +6819,7 @@ int runSettingsSelfTest() {
         SendMessageW(GetDlgItem(w, ui::IdDemoEarbuds), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoGrumpy), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoYarn), BM_CLICK, 0, 0);
+        SendMessageW(GetDlgItem(w, ui::IdDemoGroom), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoWake), BM_CLICK, 0, 0);
         SendMessageW(GetDlgItem(w, ui::IdDemoCover), BM_CLICK, 0, 0);
         app.settings.saveToRegistry();
@@ -7140,6 +7418,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (commandLineHasFlag(L"--keyboard-selftest")) return runKeyboardSelfTest();
     if (commandLineHasFlag(L"--text-selftest")) return runTextSelfTest();
     if (commandLineHasFlag(L"--frame-pace-selftest")) return runFramePaceSelfTest();
+    if (commandLineHasFlag(L"--grooming-selftest")) return runGroomingSelfTest();
     if (commandLineHasFlag(L"--placement-selftest")) return runPlacementSelfTest();
     if (commandLineHasFlag(L"--look-check")) return runLookCheck();
     if (commandLineHasFlag(L"--look-selftest")) return runLookSelfTest();

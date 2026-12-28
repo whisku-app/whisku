@@ -2,10 +2,41 @@ import Foundation
 import AppKit
 import Metal
 
+/// The same "random" numbers on every run (SplitMix64), so a check can be repeated.
+struct SeededRandom: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+
 /// `Whisku --gpu-compare [--look <file>] [--out <folder>] [--frames N] [--scenes "a|b"]`: draws the bench scenes
 /// with Core Graphics and with the GPU, frame by frame, times both, and saves one frame of each scene both ways plus
 /// their differences (PNG). For checking the GPU drawing; saves nothing else.
 enum GPUCompare {
+    /// The preview's poses, and grooming (the raised paw, the tongue, and the head bent further than anywhere else).
+    private static let poses: [LookPreview.Pose] = LookPreview.poses + [
+        ("Licking its paw", { p in rest(p); p.setGroomingPicture(paw, at: paw.time(0.5, into: isLick)!) }),
+        ("Washing its ear", { p in rest(p); p.setGroomingPicture(face, at: face.time(0.9, into: { $0 == .reachEar })!) }),
+        ("Wiping over its eye", { p in rest(p); p.setGroomingPicture(face, at: face.time(0.5, into: { $0 == .wipe })!) }),
+        ("Licking its chest", { p in rest(p); p.setGroomingPicture(chest, at: chest.time(0.3, into: isLick)!) }),
+    ]
+    private static let paw = plan(.lickRightPaw), face = plan(.washLeft), chest = plan(.lickChest)
+    private static func plan(_ move: GroomingPlan.Move) -> GroomingPlan {
+        var dice = SeededRandom(seed: 1)
+        return .random(move, using: &dice)
+    }
+    private static func isLick(_ action: GroomingPlan.Action) -> Bool { if case .lick = action { return true } else { return false } }
+    private static func rest(_ p: CatPhysics) {
+        p.leftPaw.x.value = CatPhysics.leftPawRest.x; p.leftPaw.y.value = CatPhysics.leftPawRest.y
+        p.rightPaw.x.value = CatPhysics.rightPawRest.x; p.rightPaw.y.value = CatPhysics.rightPawRest.y
+    }
+
     /// `--gpu-check <look|none>…`: every look-preview pose drawn both ways; fails if a GPU frame is blank, or if more
     /// than 1.5% of its pixels differ from Core Graphics by over 32 of 255 (edge smoothing and head lines that behave
     /// like paint on the head differ a little; a missing or misplaced part differs a lot).
@@ -75,7 +106,7 @@ enum GPUCompare {
                                               parts: [.belly: [LookShape(paint: .fill, color: red, points: blob(14, 86, 86, 106), holes: [], smooth: false)]])))
         var worstPart = 0.0
         var mostShown: [String: Int] = [:]   // the most paint pixels each part shows in any pose (Core Graphics)
-        for pose in LookPreview.poses {
+        for pose in poses {
             CatRenderer.activeLook = nil
             CatRenderer.pictureThemes = (keyboard: .classicMilk, eye: CatCoatTheme.classicBlack.defaultEye)
             let physics0 = CatPhysics(); pose.set(physics0)
@@ -106,7 +137,7 @@ enum GPUCompare {
             }
         }
         print(String(format: "  parts: %d looks × %d poses, at most %.0f%% of a part's paint in different places", partLooks.count,
-                     LookPreview.poses.count, worstPart * 100))
+                     poses.count, worstPart * 100))
         // Parts no preview pose shows (under 10 pixels everywhere) can't be checked here; nobody sees them today either.
         let unseen = partLooks.map(\.0).filter { ($0 != "head lines past the map") && (mostShown[$0] ?? 0) < 10 }
         if !unseen.isEmpty { print("  not shown by any preview pose (so not checked): " + unseen.joined(separator: ", ")) }
@@ -121,7 +152,7 @@ enum GPUCompare {
             }
             CatRenderer.activeLook = paint
             CatRenderer.pictureThemes = paint.map { (keyboard: .classicMilk, eye: $0.baseCoat.defaultEye) }
-            for pose in LookPreview.poses {
+            for pose in poses {
                 let physics = CatPhysics()
                 pose.set(physics)
                 ctx.clear(CGRect(x: 0, y: 0, width: 360, height: 320))
@@ -188,7 +219,7 @@ enum GPUCompare {
             CatRenderer.activeLook = paint
             CatRenderer.pictureThemes = (keyboard: .classicMilk, eye: paint.baseCoat.defaultEye)
         }
-        for (n, pose) in LookPreview.poses.enumerated() {
+        for (n, pose) in poses.enumerated() {
             let physics = CatPhysics()
             pose.set(physics)
             ctx.clear(CGRect(x: 0, y: 0, width: 360, height: 320))

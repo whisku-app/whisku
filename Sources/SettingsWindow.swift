@@ -322,6 +322,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 case "earbuds": physics.demoEarbuds()
                 case "grumpy": physics.demoGrumpyTail()
                 case "yarn": physics.demoYarn()
+                case "groom": physics.demoGrooming()
                 case "wake": physics.demoWakeUp()
                 case "password": physics.demoCoverEyes()
                 default: app.runMosquitoDemo()
@@ -1064,6 +1065,7 @@ private struct FunTab: View {
                 habit(Loc.aMosquitoVisitsWhile) { model.app?.runMosquitoDemo() }
                 habit(Loc.getsGrumpyIfYou) { physics?.demoGrumpyTail() }
                 habit(Loc.playsWithABall) { physics?.demoYarn() }
+                habit(Loc.groomsItself) { physics?.demoGrooming() }
                 habit(Loc.wakesUpAfterA) { physics?.demoWakeUp() }
                 habit(Loc.coversItsEyesWhile) { physics?.demoCoverEyes() }
             }

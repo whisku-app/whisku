@@ -55,6 +55,7 @@ is GPL-3.0 (`LICENSE`).
   python3 scripts/generate-strings.py --check
   bash scripts/check-skins.sh
   bash scripts/check-eye-closure.sh
+  bash scripts/check-grooming.sh
   python3 tests/l10n/check-translations.py --errors
   bash scripts/check-keyboard.sh
   ```
