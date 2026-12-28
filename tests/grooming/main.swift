@@ -277,6 +277,15 @@ do {
     check((mosquitoCat.physics.mosquito?.age ?? 0) > 2.9, "demo of the mosquito, twice: it starts over")
 }
 
+/// A grooming demo during a long alert: it doesn't wait for the alert to end and groom then.
+do {
+    let cat = Cat()
+    cat.physics.wantsAttention = true
+    cat.physics.demoGrooming(at: cat.now)
+    cat.run(10)
+    check(cat.physics.grooming == nil, "demo of the grooming during an alert: it still waits after 10 s")
+}
+
 /// A habit picked with the keyboard: that key doesn't end the demo, nor does the mouse after it.
 do {
     let cat = Cat()

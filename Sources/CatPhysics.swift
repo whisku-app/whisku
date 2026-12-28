@@ -793,7 +793,7 @@ final class CatPhysics {
             if done { yarnEnd = min(yarnEnd, now) }
         }
         playLevel += ((isPlayingYarn ? 1 : 0) - playLevel) * min(1, dt * 4)
-        updateGrooming(dt: dt)
+        updateGrooming(now: now, dt: dt)
     }
 
     static func yarnScriptX(age: CGFloat) -> CGFloat {
@@ -888,11 +888,12 @@ final class CatPhysics {
         idleDemoUntil = now + 1 + Double(plan.duration)   // 1: it waits for the habit before it to fade
     }
 
-    private func updateGrooming(dt: CGFloat) {
-        // These start without a key or a mouse move, or during the demo. A demo that hasn't begun waits for them to fade.
+    private func updateGrooming(now: CFTimeInterval, dt: CGFloat) {
+        // These start without a key or a mouse move, or during the demo. A demo that hasn't begun waits for them
+        // to fade, but not longer than the demo would take.
         let busy = wantsAttention || isCheering || isEarbudGesture || angerLevel > 0.05 || coverLevel > 0.01
             || petHeadIntensity > 0.2 || petBodyIntensity > 0.2
-        if busy, let g = grooming, g.age > 0 { stopGrooming() }
+        if busy, let g = grooming, g.age > 0 || now >= idleDemoUntil { stopGrooming() }
         if let g = grooming, g.age > 0 || (!busy && groomPose.level == 0 && groomPose.raise == 0) {
             let age = g.age + dt
             grooming = age < g.plan.duration ? (g.plan, age) : nil

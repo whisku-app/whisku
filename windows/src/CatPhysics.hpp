@@ -1520,14 +1520,15 @@ private:
             if (done) { yarn.active = false; yarnEnd_ = std::min(yarnEnd_, now); }
         }
         playLevel += ((isPlayingYarn() ? 1.0f : 0.0f) - playLevel) * std::min(1.0f, dt * 4.0f);
-        updateGrooming(dt);
+        updateGrooming(now, dt);
     }
 
-    void updateGrooming(float dt) {
-        // These start without a key or a mouse move, or during the demo. A demo that hasn't begun waits for them to fade.
+    void updateGrooming(double now, float dt) {
+        // These start without a key or a mouse move, or during the demo. A demo that hasn't begun waits for them
+        // to fade, but not longer than the demo would take.
         const bool busy = wantsAttention || isCheering() || isEarbudGesture() || angerLevel > 0.05f || coverLevel > 0.01f
             || petHeadIntensity > 0.2f || petBodyIntensity > 0.2f;
-        if (busy && grooming.age > 0.0f) grooming.active = false;
+        if (busy && (grooming.age > 0.0f || now >= idleDemoUntil_)) grooming.active = false;
         if (grooming.active && (grooming.age > 0.0f || (!busy && groomPose.level == 0.0f && groomPose.raise == 0.0f))) {
             grooming.age += dt;
             grooming.active = grooming.age < grooming.plan.duration();
