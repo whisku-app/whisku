@@ -32,12 +32,12 @@
 - **Break reminder.** After an hour of work, or the time you set, it waves and suggests a break.
 - **AI agent alerts.** A bubble over the cat when a [Claude Code](https://claude.com/claude-code) or [Codex](https://openai.com/codex/) session is done or needs your OK.
 - **Little habits.** It closes its eyes when you pet it, naps when you're away, gets grumpy if you keep touching its tail, and covers its eyes while you type a password.
-- **Make it yours.** Four coats, three keyboard themes, six eye colors and five sizes, in 7 languages. Or [paint your own cat](https://whisku.app/look/) on whisku.app, by hand or with your own AI, and add it to Whisku.
+- **Make it yours.** Six cats to pick from, three keyboard themes, six eye colors and five sizes, in 7 languages. Or [paint your own cat](https://whisku.app/look/) on whisku.app, by hand or with your own AI, and add it to Whisku.
 - **Small.** Under 2 MB, native on both systems, and it updates itself.
 
-| Classic black (Whisku) | Siamese | American Shorthair | Orange & white |
+| Classic black (Whisku) | Siamese | American Shorthair | Huahua |
 | :---: | :---: | :---: | :---: |
-| <img src="assets/coat-classicBlack.webp" width="200" alt="Classic black cat"/> | <img src="assets/coat-siamese.webp" width="200" alt="Siamese cat"/> | <img src="assets/coat-shorthair.webp" width="200" alt="American Shorthair cat"/> | <img src="assets/coat-orangeWhite.webp" width="200" alt="Orange and white cat"/> |
+| <img src="assets/coat-classicBlack.webp" width="200" alt="Classic black cat"/> | <img src="assets/coat-siamese.webp" width="200" alt="Siamese cat"/> | <img src="assets/coat-shorthair.webp" width="200" alt="American Shorthair cat"/> | <img src="assets/coat-huahua.webp" width="200" alt="Huahua, a white cat with orange and brown patches"/> |
 
 ## Install
 
