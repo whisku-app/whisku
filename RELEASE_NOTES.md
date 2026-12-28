@@ -3,6 +3,28 @@
 A short, general summary of each release (中文 first, then English), newest first. `scripts/release.sh`
 publishes the version's section as the GitHub release notes.
 
+## v1.6.2 — 2026-12-28
+
+macOS 和 Windows。
+
+- 新的小动作。
+- 新的默认猫咪和应用图标：花花。
+- 设置优化。
+- Mac 版下载更小：约 2.2 MB（之前 2.8 MB）。
+- 一些小修复。
+
+---
+
+**English**
+
+macOS and Windows.
+
+- New cat habits.
+- Huahua is the new default cat and app icon.
+- Improved settings.
+- Smaller Mac download: about 2.2 MB (was 2.8 MB).
+- Small fixes.
+
 ## v1.6.1 — 2026-12-25
 
 macOS 和 Windows。
