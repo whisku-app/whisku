@@ -2,8 +2,8 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-// Makes Whisku's app icons from the app's own cat (CatRenderer), so the icon is exactly the cat on
-// screen: Whisku at rest, rising from the bottom of a sky-blue tile. Run scripts/make-icons.sh.
+// Makes Whisku's app icons from the app's own cat (CatRenderer) in the look Huahua, so the icon is exactly the
+// cat on screen: Whisku at rest, rising from the bottom of a sky-blue tile. Run scripts/make-icons.sh.
 //   <out>/AppIcon.iconset/…   for iconutil (macOS: 824 px tile on a 1024 px canvas, with a shadow)
 //   <out>/app.ico             for the Windows exe (the tile fills more of the square, lighter shadow)
 
@@ -27,16 +27,22 @@ func renderCat(scale: CGFloat) -> CGImage {
     return ctx.makeImage()!
 }
 
+let huahua = BuiltinLooks.extras.first { $0.name == "Huahua" }!
+CatRenderer.activeLook = LookPaint(LookCheck.check(Array(huahua.text.utf8)).look!)
 let catScale: CGFloat = 10
 let cat = renderCat(scale: catScale)
 /// The part of the 360 x 320 canvas that fills the tile: ears near the top, the body off the bottom edge.
 let window = CGRect(x: 184 - 74, y: 47, width: 148, height: 148)
+/// The same for icons shown at 32 points or less: only the face, bigger, since its colors blur together at that size.
+let faceWindow = CGRect(x: 183 - 53, y: 66, width: 106, height: 106)
 
 struct Style { let tile: CGRect; let radius: CGFloat; let shadowBlur: CGFloat; let shadowY: CGFloat; let shadowAlpha: CGFloat }
 let macStyle = Style(tile: CGRect(x: 100, y: 100, width: 824, height: 824), radius: 184, shadowBlur: 28, shadowY: -10, shadowAlpha: 0.28)
 let winStyle = Style(tile: CGRect(x: 40, y: 48, width: 944, height: 944), radius: 200, shadowBlur: 16, shadowY: -6, shadowAlpha: 0.22)
 
-func icon(_ size: Int, _ style: Style) -> CGImage {
+/// `size`: in pixels. `points`: the size it's shown at, if that's smaller (a Mac icon for sharp screens).
+func icon(_ size: Int, _ style: Style, shownAt points: Int? = nil) -> CGImage {
+    let window = (points ?? size) <= 32 ? faceWindow : window
     let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     ctx.interpolationQuality = .high
@@ -72,7 +78,7 @@ try? FileManager.default.removeItem(at: iconset)
 try! FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 for base in [16, 32, 128, 256, 512] {
     try! png(icon(base, macStyle)).write(to: iconset.appendingPathComponent("icon_\(base)x\(base).png"))
-    try! png(icon(base * 2, macStyle)).write(to: iconset.appendingPathComponent("icon_\(base)x\(base)@2x.png"))
+    try! png(icon(base * 2, macStyle, shownAt: base)).write(to: iconset.appendingPathComponent("icon_\(base)x\(base)@2x.png"))
 }
 
 // Windows .ico: PNG-compressed entries (Windows Vista and later).
