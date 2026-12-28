@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/whisku-icon.png" width="128" alt="Whisku icon: a little black cat on a sky-blue tile"/>
+  <img src="assets/whisku-icon.png" width="128" alt="Whisku icon: Huahua, a white cat with orange and brown patches, on a sky-blue tile"/>
 </p>
 
 <h1 align="center">Whisku</h1>
