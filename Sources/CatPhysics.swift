@@ -116,7 +116,8 @@ enum EyeColorTheme: String, CaseIterable {
 final class CatSettings {
     static let shared = CatSettings()
 
-    /// Whisku has never run on this Mac before: every version saves the day's count as it starts (InputEngine).
+    /// Whisku has never run on this Mac before: every version saves the day's count as it starts (InputEngine). At
+    /// launch the settings are read before that.
     let isFirstStart: Bool
 
     var showKeyBadges: Bool {
