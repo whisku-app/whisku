@@ -244,7 +244,7 @@ enum GPUCompare {
     /// `Whisku --gpu-fallback-selftest <look>` with WHISKU_GPU=1 and WHISKU_GPU_FAIL set (startup | texture | command |
     /// drawable | none): a real cat window wearing the look, animated for 3 seconds while the failure is simulated. The
     /// GPU must be given up only where it keeps failing, Core Graphics must keep drawing after that, the look must get
-    /// its CPU pictures back, and the main thread must never stall for long.
+    /// its CPU pictures back, and no pictures may be made on the main thread (that froze the cat before 1.6.0).
     static func runFallbackSelfTest() -> Never {
         RenderBenchmark.useFixedSettings()
         let args = CommandLine.arguments
@@ -262,7 +262,8 @@ enum GPUCompare {
         func wear() { LookLoader.shared.prepare(look) { CatRenderer.activeLook = $0 } }
         NotificationCenter.default.addObserver(forName: CatCanvasView.gpuStoppedNotification, object: nil, queue: .main) { _ in wear() }
         wear()
-        // Stalls: the main run loop's longest busy turn after the first second (the window settling in).
+        // Freezes: the main run loop's longest busy turn after the first second (the window settling in). Only a backstop:
+        // on a busy or slow machine a turn also holds time that isn't ours (up to 155 ms seen on GitHub's Mac).
         var busyStart: CFAbsoluteTime = 0, longest = 0.0, watching = false, longestAt = 0.0, testStart: CFAbsoluteTime = 0
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue,
                                                           true, 0) { _, activity in
@@ -325,7 +326,9 @@ enum GPUCompare {
                     expect(!view.gpuStopped && sent >= 30 && mostShown, "no failures: the GPU draws (\(sent) frames sent, \(view.gpuFramesShown) shown)")
                 }
                 if untimed { print("NOTE  GitHub's Mac gives frames back without a presented time: \"shown\" isn't checked there") }
-                expect(longest < 100, String(format: "the main thread never stalls long (longest %.0f ms, at %.2f s; GPU given up at %.2f s)",
+                expect(LookPaint.picturesMadeOnMainThread == 0,
+                       "pictures are made off the main thread (\(LookPaint.picturesMadeOnMainThread) made on it)")
+                expect(longest < 250, String(format: "the main thread never freezes (longest %.0f ms, at %.2f s; GPU given up at %.2f s)",
                                              longest, longestAt, stoppedAt))
                 print(String(format: "      GPU ticks %d: shown %d, not shown %d, no drawable %d, longest wait for a drawable %.0f ms",
                              view.gpuTicks, view.gpuFramesShown, view.gpuFramesNotShown, view.drawablesMissing, view.drawableWaitLongestMs))

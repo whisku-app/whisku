@@ -31,6 +31,7 @@ final class LookPictures {
     /// Made by the GPU (fast for any amount of paint). Can run off the main thread: it uses its own canvas.
     /// `isCancelled` is asked between pieces and batches; once it says yes, building stops and `complete` is false.
     init(_ paint: LookPaint, gpu: GPUCanvas.GPU, isCancelled: () -> Bool = { false }) {
+        LookPaint.countIfMainThread()
         let t0 = DispatchTime.now().uptimeNanoseconds
         if let canvas = GPUCanvas() {
             canvas.flushLimit = 16 << 20   // send the work in pieces of about 16 MB, so huge lines don't pile up

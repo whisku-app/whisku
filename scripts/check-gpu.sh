@@ -17,7 +17,7 @@ cd "$ROOT"
   | tee "$CHECK_DIR/gpu-check.txt"
 grep -q "^SKIP" "$CHECK_DIR/gpu-check.txt" && exit 0
 # When the GPU fails: each failure simulated in a real cat window (3 seconds each). The GPU must be given up only where
-# it keeps failing, Core Graphics must keep drawing, the look must keep its paint, the main thread mustn't stall.
+# it keeps failing, Core Graphics must keep drawing, the look must keep its paint, no pictures made on the main thread.
 # Every mode runs even if one fails, so a report shows them all.
 failed=0
 for mode in none startup texture command drawable; do

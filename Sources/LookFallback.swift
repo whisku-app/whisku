@@ -17,6 +17,7 @@ final class LookFallbackPictures {
     static let density: CGFloat = 2
 
     init(_ paint: LookPaint, isCancelled: () -> Bool = { false }) {
+        LookPaint.countIfMainThread()
         let t0 = DispatchTime.now().uptimeNanoseconds
         for (part, list) in LookPictures.pictureShapes(paint) {
             if isCancelled() { complete = false; break }

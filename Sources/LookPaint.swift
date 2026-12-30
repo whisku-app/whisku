@@ -47,6 +47,10 @@ final class LookPaint {
     var gpuPictures: AnyObject?
     /// The paint as CPU pictures for the fallback without a GPU (LookFallbackPictures; prototype).
     var cpuPictures: AnyObject?
+    /// How many times pictures (GPU or CPU) were made on the main thread. Making them there freezes the cat for a
+    /// moment, so the GPU fallback self-test expects none. Touched only on the main thread.
+    static var picturesMadeOnMainThread = 0
+    static func countIfMainThread() { if Thread.isMainThread { picturesMadeOnMainThread += 1 } }
     /// The look's colors (fur, nose, mouth, whiskers, outline, pads, eyes), over its base's own (`baseColors`).
     let colors: [LookColorKey: NSColor]
     /// The look's eye color, if it sets one (else the cat has its base cat's own).
